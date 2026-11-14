@@ -37,11 +37,12 @@ type mcpRPCError struct {
 }
 
 func serveLocalMCPStdioWithDataDirAndPolicy(stdin io.Reader, stdout io.Writer, dataDir string, policyGraph *prg.Graph) error {
-	catalog, executor, err := newLocalMCPRuntimeWithDataDirAndPolicy(dataDir, policyGraph)
+	runtime, err := openLocalMCPRuntime(dataDir, policyGraph)
 	if err != nil {
 		return err
 	}
-
+	defer runtime.Close()
+	ctx := withMCPTransportIdentity(context.Background(), "mcp-stdio", "mcp-stdio-transport")
 	reader := bufio.NewReader(stdin)
 	for {
 		req, err := readMCPRequest(reader)
@@ -52,7 +53,7 @@ func serveLocalMCPStdioWithDataDirAndPolicy(stdin io.Reader, stdout io.Writer, d
 			return err
 		}
 
-		resp, err := handleMCPRPCRequest(req, catalog, executor.Execute)
+		resp, err := handleMCPRPCRequestWithContext(ctx, req, runtime.catalog, runtime.executor.Execute)
 		if err != nil {
 			return err
 		}
@@ -150,7 +151,7 @@ func writeMCPResponse(stdout io.Writer, resp *mcpRPCResponse) error {
 	return err
 }
 
-func handleMCPRPCRequest(req *mcpRPCRequest, catalog *mcppkg.ToolCatalog, executor mcppkg.ToolExecutor) (*mcpRPCResponse, error) {
+func handleMCPRPCRequestWithContext(ctx context.Context, req *mcpRPCRequest, catalog *mcppkg.ToolCatalog, executor mcppkg.ToolExecutor) (*mcpRPCResponse, error) {
 	response := &mcpRPCResponse{
 		JSONRPC: "2.0",
 		ID:      req.ID,
@@ -243,7 +244,7 @@ func handleMCPRPCRequest(req *mcpRPCRequest, catalog *mcppkg.ToolCatalog, execut
 		// HTTP transport headers and is handled by the Gateway's HTTP server.
 		// The stdio transport does not support delegation headers.
 
-		execResp, err := executor(context.Background(), execReq)
+		execResp, err := executor(ctx, execReq)
 		if err != nil {
 			if execResp.IsError && execResp.ProtectedArgsHash != "" {
 				response.Result = mcppkg.ToolResultPayload(execResp)

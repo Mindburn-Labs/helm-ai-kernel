@@ -7011,7 +7011,7 @@
       "id": "CTL-066",
       "title": "A model call's hold bounds what the provider can bill",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway's model gateway quotes a call at one token per request byte plus a token floor for each inline image and each tool definition the provider adds, and the clamped output maximum at the route's price, the input at the dearest cache-write price when the request may write a prompt cache (on an anthropic or openai-compatible route that names none, 1.25 and 2 times input), and refuses with 400, before any attempt exists, every request form whose bill that quote does not bound: a member of the request, of a message, of an input item, of a content part, of a block or block source, or of reasoning, text, thinking, output_config, output_format or context_management outside a closed list per API (core/pkg/gateway/modelbound), Responses instructions that are not a string, so a stored conversation, a stored prompt, store true, a reasoning item without its encrypted content, an item named by its id alone, remote or uploaded media, a data URL that is not an image, PDFs, cited documents, audio, predicted outputs, routing members, priority tiers, compaction and Anthropic's speed and inference_geo, and an anthropic-beta outside its allowlist, which it forwards on the Messages API only. It forwards a Responses request with store false unless it names it, and on a vendor route the standard service tier when the request names none or auto (helm-tracker#313).",
+      "claim": "helm-gateway's model gateway quotes a call at one token per request byte plus a token floor for each inline image and each tool definition the provider adds, and the clamped output maximum at the route's price, the input at the dearest cache-write price when the request may write a prompt cache (on an anthropic or openai-compatible route that names none, 1.25 and 2 times input), and refuses with 400, before any attempt exists, every request form whose bill that quote does not bound: a member of the request, of a message, of an input item, of a content part, of a block or block source, or of reasoning, text, thinking, output_config, output_format or context_management outside a closed list per API (core/pkg/gateway/modelbound), Responses instructions that are not a string, so a stored conversation, a stored prompt, store true, a reasoning item without its encrypted content, an item named by its id alone, remote or uploaded media, a data URL that is not an image, PDFs, cited documents, audio, predicted outputs, routing members, priority tiers, compaction and Anthropic's speed and inference_geo, and an anthropic-beta outside its allowlist, which it forwards on the Messages API only. It forwards a Responses request with store false unless it names it, and on a vendor route the standard service tier when the request names none or auto (helm-tracker#313). For a configured OpenRouter upstream, the gateway sends a single allowed provider and disables fallback. It checks the provider reported by OpenRouter and binds that provider to the signed observation for a completed response.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -7046,12 +7046,14 @@
       ],
       "gates": [],
       "config": [
-        "HELM_GATEWAY_MODEL_ROUTES_FILE: each route's price, output maximum and provider kind (openai and anthropic get the standard service tier named; anthropic and openai-compatible routes that name no cache_write_5m or cache_write_1h get 1.25 and 2 times input)."
+        "HELM_GATEWAY_MODEL_ROUTES_FILE: each route's price, output maximum and provider kind (openai and anthropic get the standard service tier named; anthropic and openai-compatible routes that name no cache_write_5m or cache_write_1h get 1.25 and 2 times input).",
+        "openrouter_upstream in the route supplies the provider slug and its reported display name."
       ],
       "protected_operations": [
         "Every model call on helm-gateway serve's /v1/responses, /v1/chat/completions and /v1/messages, on the main and the worker listener."
       ],
       "bypass_assumptions": [
+        "Attribution relies on OpenRouter reporting the serving provider accurately. The pin identifies the provider organization. Regional and tier selection require separate qualification.",
         "Bytes bound tokens because the providers' tokenizers emit at most one token per byte, and chat templates and tool definitions rendered from a request's JSON cost no more tokens than their bytes.",
         "The image and tool floors are at or above the costs the providers document (docs/architecture/model-gateway.md); a provider that bills more for an image or a hidden tool definition than documented is not bounded.",
         "The provider honours the output maximum, and the route's price is the provider's highest for a request of max_request_bytes at the tier the gateway sends; on an openai-compatible route an absent service tier is assumed to bill at the route's price.",
@@ -7063,12 +7065,15 @@
       ],
       "tests": {
         "allowed": [
+          "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest",
+          "core/pkg/gateway/modelgw.TestPostgresOpenRouterUpstreamSettlement",
           "core/pkg/gateway/modelgw.TestRequestsTheQuoteUnderstandsStillPass",
           "core/pkg/gateway/modelgw.TestHiddenToolDefinitionsAreInTheHold",
           "core/pkg/gateway/modelgw.TestResponsesAreNotStored",
           "core/pkg/gateway/modelbound.TestKnownMembersPass"
         ],
         "forbidden": [
+          "core/pkg/gateway/modelgw.TestOpenRouterUpstreamEvidenceBeforeRelayAndReplay",
           "core/pkg/gateway/modelgw.TestRequestFormsWhoseCostTheQuoteCannotSeeAreRefused",
           "core/pkg/gateway/modelgw.TestTheHoldCoversWhatAnAllowedRequestCanBill",
           "core/pkg/gateway/modelgw.TestLongContextBetaIsRefused",

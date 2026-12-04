@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"time"
@@ -497,6 +498,9 @@ const (
 // ModelCallOutcome is the settlement of one claimed call.
 type ModelCallOutcome struct {
 	Result ModelCallResult
+	// ServingProvider is the downstream named by the router response. Empty for
+	// direct providers and routes that do not require downstream attribution.
+	ServingProvider *ModelServingProvider
 	// Reason is why a NotSent call failed, or why a Cut one is unknown.
 	Reason contracts.ReasonCode
 	// ConfirmedMicros is the consumption the provider reported, priced by the
@@ -525,7 +529,33 @@ type ModelCallReplay struct {
 	ExpiresAt time.Time
 }
 
+// ModelServingProvider binds the OpenRouter request's single allowed provider
+// slug to the name the router returned in its response.
+type ModelServingProvider struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+var (
+	servingProviderSlug = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	servingProviderName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?$`)
+)
+
+func (p ModelServingProvider) Valid() bool {
+	return servingProviderSlug.MatchString(p.Slug) && servingProviderName.MatchString(p.Name)
+}
+
+// ObservationSource names the origin in both the stored observation and its
+// signed outcome binding. Neither component can contain the path separator.
+func (p ModelServingProvider) ObservationSource() string {
+	return modelObservationSource + "/openrouter/" + p.Slug + "/" + p.Name
+}
+
 func (o ModelCallOutcome) validate() error {
+	if p := o.ServingProvider; p != nil && (!p.Valid() || len(o.EvidenceDigest) != 32 ||
+		(o.Result != ModelCallConfirmed && o.Result != ModelCallEstimated)) {
+		return errors.New("admission: serving provider requires bounded identifiers and a completed response digest")
+	}
 	switch o.Result {
 	case ModelCallConfirmed:
 		if o.ConfirmedMicros < 0 {
@@ -629,11 +659,15 @@ func (s *Service) settleModelCallTx(ctx context.Context, tx *sql.Tx, a lockedAtt
 	// which the outcome's receipt binds.
 	var observationID int64
 	observe := func(outcome adapters.Outcome, trust string) error {
+		source := modelObservationSource
+		if out.ServingProvider != nil {
+			source = out.ServingProvider.ObservationSource()
+		}
 		var inserted sql.NullInt64
 		err := tx.QueryRowContext(ctx, `INSERT INTO authority_observations (tenant_id, attempt_id, source, trust_class, outcome, evidence_digest)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (tenant_id, attempt_id, evidence_digest) WHERE evidence_digest IS NOT NULL
-			DO NOTHING RETURNING observation_id`, tenantID, attemptID, modelObservationSource, trust, string(outcome), evidence).Scan(&inserted)
+			DO NOTHING RETURNING observation_id`, tenantID, attemptID, source, trust, string(outcome), evidence).Scan(&inserted)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

@@ -915,6 +915,12 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ### Fixed
 
+- The sealed appliance can start on hosts where systemd expands
+  `IPAddressDeny=any` into the IPv4 and IPv6 default prefixes. The gateway now
+  waits for posture attestation in its pre-start step so the attestor can read
+  the gateway's live cgroup limits. Install the updated kernel binary and both
+  appliance service units together, then reload systemd.
+
 - The hook's egress allowlist was decided on the first URL of a command only.
   A second URL, a host hidden behind `user@`, and an option or variable that
   moves the connection (`--connect-to`, `--resolve`, a proxy, `ssh -J`) now

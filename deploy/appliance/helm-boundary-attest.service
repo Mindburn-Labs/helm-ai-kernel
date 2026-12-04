@@ -3,7 +3,7 @@
 # Reads the live OS posture (systemd unit properties, the nftables ruleset,
 # cgroup limits) and compares it against the signed compile receipt. Exits
 # non-zero on DRIFT or on any probe failure, which blocks helm-gateway.service
-# from starting (it hard-Requires= this unit): the OS does the refusing —
+# from starting (its ExecStartPre waits for this oneshot) —
 # HELM only compiles, attests, and fails closed.
 #
 # This is a separate short-lived privileged unit because reading the live
@@ -20,7 +20,6 @@
 [Unit]
 Description=HELM boundary posture attestation (fail-closed gate for helm-gateway)
 Documentation=https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/docs/deployment/boundary-enforcement-profile.md
-Before=helm-gateway.service
 
 [Service]
 Type=oneshot

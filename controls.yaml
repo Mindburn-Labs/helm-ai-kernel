@@ -2178,6 +2178,18 @@ removal_proofs:
     tests:
       - "core/cmd/helm-ai-kernel.TestSkillsPublisherTextCannotForgeAVerdict"
   - control: CTL-066
+    file: core/pkg/gateway/modelgw/openrouter.go
+    find: '"allow_fallbacks":false'
+    replace: '"allow_fallbacks":true'
+    tests:
+      - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+  - control: CTL-066
+    file: core/pkg/gateway/modelgw/openrouter.go
+    find: 'json.Unmarshal(name, &actual) != nil || actual != pin.Name'
+    replace: 'json.Unmarshal(name, &actual) != nil'
+    tests:
+      - "core/pkg/gateway/modelgw.TestOpenRouterUpstreamEvidenceBeforeRelayAndReplay"
+  - control: CTL-066
     file: core/pkg/gateway/modelbound/bound.go
     find: "\t\tif !slices.Contains(names, f.Key) {\n"
     replace: "\t\tif false && !slices.Contains(names, f.Key) {\n"
@@ -6821,6 +6833,8 @@ controls:
         - "core/pkg/gateway/modelbound.TestStreamMustBeABoolean"
         - "core/pkg/gateway/modelbound.TestCacheWritesNeedTheOption"
       removal:
+        - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+        - "core/pkg/gateway/modelgw.TestOpenRouterUpstreamEvidenceBeforeRelayAndReplay"
         - "core/pkg/gateway/modelgw.TestRequestFormsWhoseCostTheQuoteCannotSeeAreRefused"
         - "core/pkg/gateway/modelgw.TestTheHoldCoversWhatAnAllowedRequestCanBill"
         - "core/pkg/gateway/modelgw.TestLongContextBetaIsRefused"

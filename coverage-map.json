@@ -7095,6 +7095,8 @@
           "core/pkg/gateway/modelbound.TestCacheWritesNeedTheOption"
         ],
         "removal": [
+          "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest",
+          "core/pkg/gateway/modelgw.TestOpenRouterUpstreamEvidenceBeforeRelayAndReplay",
           "core/pkg/gateway/modelgw.TestRequestFormsWhoseCostTheQuoteCannotSeeAreRefused",
           "core/pkg/gateway/modelgw.TestTheHoldCoversWhatAnAllowedRequestCanBill",
           "core/pkg/gateway/modelgw.TestLongContextBetaIsRefused",
@@ -7118,6 +7120,18 @@
         "bypass": []
       },
       "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/modelgw/openrouter.go",
+          "tests": [
+            "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/modelgw/openrouter.go",
+          "tests": [
+            "core/pkg/gateway/modelgw.TestOpenRouterUpstreamEvidenceBeforeRelayAndReplay"
+          ]
+        },
         {
           "file": "core/pkg/gateway/modelbound/bound.go",
           "tests": [

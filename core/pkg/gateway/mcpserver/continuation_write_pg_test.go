@@ -7,6 +7,8 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -58,6 +60,9 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 			readCount := s.readCount()
 			used, held := counterTotals(t, e)
 			i.now = oldExpiry.Add(40 * time.Second)
+			if got := e.modern(t, old, "expired", "tools/list", nil); got.Status != http.StatusUnauthorized {
+				t.Fatalf("expired source bearer still authorized: %d %v", got.Status, got.Body)
+			}
 			grant := continuationGrant(i, id, oldExpiry)
 			grant["sources"].([]any)[0].(map[string]any)["episode_id"] = "ep-1"
 			token := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), grant)
@@ -73,6 +78,10 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 					t.Fatalf("replay = %v, error=%t, want %s %s", got, failed, wantStatus, id)
 				}
 			}
+			beforeReplay := reassignmentLedgerSnapshot(t, e)
+			// Close accepted sockets, not just change JSON-RPC identifiers.
+			// The next call must establish a new transport connection.
+			e.srv.CloseClientConnections()
 			check(e.callTool(t, token, 101, s.tool, s.args))
 			init := e.legacy(t, token, "", 1, "initialize", map[string]any{
 				"protocolVersion": "2025-11-25", "capabilities": map[string]any{},
@@ -94,9 +103,18 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 					"params": map[string]any{"name": s.tool, "arguments": variant},
 				}, "", "  ")
 				must(t, err)
+				e.srv.CloseClientConnections()
 				check(e.post(t, token, map[string]string{
 					"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session,
 				}, string(raw)))
+			}
+			if after := reassignmentLedgerSnapshot(t, e); !reflect.DeepEqual(beforeReplay, after) {
+				for table, before := range beforeReplay {
+					if after[table] != before {
+						t.Errorf("signed replay changed native %s rows", table)
+					}
+				}
+				t.FailNow()
 			}
 			retained := e.attempt(tenantA, id)
 			gotUsed, gotHeld := counterTotals(t, e)
@@ -106,6 +124,24 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 1 {
 				t.Fatalf("replay mutated the draft or its exposure: %+v; used=%d held=%d writes=%d reads=%d",
 					retained, gotUsed, gotHeld, s.writeCount(), s.readCount())
+			}
+			// A changed intent must not be collapsed into the retained draft.
+			// It is independently proposed and cannot use the old approval.
+			rawArgs, err := json.Marshal(s.args)
+			must(t, err)
+			var changed map[string]any
+			must(t, json.Unmarshal(rawArgs, &changed))
+			changed["arguments"].(map[string]any)["title"] = "A distinct successor draft"
+			fresh, failed := e.callTool(t, token, "new-intent", s.tool, changed).structured(t)
+			freshID, ok := fresh["attempt_id"].(string)
+			if failed || !ok || freshID == id || fresh["status"] != "escalated" {
+				t.Fatalf("changed draft intent did not receive a new approval: %v error=%t", fresh, failed)
+			}
+			newAttempt := e.attempt(tenantA, freshID)
+			if newAttempt.Permit != nil || newAttempt.Episode == nil || newAttempt.Episode.EpisodeID != "ep-new" ||
+				reflect.DeepEqual(newAttempt.ApprovalDigest, original.ApprovalDigest) || s.writeCount() != s.baseline+1 ||
+				e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 2 {
+				t.Fatalf("changed intent reused authority or wrote before approval: %+v", newAttempt)
 			}
 		})
 	}

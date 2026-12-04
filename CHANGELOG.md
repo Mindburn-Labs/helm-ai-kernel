@@ -28,6 +28,13 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.13.0]
+
+This release fixes cold startup of the sealed reference appliance. Install the
+kernel binary and both systemd units from this release together. It also removes
+Launchpad and the associated planning interfaces. Operators who use those
+interfaces should review the removals and upgrade notes below before updating.
+
 - `run maintenance` lists open and acknowledged local incidents and returns
   exit status 1 when any need review. It no longer fabricates conformance
   results or marks incidents resolved.

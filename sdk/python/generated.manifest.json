@@ -2,13 +2,13 @@
   "files": [
     {
       "path": "helm_sdk/types_gen.py",
-      "sha256": "756ff426a224d972029ab6aeda279763883f1489f2acee96d11637f8dd5c4db0"
+      "sha256": "dfe24f943e1f80b10536c57fdb7fd19be6dff0f5215f5dfd31e1825c2bcc97ba"
     }
   ],
   "generator": "openapitools/openapi-generator-cli:v7.4.0@sha256:579832bed49ea6c275ce2fb5f2d515f5b03d2b6243f3c80fa8430e4f5a770e9a",
   "sdk": "python",
   "source": {
-    "sha256": "14bf8fcc29ff940cb1cf60ba0baff13f3613bea43baa89fe0ab0ca35957352f5",
+    "sha256": "d4f2980d9c55f8b2616428c62026c1919f989916594bae5b34a28732401b814f",
     "spec": "api/openapi/helm.openapi.yaml"
   }
 }

@@ -85,7 +85,7 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 			// owner case. Neither transport identifiers nor JSON formatting
 			// may turn the original committed intent into a second draft.
 			variant := map[string]any{
-				"target": strings.Replace(repoA, "/acme/", "/ACME/", 1),
+				"target":    strings.Replace(repoA, "/acme/", "/ACME/", 1),
 				"arguments": s.args["arguments"],
 			}
 			for _, session := range []string{"fresh-session-one", "fresh-session-two"} {

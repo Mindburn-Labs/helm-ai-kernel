@@ -402,25 +402,25 @@ decisions.
 
 ## Release Evidence
 
-Current source release target: `v0.12.0`.
+Current source release target: `v0.13.0`.
 
-The `v0.12.0` release is complete only after the listed local verification
+The `v0.13.0` release is complete only after the listed local verification
 assets appear on the GitHub release and verify locally.
 
 Check the GitHub release and local verification artifacts together:
 
-- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.12.0`
-- v0.12.0 Asset Contract
-- `v0.12.0.openvex.json`
-- `v0.12.0.json`
+- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.0`
+- v0.13.0 Asset Contract
+- `v0.13.0.openvex.json`
+- `v0.13.0.json`
 
 ### Verify Release Assets Locally
 
-Download the release assets into one directory, then check their keyless
-signatures against the exact release identity:
+Download the release assets into `downloads/` in the matching tagged source
+checkout. Use its `VERSION` file to select the signing identity.
 
 ```bash
-KERNEL_RELEASE_TAG=v0.12.0 make verify-cosign COSIGN_ARTIFACT_DIR=<download-dir>
+KERNEL_RELEASE_TAG="v$(cat VERSION)" make verify-cosign COSIGN_ARTIFACT_DIR=downloads
 ```
 
 `make verify-cosign` runs `scripts/release/verify_cosign.sh`. It accepts only

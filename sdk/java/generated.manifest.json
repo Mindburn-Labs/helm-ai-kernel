@@ -2,13 +2,13 @@
   "files": [
     {
       "path": "src/main/java/labs/mindburn/helm/TypesGen.java",
-      "sha256": "4ec9e2bae278d733865a6879089eb8128ea7cbe3d3c8adf85860d6693a6bd4f1"
+      "sha256": "c69f81892f1938d19a12093fe5d75606d951d3127058d9ee860804e018a5095a"
     }
   ],
   "generator": "openapitools/openapi-generator-cli:v7.4.0@sha256:579832bed49ea6c275ce2fb5f2d515f5b03d2b6243f3c80fa8430e4f5a770e9a",
   "sdk": "java",
   "source": {
-    "sha256": "14bf8fcc29ff940cb1cf60ba0baff13f3613bea43baa89fe0ab0ca35957352f5",
+    "sha256": "d4f2980d9c55f8b2616428c62026c1919f989916594bae5b34a28732401b814f",
     "spec": "api/openapi/helm.openapi.yaml"
   }
 }

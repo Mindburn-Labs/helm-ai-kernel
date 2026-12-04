@@ -45,12 +45,10 @@ native Go toolchain instead.
 
 ## Get An ALLOW, A DENY And Verifiable Receipts
 
-This walkthrough belongs to current source and is not in the released
-`v0.12.0` tag. With Python 3.10 or newer installed, switch the source checkout
-to `main` before running it:
+Install Python 3.10 or newer, then run the walkthrough from the tagged source
+checkout used above.
 
 ```bash
-git switch main
 mise exec -- make first-use
 ```
 
@@ -70,8 +68,7 @@ output and server log. This demonstrates policy evaluation; it dispatches no
 tools and needs no provider account.
 
 See the [executable walkthrough](../examples/first-use/README.md) to choose an
-output directory or repeat verification. The current source walkthrough is
-separate from the release installation options below.
+output directory or repeat verification.
 
 ## Delivery Surfaces
 

@@ -416,11 +416,11 @@ Check the GitHub release and local verification artifacts together:
 
 ### Verify Release Assets Locally
 
-Download the release assets into one directory, then check their keyless
-signatures against the exact release identity:
+Download the release assets into `downloads/` in the matching tagged source
+checkout. Use its `VERSION` file to select the signing identity.
 
 ```bash
-KERNEL_RELEASE_TAG=v0.12.0 make verify-cosign COSIGN_ARTIFACT_DIR=<download-dir>
+KERNEL_RELEASE_TAG="v$(cat VERSION)" make verify-cosign COSIGN_ARTIFACT_DIR=downloads
 ```
 
 `make verify-cosign` runs `scripts/release/verify_cosign.sh`. It accepts only

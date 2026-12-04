@@ -179,6 +179,28 @@ func TestAttestNormalizesIPAddressPrefixes(t *testing.T) {
 	}
 }
 
+func TestAttestSystemdDenyAny(t *testing.T) {
+	for _, tc := range []struct {
+		value   string
+		matches bool
+	}{
+		{"any", true},
+		{"0.0.0.0/0 ::/0", true},
+		{"::/0 0.0.0.0/0", true},
+		{"0.0.0.0/0", false},
+		{"::/0", false},
+		{"0.0.0.0/0 ::/1", false},
+		{"0.0.0.0/0 ::/0 unknown", false},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			got := normalizeObservedSystemdValue("IPAddressDeny", tc.value)
+			if (got == "any") != tc.matches {
+				t.Fatalf("normalized %q to %q, want matches-any %t", tc.value, got, tc.matches)
+			}
+		})
+	}
+}
+
 func TestAttestNftListRenderingMatches(t *testing.T) {
 	compiled, posture := compiledFixture(t)
 	attestation, err := Attest(compiled.Receipt, compiled.Files, proberFromExpected(posture, nftListRendering), testSigner(t), testAttestOptions())

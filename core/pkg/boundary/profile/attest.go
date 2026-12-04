@@ -345,6 +345,13 @@ func normalizeObservedSystemdValue(property, value string) string {
 		return value
 	}
 	tokens := strings.Fields(value)
+	if property == "IPAddressDeny" {
+		// systemctl may expand "any" to the full IPv4 and IPv6 ranges.
+		switch strings.Join(tokens, " ") {
+		case "0.0.0.0/0 ::/0", "::/0 0.0.0.0/0":
+			return "any"
+		}
+	}
 	for i, token := range tokens {
 		tokens[i] = strings.TrimSuffix(strings.TrimSuffix(token, "/32"), "/128")
 	}

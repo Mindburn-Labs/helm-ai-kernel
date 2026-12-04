@@ -120,8 +120,9 @@ posture — `systemctl show` properties, `nft list table inet helm_boundary`
 immune to systemd's humanized rendering) — and (3) writes a hash-sealed
 `posture_attestation.v1` receipt with verdict `MATCH` or `DRIFT` where every
 failed check carries `{expected, observed}`. **DRIFT and probe errors exit
-non-zero**; `helm-gateway.service` hard-`Requires=` this oneshot, so systemd
-refuses to start the gateway. The OS does the refusing.
+non-zero**. The gateway unit waits for the attestation oneshot in
+`ExecStartPre`, when the gateway cgroup and its resource limits exist. A failed
+oneshot prevents systemd from launching the server.
 
 **Privilege model:** reading the live nftables ruleset requires
 `CAP_NET_ADMIN`. That capability lives only in the short-lived attest oneshot

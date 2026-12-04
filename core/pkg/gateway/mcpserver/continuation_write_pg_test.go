@@ -1,0 +1,112 @@
+package mcpserver
+
+// A real GitHub HTTP adapter over PostgreSQL, with a disposable provider and
+// signed continuation. This is native source coverage, not live provider proof.
+// quantum_posture: signed continuation uses classical RS256.
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/server"
+)
+
+func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
+	for _, drop := range []bool{false, true} {
+		t.Run(map[bool]string{false: "observed", true: "unknown"}[drop], func(t *testing.T) {
+			e, fake := realGitHubEnv(t)
+			s := setupGitHubWrite(t, e, fake, effectargs.GitHubPullRequestCreateDraft, "helm/signed-draft")
+			i := newSignedContinuationIssuer(t)
+			e.auth.Validator = i.validator
+			oldExpiry := i.now.Add(time.Minute)
+			// The prerequisite branch was recorded by this same episode.
+			old := i.token(t, "ep-1", "claude-code", i.now, oldExpiry, nil)
+			ctx := context.Background()
+			first, failed := e.callTool(t, old, "original", s.tool, s.args).structured(t)
+			if failed || first["status"] != "escalated" {
+				t.Fatalf("original draft = %v, error=%t", first, failed)
+			}
+			id := first["attempt_id"].(string)
+			a := e.attempt(tenantA, id)
+			_, existing, err := e.svc.Approve(ctx, admission.Caller{
+				TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: cpActor,
+			}, admission.Token{Issuer: "helm-continuation-proof", ID: "decide-draft",
+				Scope: server.ScopeDecide, ExpiresAt: time.Now().Add(time.Minute)},
+				admission.DecideInput{AttemptID: id, ApprovalDigest: a.ApprovalDigest, Reason: "approved"})
+			must(t, err)
+			if existing {
+				t.Fatal("first approval unexpectedly replayed")
+			}
+			fake.SetApplyThenDrop(false, drop)
+			original, existing, err := e.svc.Dispatch(ctx, admission.Caller{
+				TenantID: tenantA, WorkspaceID: workspace, PrincipalID: cpActor,
+			}, id)
+			must(t, err)
+			wantState, wantStatus, wantExposure := "OBSERVED", "succeeded", "confirmed"
+			if drop {
+				wantState, wantStatus, wantExposure = "UNKNOWN", "reconciling", "held"
+			}
+			if existing || original.State != wantState || len(original.Exposures) != 1 ||
+				original.Exposures[0].Kind != wantExposure || s.writeCount() != s.baseline+1 {
+				t.Fatalf("original dispatch = %+v, writes=%d", original, s.writeCount())
+			}
+			readCount := s.readCount()
+			used, held := counterTotals(t, e)
+			i.now = oldExpiry.Add(40 * time.Second)
+			grant := continuationGrant(i, id, oldExpiry)
+			grant["sources"].([]any)[0].(map[string]any)["episode_id"] = "ep-1"
+			token := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), grant)
+			unsigned := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), nil)
+			denied, failed := e.callTool(t, unsigned, "unsigned", s.tool, s.args).structured(t)
+			if !failed || denied["status"] != "not_found" {
+				t.Fatalf("unsigned continuation exposed draft: %v", denied)
+			}
+			check := func(r reply) {
+				t.Helper()
+				got, failed := r.structured(t)
+				if failed || got["status"] != wantStatus || got["attempt_id"] != id {
+					t.Fatalf("replay = %v, error=%t, want %s %s", got, failed, wantStatus, id)
+				}
+			}
+			check(e.callTool(t, token, 101, s.tool, s.args))
+			init := e.legacy(t, token, "", 1, "initialize", map[string]any{
+				"protocolVersion": "2025-11-25", "capabilities": map[string]any{},
+				"clientInfo": map[string]any{"name": "native-client", "version": "1"},
+			}).result(t)
+			if init["protocolVersion"] != "2025-11-25" {
+				t.Fatalf("legacy initialization = %v", init)
+			}
+			// Re-encode the exact arguments with changed whitespace and target
+			// owner case. Neither transport identifiers nor JSON formatting
+			// may turn the original committed intent into a second draft.
+			variant := map[string]any{
+				"target": strings.Replace(repoA, "/acme/", "/ACME/", 1),
+				"arguments": s.args["arguments"],
+			}
+			for _, session := range []string{"fresh-session-one", "fresh-session-two"} {
+				raw, err := json.MarshalIndent(map[string]any{
+					"jsonrpc": "2.0", "id": session, "method": "tools/call",
+					"params": map[string]any{"name": s.tool, "arguments": variant},
+				}, "", "  ")
+				must(t, err)
+				check(e.post(t, token, map[string]string{
+					"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session,
+				}, string(raw)))
+			}
+			retained := e.attempt(tenantA, id)
+			gotUsed, gotHeld := counterTotals(t, e)
+			if retained.Version != original.Version || retained.Episode == nil ||
+				retained.Episode.EpisodeID != "ep-1" || gotUsed != used || gotHeld != held ||
+				s.writeCount() != s.baseline+1 || s.readCount() != readCount ||
+				e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 1 {
+				t.Fatalf("replay mutated the draft or its exposure: %+v; used=%d held=%d writes=%d reads=%d",
+					retained, gotUsed, gotHeld, s.writeCount(), s.readCount())
+			}
+		})
+	}
+}

@@ -6,6 +6,7 @@
 # <package dir under core> <test> <count> <race|plain>
 pkg/gateway/admission TestPostgresDecisionsCommitWithSignedChainedReceipts 1 race
 pkg/gateway/admission TestPostgresReceiptChainStaysContiguousUnderConcurrentProposals 3 race
+pkg/gateway/admission TestPostgresSiblingSeatsShareOneOrganizationTrialAllowance 1 race
 pkg/gateway/admission TestPostgresSigningFailureCommitsNoDecision 1 race
 pkg/gateway/admission TestPostgresReceiptRowsAreAppendOnlyForTheRuntimeRole 1 race
 pkg/gateway/admission TestPostgresStoredReceiptsVerifyOfflineWithTheGatewayKey 1 race
@@ -155,6 +156,7 @@ pkg/gateway/jobs TestPostgresApprovalAndExpiryMakeOneTransition 3 race
 pkg/gateway/jobs TestPostgresEscalationExpiresOnItsTimer 1 race
 pkg/gateway/jobs TestPostgresReconcileHandsAnUnresolvableAttemptToAHuman 1 race
 pkg/gateway/jobs TestPostgresReconcilePollsUnknownToAnOutcome 1 race
+pkg/gateway/jobs TestPostgresReconcileSettlesBothPendingAttemptsAtFullTeamBudget 1 race
 pkg/gateway/jobs TestPostgresReconcileWaitsForTheDispatchFence 1 race
 pkg/gateway/mcpserver TestPostgresADeniedCallIsAToolErrorWithItsReasonCode 1 race
 pkg/gateway/mcpserver TestPostgresAReplayedCallIsTheSameAttempt 1 race

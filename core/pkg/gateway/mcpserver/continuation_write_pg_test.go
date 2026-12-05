@@ -9,11 +9,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
@@ -97,9 +99,33 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 			// Re-encode the exact arguments with changed whitespace and target
 			// owner case. Neither transport identifiers nor JSON formatting
 			// may turn the original committed intent into a second draft.
+			args := s.args["arguments"].(map[string]any)
+			keys := make([]string, 0, len(args))
+			for key := range args {
+				keys = append(keys, key)
+			}
+			sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+			fields := make([]string, 0, len(keys))
+			for _, key := range keys {
+				k, err := json.Marshal(key)
+				must(t, err)
+				v, err := json.Marshal(args[key])
+				must(t, err)
+				fields = append(fields, string(k)+": "+string(v))
+			}
+			// encoding/json sorts map keys, so indentation alone never tested
+			// reversed argument key order. Preserve this order as raw JSON.
+			reordered := json.RawMessage("{" + strings.Join(fields, ", ") + "}")
+			originalJSON, err := json.Marshal(args)
+			must(t, err)
+			compacted := strings.ReplaceAll(string(reordered), ": ", ":")
+			compacted = strings.ReplaceAll(compacted, ", ", ",")
+			if len(keys) < 2 || compacted == string(originalJSON) {
+				t.Fatal("fixture did not change argument key order")
+			}
 			variant := map[string]any{
 				"target":    strings.Replace(repoA, "/acme/", "/ACME/", 1),
-				"arguments": s.args["arguments"],
+				"arguments": reordered,
 			}
 			for _, session := range []string{"fresh-session-one", "fresh-session-two"} {
 				raw, err := json.MarshalIndent(map[string]any{
@@ -193,6 +219,55 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 			}
 			if len(listed) != 2 || !ids[id] || !ids[freshID] {
 				t.Fatalf("work item list did not distinguish the original and changed intent: %v", listed)
+			}
+			// The mandate is scoped to repoA. A changed target must be a
+			// separate denied attempt, never a successful retained replay.
+			targetChanged, failed := e.callTool(t, token, "other-target", s.tool, map[string]any{
+				"target": repoB, "arguments": s.args["arguments"],
+			}).structured(t)
+			targetID, ok := targetChanged["attempt_id"].(string)
+			if !failed || !ok || targetID == id || targetID == freshID || targetChanged["state"] != "DENIED" {
+				t.Fatalf("changed target did not receive independent denial: %v error=%t", targetChanged, failed)
+			}
+			targetAttempt := e.attempt(tenantA, targetID)
+			if targetAttempt.Target != repoB || targetAttempt.Permit != nil {
+				t.Fatalf("changed target retained original authority: %+v", targetAttempt)
+			}
+			// Use a separately signed, legitimate executor episode for a
+			// different work item, not an untrusted work field in tool args.
+			claims := jwt.MapClaims{
+				"iss": "helm-continuation-proof", "aud": "helm-gateway-executor:proof", "sub": "agt:seat-1",
+				"tenant_id": tenantA, "workspace_id": workspace, "act": map[string]string{"sub": cpActor},
+				"scope": "helm.gateway.propose helm.gateway.read", "jti": "jti-other-work",
+				"iat": i.now.Unix(), "exp": i.now.Add(5 * time.Minute).Unix(),
+				"helm_executor": map[string]string{"client": "codex"},
+				"helm_episode": map[string]string{
+					"episode_id": "ep-other-work", "work_item_id": "work-other", "organization_version_id": "ver-1",
+				},
+			}
+			otherJWT := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
+			otherJWT.Header["kid"] = "kid-continuation"
+			otherToken, err := otherJWT.SignedString(i.key)
+			must(t, err)
+			workChanged, _ := e.callTool(t, otherToken, "other-work", s.tool, s.args).structured(t)
+			workID, ok := workChanged["attempt_id"].(string)
+			if !ok || workID == id || workID == freshID || workID == targetID {
+				t.Fatalf("changed work item did not receive independent admission: %v", workChanged)
+			}
+			workAttempt := e.attempt(tenantA, workID)
+			if workAttempt.Episode == nil || workAttempt.Episode.EpisodeID != "ep-other-work" ||
+				workAttempt.Permit != nil || (workAttempt.State != "DENIED" && workAttempt.State != "ESCALATED") {
+				t.Fatalf("changed work item inherited original permission: %+v", workAttempt)
+			}
+			if other := listDrafts("work-other"); len(other) != 1 || other[0].GetAttemptId() != workID {
+				t.Fatalf("other work item list = %v", other)
+			}
+			if originalList := listDrafts("work-ep-1"); len(originalList) != 3 {
+				t.Fatalf("original work item list = %v", originalList)
+			}
+			if s.writeCount() != s.baseline+1 || s.readCount() != readCount ||
+				e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 4 {
+				t.Fatal("changed target or work item duplicated the original provider effect")
 			}
 		})
 	}

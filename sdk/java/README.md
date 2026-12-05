@@ -4,20 +4,8 @@ Typed Java client for the retained HELM kernel API.
 
 ## Package Status
 
-Package metadata in this source tree targets a future Maven Central coordinate.
-The current source target is `0.13.0`.
-This source target does not claim that remote artifacts have been published or
-that the endpoint surface is conformance-certified; verify Maven Central and
-tagged release evidence before using a coordinate. After the tag-driven
-release completes, use the verified version:
-
-```xml
-<dependency>
-  <groupId>io.github.mindburnlabs</groupId>
-  <artifactId>helm-sdk</artifactId>
-  <version>&lt;version&gt;</version>
-</dependency>
-```
+See the [SDK index](../../docs/sdks/00_INDEX.md) for the Maven coordinate.
+Verify Maven Central and tagged release evidence before using a registry artifact.
 
 ## Local Development
 
@@ -91,8 +79,3 @@ authoritative.
 `effect_level`, and `session_id` to receive a receipt-bearing
 `TypesGen.EvaluateResponse`. The deprecated `evaluateDecision(Object)` method
 remains for legacy dynamic callers.
-
-## Source target
-
-The client accepts canonical typed evaluation and receipt-bearing V5 responses.
-Use a published coordinate only after registry evidence verifies it.

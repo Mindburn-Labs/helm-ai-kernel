@@ -13,9 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/server"
+	gatewayv1 "github.com/Mindburn-Labs/helm-ai-kernel/sdk/go/gen/helm/gateway/v1"
 )
 
 func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
@@ -125,6 +129,40 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				t.Fatalf("replay mutated the draft or its exposure: %+v; used=%d held=%d writes=%d reads=%d",
 					retained, gotUsed, gotHeld, s.writeCount(), s.readCount())
 			}
+			// T97 calls for ListAttempts by work item, not just a SQL row count.
+			// A work item's verified episode binding is persisted as case_id.
+			// Use a separately authenticated service reader with no episode scope;
+			// the successor's own episode token must not broaden ordinary lists.
+			reader := &server.Server{Admission: e.svc, Auth: &server.Authenticator{
+				Validator: jwks.NewJWKSValidator(jwks.JWKSConfig{
+					JWKSURL: i.keysURL, Issuer: "helm-continuation-proof", Audience: "helm-gateway-admin:proof",
+					Algorithms: []string{"RS256"}, RequiredActor: cpActor,
+					MaxTokenTTL: 15 * time.Minute, AllowInsecureLoopback: true, Now: func() time.Time { return i.now },
+				}), Actor: cpActor,
+			}}
+			readToken := signedReassignmentServiceToken(t, i, "svc:compiler", tenantA, workspace, server.ScopeRead)
+			listDrafts := func(work string) []*gatewayv1.EffectAttempt {
+				t.Helper()
+				req := connect.NewRequest(&gatewayv1.ListAttemptsRequest{
+					EffectType: effectargs.GitHubPullRequestCreateDraft,
+					WorkRef: &gatewayv1.ListAttemptsRequest_CaseId{CaseId: work},
+				})
+				req.Header().Set("Authorization", "Bearer "+readToken)
+				response, err := reader.ListAttempts(ctx, req)
+				must(t, err)
+				if response.Msg.GetNextPageToken() != "" {
+					t.Fatal("unexpected pagination for the isolated draft fixture")
+				}
+				return response.Msg.GetAttempts()
+			}
+			listed := listDrafts("work-ep-1")
+			if len(listed) != 1 || listed[0].GetAttemptId() != id ||
+				listed[0].GetCaseId() != "work-ep-1" || listed[0].GetVersion() != int64(retained.Version) {
+				t.Fatalf("work item list did not retain exactly the original draft: %v", listed)
+			}
+			if other := listDrafts("work-not-present"); len(other) != 0 {
+				t.Fatalf("work item filter returned another item's draft: %v", other)
+			}
 			// A changed intent must not be collapsed into the retained draft.
 			// It is independently proposed and cannot use the old approval.
 			rawArgs, err := json.Marshal(s.args)
@@ -142,6 +180,14 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				reflect.DeepEqual(newAttempt.ApprovalDigest, original.ApprovalDigest) || s.writeCount() != s.baseline+1 ||
 				e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 2 {
 				t.Fatalf("changed intent reused authority or wrote before approval: %+v", newAttempt)
+			}
+			listed = listDrafts("work-ep-1")
+			ids := map[string]bool{}
+			for _, attempt := range listed {
+				ids[attempt.GetAttemptId()] = true
+			}
+			if len(listed) != 2 || !ids[id] || !ids[freshID] {
+				t.Fatalf("work item list did not distinguish the original and changed intent: %v", listed)
 			}
 		})
 	}

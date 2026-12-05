@@ -437,9 +437,43 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string) {
 	if init.Status != http.StatusOK {
 		t.Fatalf("legacy recipient initialization = %d", init.Status)
 	}
-	e.srv.CloseClientConnections()
-	check(e.legacy(t, token, "2025-11-25", "legacy-replay", "tools/call",
-		map[string]any{"name": tool, "arguments": args}))
+	// Use different legacy transport identifiers and a genuinely reordered
+	// argument representation in each listener profile after reassignment.
+	fields := args["arguments"].(map[string]any)
+	keys := make([]string, 0, len(fields))
+	for key := range fields {
+		keys = append(keys, key)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(keys)))
+	pairs := make([]string, 0, len(keys))
+	for _, key := range keys {
+		k, err := json.Marshal(key)
+		must(t, err)
+		v, err := json.Marshal(fields[key])
+		must(t, err)
+		pairs = append(pairs, string(k)+": "+string(v))
+	}
+	reordered := json.RawMessage("{" + strings.Join(pairs, ", ") + "}")
+	canonical, err := json.Marshal(fields)
+	must(t, err)
+	if len(keys) < 2 || strings.ReplaceAll(strings.ReplaceAll(string(reordered), ": ", ":"), ", ", ",") == string(canonical) {
+		t.Fatal("fixture did not change argument key order")
+	}
+	variant := map[string]any{
+		"target":    strings.Replace(repoA, "/acme/", "/ACME/", 1),
+		"arguments": reordered,
+	}
+	for _, session := range []string{"recipient-session-one", "recipient-session-two"} {
+		request, err := json.MarshalIndent(map[string]any{
+			"jsonrpc": "2.0", "id": session, "method": "tools/call",
+			"params": map[string]any{"name": tool, "arguments": variant},
+		}, "", "  ")
+		must(t, err)
+		e.srv.CloseClientConnections()
+		check(e.post(t, token, map[string]string{
+			"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session,
+		}, string(request)))
+	}
 	if after := reassignmentLedgerSnapshot(t, e); !reflect.DeepEqual(before, after) {
 		for table, rows := range before {
 			if after[table] != rows {

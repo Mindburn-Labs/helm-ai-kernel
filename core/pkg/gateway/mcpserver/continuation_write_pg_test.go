@@ -145,7 +145,7 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				t.Helper()
 				req := connect.NewRequest(&gatewayv1.ListAttemptsRequest{
 					EffectType: effectargs.GitHubPullRequestCreateDraft,
-					WorkRef: &gatewayv1.ListAttemptsRequest_CaseId{CaseId: work},
+					WorkRef:    &gatewayv1.ListAttemptsRequest_CaseId{CaseId: work},
 				})
 				req.Header().Set("Authorization", "Bearer "+readToken)
 				response, err := reader.ListAttempts(ctx, req)

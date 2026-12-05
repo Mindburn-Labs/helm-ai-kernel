@@ -63,12 +63,13 @@ Local `mcp approve` rejects opaque local approval metadata. For text output use
 | Run approved work | `ALLOW` | receipt + evidence |
 | Export a review bundle | verify offline | EvidencePack |
 
-¹ The local agent hook is an observed-only integration, not an enforced
-boundary. Its shell guard matches an intentionally narrow set of destructive
-command patterns and denies syntax it cannot evaluate statically — it is not a
-general shell analyzer. The hook evaluates shell commands, MCP tool calls and
-writes to sensitive files; it does not evaluate a client's own file-read or
-web-fetch tools. See
+¹ The local agent hook is an observed-only integration. The client must send
+the tool call to the hook and honor its decision before dispatch. The hook
+checks shell commands, MCP calls, sensitive file operations and web fetches.
+With the default profile, an ordinary source-file read can proceed, while a
+read of a protected credential file or a web fetch can be denied. The shell
+guard checks selected command patterns and denies syntax it cannot evaluate.
+See
 [the guard's scope](docs/reference/workstation-governance.md#coverage-label-observed-only).
 
 HELM only governs effects that reach its boundary. For example, evals showed

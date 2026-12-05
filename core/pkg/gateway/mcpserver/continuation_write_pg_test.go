@@ -77,6 +77,9 @@ func signedDraftOtherTarget(t *testing.T, e *env, head string) (map[string]any, 
 }
 
 func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
+	t.Run("pending-approval", func(t *testing.T) {
+		proveSignedDraftApprovalResume(t)
+	})
 	for _, profile := range []string{"worker", "executor"} {
 		t.Run("cross-seat/"+profile, func(t *testing.T) {
 			proveSignedDraftCrossSeat(t, profile)
@@ -501,5 +504,73 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string) {
 	if fake.AppliedPull(head) != 1 || fake.PullReads(head) != reads ||
 		e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 1 {
 		t.Fatal("cross-seat replay changed provider state or duplicated the draft")
+	}
+}
+
+// The earlier episode's draft approval stays on the control-plane resume
+// path. Replaying a pending or admitted attempt must not dispatch it from MCP.
+func proveSignedDraftApprovalResume(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	e, fake := realGitHubEnv(t)
+	s := setupGitHubWrite(t, e, fake, effectargs.GitHubPullRequestCreateDraft, "helm/approval-resume")
+	i := newSignedContinuationIssuer(t)
+	e.auth.Validator = i.validator
+	oldExpiry := i.now.Add(time.Minute)
+	old := i.token(t, "ep-1", "claude-code", i.now, oldExpiry, nil)
+	first, failed := e.callTool(t, old, "pending-draft", s.tool, s.args).structured(t)
+	id, ok := first["attempt_id"].(string)
+	if failed || !ok || first["status"] != "escalated" {
+		t.Fatalf("original pending draft = %v error=%t", first, failed)
+	}
+	original := e.attempt(tenantA, id)
+	if len(original.ApprovalDigest) == 0 || original.Permit != nil {
+		t.Fatalf("original pending approval = %+v", original)
+	}
+	i.now = oldExpiry.Add(40 * time.Second)
+	grant := continuationGrant(i, id, oldExpiry)
+	grant["sources"].([]any)[0].(map[string]any)["episode_id"] = "ep-1"
+	token := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), grant)
+	checkReplay := func(key, wantState string) {
+		t.Helper()
+		before := reassignmentLedgerSnapshot(t, e)
+		reads := s.readCount()
+		e.srv.CloseClientConnections()
+		got, failed := e.callTool(t, token, key, s.tool, s.args).structured(t)
+		if failed || got["attempt_id"] != id || got["state"] != wantState {
+			t.Fatalf("approval resume replay = %v error=%t want state %s", got, failed, wantState)
+		}
+		if !reflect.DeepEqual(before, reassignmentLedgerSnapshot(t, e)) ||
+			s.writeCount() != s.baseline || s.readCount() != reads {
+			t.Fatal("MCP replay changed the original approval ledger or reached the provider")
+		}
+	}
+	checkReplay("before-approval", "ESCALATED")
+	_, existing, err := e.svc.Approve(ctx, admission.Caller{
+		TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: cpActor,
+	}, admission.Token{Issuer: "helm-continuation-proof", ID: "resume-original-draft",
+		Scope: server.ScopeDecide, ExpiresAt: time.Now().Add(time.Minute)},
+		admission.DecideInput{AttemptID: id, ApprovalDigest: original.ApprovalDigest, Reason: "approved"})
+	must(t, err)
+	if existing {
+		t.Fatal("first approval unexpectedly replayed")
+	}
+	checkReplay("after-approval", "ADMITTED")
+	listDrafts := signedDraftReader(t, e, i)
+	listed := listDrafts("work-ep-1")
+	if len(listed) != 1 || listed[0].GetAttemptId() != id {
+		t.Fatalf("resume path duplicated the pending draft: %v", listed)
+	}
+	cp := admission.Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: cpActor}
+	done, existing, err := e.svc.Dispatch(ctx, cp, id)
+	must(t, err)
+	if existing || done.State != "OBSERVED" || done.Outcome != "SUCCEEDED" ||
+		s.writeCount() != s.baseline+1 {
+		t.Fatalf("control-plane resume did not perform the original draft once: %+v", done)
+	}
+	again, failed := e.callTool(t, token, "after-resume", s.tool, s.args).structured(t)
+	if failed || again["attempt_id"] != id || again["status"] != "succeeded" ||
+		s.writeCount() != s.baseline+1 {
+		t.Fatalf("completed approval replay = %v error=%t", again, failed)
 	}
 }

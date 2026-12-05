@@ -137,10 +137,15 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				Validator: jwks.NewJWKSValidator(jwks.JWKSConfig{
 					JWKSURL: i.keysURL, Issuer: "helm-continuation-proof", Audience: "helm-gateway-admin:proof",
 					Algorithms: []string{"RS256"}, RequiredActor: cpActor,
-					MaxTokenTTL: 15 * time.Minute, AllowInsecureLoopback: true, Now: func() time.Time { return i.now },
+					MaxTokenTTL: 15 * time.Minute, AllowInsecureLoopback: true,
 				}), Actor: cpActor,
 			}}
-			readToken := signedReassignmentServiceToken(t, i, "svc:compiler", tenantA, workspace, server.ScopeRead)
+			// The executor uses a deliberately advanced logical clock. The
+			// admin JWT parser uses wall time, so issue this independent
+			// service credential at wall time without moving the executor clock.
+			readerIssuer := *i
+			readerIssuer.now = time.Now().UTC().Truncate(time.Second)
+			readToken := signedReassignmentServiceToken(t, &readerIssuer, "svc:compiler", tenantA, workspace, server.ScopeRead)
 			listDrafts := func(work string) []*gatewayv1.EffectAttempt {
 				t.Helper()
 				req := connect.NewRequest(&gatewayv1.ListAttemptsRequest{

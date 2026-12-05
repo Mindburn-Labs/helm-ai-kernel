@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"sort"
 	"strings"
@@ -17,18 +18,68 @@ import (
 	"connectrpc.com/connect"
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/testkit/github"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/github"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/server"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
 	gatewayv1 "github.com/Mindburn-Labs/helm-ai-kernel/sdk/go/gen/helm/gateway/v1"
 )
+
+// Prepare an observed branch in the second repository with a branch-only
+// mandate. The draft mandate still excludes that repository. Use its own
+// disposable provider and the same restricted database, not seeded fake rows.
+func signedDraftOtherTarget(t *testing.T, e *env, head string) (map[string]any, *testkit.FakeGitHub) {
+	t.Helper()
+	ctx := context.Background()
+	fake := testkit.NewFakeGitHubFor(t, "other", "app")
+	m, err := e.rows.CreateMandate(ctx, tenantA, "agt:seat-1", authorityrows.Terms{
+		EffectTypes: []string{effectargs.GitHubBranchCreateFromChanges},
+		ValidFrom:   e.now.Add(-time.Hour), ValidUntil: e.now.Add(time.Hour),
+		Targets: []string{repoB}, ApprovalRequired: []string{effectargs.GitHubBranchCreateFromChanges},
+	}, authorityrows.WideningApproval{RequesterID: "human-a", ApproverID: "human-b"})
+	must(t, err)
+	_, err = e.rows.CreateLimit(ctx, tenantA, authorityrows.LimitSpec{
+		MandateID: &m.ID, Unit: "count", Measure: "sum", Window: "day", Value: 100, Span: 1,
+	})
+	must(t, err)
+	adapter := github.New(github.WithBaseURL(fake.URL()))
+	svc, err := admission.New(e.runtime, admission.Config{ReceiptSigner: testReceiptSigner,
+		Adapters: []adapters.Adapter{adapter}, Credentials: githubCredentials(fake.Token()),
+	})
+	must(t, err)
+	gw, err := NewGateway(svc, []adapters.Adapter{adapter})
+	must(t, err)
+	other := *e
+	other.svc, other.gw = svc, gw
+	other.srv = httptest.NewServer(&Handler{Backend: gw, Version: "test", Authenticate: func(ctx context.Context, header http.Header) (Caller, error) {
+		identity, err := e.auth.Authenticate(ctx, header, server.ScopePropose, server.ScopeRead)
+		if err != nil {
+			return Caller{}, err
+		}
+		return Caller{Caller: identity.Caller, Scope: identity.Scope}, nil
+	}})
+	defer other.srv.Close()
+	branchArgs := branchToolArgs(fake, head)
+	branchArgs["target"] = repoB
+	branch := approveAndDispatch(t, &other, "github_branch_create_from_changes", branchArgs, "prepare-other-target-branch")
+	if branch.State != "OBSERVED" || branch.Outcome != "SUCCEEDED" || fake.AppliedRef("heads/"+head) != 1 {
+		t.Fatalf("other repository branch prerequisite = %+v", branch)
+	}
+	draftArgs := pullToolArgs(branch.ID, head, fake.HeadSHA(head))
+	draftArgs["target"] = repoB
+	return draftArgs, fake
+}
 
 func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 	for _, drop := range []bool{false, true} {
 		t.Run(map[bool]string{false: "observed", true: "unknown"}[drop], func(t *testing.T) {
 			e, fake := realGitHubEnv(t)
 			s := setupGitHubWrite(t, e, fake, effectargs.GitHubPullRequestCreateDraft, "helm/signed-draft")
+			otherTargetArgs, otherProvider := signedDraftOtherTarget(t, e, "helm/signed-draft")
 			i := newSignedContinuationIssuer(t)
 			e.auth.Validator = i.validator
 			oldExpiry := i.now.Add(time.Minute)
@@ -220,13 +271,20 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 			if len(listed) != 2 || !ids[id] || !ids[freshID] {
 				t.Fatalf("work item list did not distinguish the original and changed intent: %v", listed)
 			}
-			// The mandate is scoped to repoA. A changed target must be a
-			// separate denied attempt, never a successful retained replay.
-			targetChanged, failed := e.callTool(t, token, "other-target", s.tool, map[string]any{
+			// A mismatched branch prerequisite is refused before admission.
+			// It must not be mistaken for an independently denied attempt.
+			mismatched, failed := e.callTool(t, token, "wrong-branch", s.tool, map[string]any{
 				"target": repoB, "arguments": s.args["arguments"],
 			}).structured(t)
+			if !failed || mismatched["reason_code"] != "PRECONDITION_FAILED" || mismatched["attempt_id"] != nil {
+				t.Fatalf("mismatched branch prerequisite = %v error=%t", mismatched, failed)
+			}
+			// Supply the second repository's valid, observed prerequisite.
+			// The draft mandate excludes it, so admission must record a
+			// separate denial instead of replaying the original draft.
+			targetChanged, failed := e.callTool(t, token, "other-target", s.tool, otherTargetArgs).structured(t)
 			targetID, ok := targetChanged["attempt_id"].(string)
-			if !failed || !ok || targetID == id || targetID == freshID || targetChanged["state"] != "DENIED" {
+			if !failed || !ok || targetID == id || targetID == freshID || targetChanged["state"] != "DENIED" || targetChanged["reason_code"] != "EFFECT_OUT_OF_SCOPE" {
 				t.Fatalf("changed target did not receive independent denial: %v error=%t", targetChanged, failed)
 			}
 			targetAttempt := e.attempt(tenantA, targetID)
@@ -266,6 +324,7 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				t.Fatalf("original work item list = %v", originalList)
 			}
 			if s.writeCount() != s.baseline+1 || s.readCount() != readCount ||
+				otherProvider.AppliedPull("helm/signed-draft") != 0 ||
 				e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 4 {
 				t.Fatal("changed target or work item duplicated the original provider effect")
 			}

@@ -213,37 +213,7 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				t.Fatalf("replay mutated the draft or its exposure: %+v; used=%d held=%d writes=%d reads=%d",
 					retained, gotUsed, gotHeld, s.writeCount(), s.readCount())
 			}
-			// T97 calls for ListAttempts by work item, not just a SQL row count.
-			// A work item's verified episode binding is persisted as case_id.
-			// Use a separately authenticated service reader with no episode scope;
-			// the successor's own episode token must not broaden ordinary lists.
-			reader := &server.Server{Admission: e.svc, Auth: &server.Authenticator{
-				Validator: jwks.NewJWKSValidator(jwks.JWKSConfig{
-					JWKSURL: i.keysURL, Issuer: "helm-continuation-proof", Audience: "helm-gateway-admin:proof",
-					Algorithms: []string{"RS256"}, RequiredActor: cpActor,
-					MaxTokenTTL: 15 * time.Minute, AllowInsecureLoopback: true,
-				}), Actor: cpActor,
-			}}
-			// The executor uses a deliberately advanced logical clock. The
-			// admin JWT parser uses wall time, so issue this independent
-			// service credential at wall time without moving the executor clock.
-			readerIssuer := *i
-			readerIssuer.now = time.Now().UTC().Truncate(time.Second)
-			readToken := signedReassignmentServiceToken(t, &readerIssuer, "svc:compiler", tenantA, workspace, server.ScopeRead)
-			listDrafts := func(work string) []*gatewayv1.EffectAttempt {
-				t.Helper()
-				req := connect.NewRequest(&gatewayv1.ListAttemptsRequest{
-					EffectType: effectargs.GitHubPullRequestCreateDraft,
-					WorkRef:    &gatewayv1.ListAttemptsRequest_CaseId{CaseId: work},
-				})
-				req.Header().Set("Authorization", "Bearer "+readToken)
-				response, err := reader.ListAttempts(ctx, req)
-				must(t, err)
-				if response.Msg.GetNextPageToken() != "" {
-					t.Fatal("unexpected pagination for the isolated draft fixture")
-				}
-				return response.Msg.GetAttempts()
-			}
+			listDrafts := signedDraftReader(t, e, i)
 			listed := listDrafts("work-ep-1")
 			if len(listed) != 1 || listed[0].GetAttemptId() != id ||
 				listed[0].GetCaseId() != "work-ep-1" || listed[0].GetVersion() != int64(retained.Version) {
@@ -336,6 +306,42 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				t.Fatal("changed target or work item duplicated the original provider effect")
 			}
 		})
+	}
+}
+
+func signedDraftReader(t *testing.T, e *env, i *signedContinuationIssuer) func(string) []*gatewayv1.EffectAttempt {
+	t.Helper()
+	ctx := context.Background()
+	// T97 calls for ListAttempts by work item, not just a SQL row count.
+	// A work item's verified episode binding is persisted as case_id.
+	// Use a separately authenticated service reader with no episode scope;
+	// the successor's own episode token must not broaden ordinary lists.
+	reader := &server.Server{Admission: e.svc, Auth: &server.Authenticator{
+		Validator: jwks.NewJWKSValidator(jwks.JWKSConfig{
+			JWKSURL: i.keysURL, Issuer: "helm-continuation-proof", Audience: "helm-gateway-admin:proof",
+			Algorithms: []string{"RS256"}, RequiredActor: cpActor,
+			MaxTokenTTL: 15 * time.Minute, AllowInsecureLoopback: true,
+		}), Actor: cpActor,
+	}}
+	// The executor uses a deliberately advanced logical clock. The
+	// admin JWT parser uses wall time, so issue this independent
+	// service credential at wall time without moving the executor clock.
+	readerIssuer := *i
+	readerIssuer.now = time.Now().UTC().Truncate(time.Second)
+	readToken := signedReassignmentServiceToken(t, &readerIssuer, "svc:compiler", tenantA, workspace, server.ScopeRead)
+	return func(work string) []*gatewayv1.EffectAttempt {
+		t.Helper()
+		req := connect.NewRequest(&gatewayv1.ListAttemptsRequest{
+			EffectType: effectargs.GitHubPullRequestCreateDraft,
+			WorkRef:    &gatewayv1.ListAttemptsRequest_CaseId{CaseId: work},
+		})
+		req.Header().Set("Authorization", "Bearer "+readToken)
+		response, err := reader.ListAttempts(ctx, req)
+		must(t, err)
+		if response.Msg.GetNextPageToken() != "" {
+			t.Fatal("unexpected pagination for the isolated draft fixture")
+		}
+		return response.Msg.GetAttempts()
 	}
 }
 
@@ -481,6 +487,16 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string) {
 			}
 		}
 		t.FailNow()
+	}
+	// Verify the same externally readable work-item result in both listener profiles.
+	listDrafts := signedDraftReader(t, e, i)
+	listed := listDrafts("work-ep-1")
+	if len(listed) != 1 || listed[0].GetAttemptId() != id ||
+		listed[0].GetCaseId() != "work-ep-1" || listed[0].GetVersion() != int64(e.attempt(tenantA, id).Version) {
+		t.Fatalf("cross-seat work item did not retain the original draft: %v", listed)
+	}
+	if other := listDrafts("work-not-present"); len(other) != 0 {
+		t.Fatalf("cross-seat work item filter returned another item's draft: %v", other)
 	}
 	if fake.AppliedPull(head) != 1 || fake.PullReads(head) != reads ||
 		e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 1 {

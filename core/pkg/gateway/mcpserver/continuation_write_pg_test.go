@@ -81,9 +81,12 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 		proveSignedDraftApprovalResume(t)
 	})
 	for _, profile := range []string{"worker", "executor"} {
-		t.Run("cross-seat/"+profile, func(t *testing.T) {
-			proveSignedDraftCrossSeat(t, profile)
-		})
+		for _, drop := range []bool{false, true} {
+			outcome := map[bool]string{false: "observed", true: "unknown"}[drop]
+			t.Run("cross-seat/"+profile+"/"+outcome, func(t *testing.T) {
+				proveSignedDraftCrossSeat(t, profile, drop)
+			})
+		}
 	}
 	for _, drop := range []bool{false, true} {
 		t.Run(map[bool]string{false: "observed", true: "unknown"}[drop], func(t *testing.T) {
@@ -351,7 +354,7 @@ func signedDraftReader(t *testing.T, e *env, i *signedContinuationIssuer) func(s
 // Both listener profiles must replay the actual draft write, not merely a
 // read effect. Reuse the native grant installer fixture; the CP producer
 // and real provider are deliberately outside this isolated proof.
-func proveSignedDraftCrossSeat(t *testing.T, profile string) {
+func proveSignedDraftCrossSeat(t *testing.T, profile string, drop bool) {
 	t.Helper()
 	ctx := context.Background()
 	e, fake := realGitHubEnv(t)
@@ -407,9 +410,14 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string) {
 	args := pullToolArgs(branchID, head, fake.HeadSHA(head))
 	const tool = "github_pull_request_create_draft"
 	id := proposeAndApprove(tool, args, "draft")
-	fake.SetApplyThenDrop(false, true)
-	if draft := dispatch(id); draft.State != "UNKNOWN" || fake.AppliedPull(head) != 1 {
-		t.Fatalf("lost response draft = %+v writes=%d", draft, fake.AppliedPull(head))
+	fake.SetApplyThenDrop(false, drop)
+	wantState, wantStatus, wantExposure := "OBSERVED", "succeeded", "confirmed"
+	if drop {
+		wantState, wantStatus, wantExposure = "UNKNOWN", "reconciling", "held"
+	}
+	if draft := dispatch(id); draft.State != wantState || len(draft.Exposures) != 1 ||
+		draft.Exposures[0].Kind != wantExposure || fake.AppliedPull(head) != 1 {
+		t.Fatalf("source draft = %+v writes=%d", draft, fake.AppliedPull(head))
 	}
 	installer, err := reassignment.New(e.runtime)
 	must(t, err)
@@ -430,11 +438,17 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string) {
 	token := signedReassignmentToken(t, i, "seat-2", "ep-seat-2", profile, client, claim)
 	before := reassignmentLedgerSnapshot(t, e)
 	reads := fake.PullReads(head)
+	// A still-unexpired source credential must not replay the draft after
+	// the signed cross-seat grant is installed.
+	oldReplay, failed := e.callTool(t, old, "old-seat-replay", tool, args).structured(t)
+	if !failed || oldReplay["status"] != "not_found" {
+		t.Fatalf("drained source retained draft access: %v error=%t", oldReplay, failed)
+	}
 	check := func(r reply) {
 		t.Helper()
 		got, failed := r.structured(t)
-		if failed || got["status"] != "reconciling" || got["attempt_id"] != id {
-			t.Fatalf("cross-seat draft replay = %v error=%t", got, failed)
+		if failed || got["status"] != wantStatus || got["attempt_id"] != id {
+			t.Fatalf("cross-seat draft replay = %v error=%t want %s", got, failed, wantStatus)
 		}
 	}
 	e.srv.CloseClientConnections()

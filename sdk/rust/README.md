@@ -9,8 +9,8 @@ cd sdk/rust
 cargo test
 ```
 
-Use the checked-out crate as a Cargo path dependency. Check the registry and
-tagged release evidence before installing a registry version.
+The source target is `0.13.0`. Use the checked-out crate as a Cargo path dependency.
+Check the registry and tagged release evidence before installing a registry version.
 
 ## Generated Sources
 

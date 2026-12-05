@@ -108,5 +108,5 @@ In the final response, state **what the user can now do, how you verified it, an
 <!-- wiki-work:begin -->
 ## LLM Wiki project route
 
-Open [Portfolio evidence and next action](<../../../Knowledge/llm-wiki/wiki/projects/helm-ai-os.md>) locally, or search for **HELM Kernel** in the LLM Wiki app. Update project evidence in its owning source and refresh the hub when the result changes.
+Open `~/Knowledge/llm-wiki/wiki/projects/helm-ai-os.md` locally, or search for **HELM Kernel** in the LLM Wiki app. Update project evidence in its owning source and refresh the hub when the result changes.
 <!-- wiki-work:end -->

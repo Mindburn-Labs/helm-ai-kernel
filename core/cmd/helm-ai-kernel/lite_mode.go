@@ -7,7 +7,9 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -19,8 +21,38 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store/ledger"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
+
+// The last writer normally unlinks the WAL and its index. Keeping both lets
+// a backup reader open a WAL database on a read-only mount while the pool is idle.
+type receiptWALConnector struct {
+	driver.Connector
+}
+
+func (c receiptWALConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.Connector.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	control, ok := conn.(sqlite.FileControl)
+	if !ok {
+		_ = conn.Close()
+		return nil, errors.New("SQLite receipt connection lacks file control")
+	}
+	if _, err := control.FileControlPersistWAL("main", 1); err != nil {
+		// In-memory databases and VFSes without this file control keep their
+		// existing behavior. Recovery qualification checks the actual files.
+		var sqliteErr *sqlite.Error
+		if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_NOTFOUND {
+			return conn, nil
+		}
+		_ = conn.Close()
+		return nil, fmt.Errorf("retain receipt WAL for read-only backup: %w", err)
+	}
+	return conn, nil
+}
 
 func setupLiteModeWithDataDir(ctx context.Context, dataDir string) (*sql.DB, ledger.Ledger, store.ReceiptStore, error) {
 	if dataDir == "" {
@@ -39,10 +71,12 @@ func setupLiteModeWithDBPath(ctx context.Context, dbPath string) (*sql.DB, ledge
 
 	log.Printf("[helm] lite mode: using sqlite at %s", dbPath)
 
-	db, err := sql.Open("sqlite", dbPath)
+	connector, err := sqlite.NewConnector(dbPath)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to open sqlite: %w", err)
 	}
+
+	db := sql.OpenDB(receiptWALConnector{connector})
 
 	// Initialize Ledger
 	lgr := ledger.NewSQLLedger(db)

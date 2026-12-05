@@ -2,20 +2,15 @@
 
 Typed Rust client for the retained HELM kernel API.
 
-## Install
-
-```bash
-cargo add helm-sdk
-```
-
-Package metadata identifies source target `0.13.0`; verify registry state
-before publishing a pinned install claim.
-
 ## Local Development
 
 ```bash
+cd sdk/rust
 cargo test
 ```
+
+The source target is `0.13.0`. Use the checked-out crate as a Cargo path dependency.
+Check the registry and tagged release evidence before installing a registry version.
 
 ## Generated Sources
 
@@ -68,8 +63,3 @@ runtime query is provided.
 `effect_level`, and `session_id` must be non-blank. The returned value is the
 receipt-bearing `EvaluateResponse`. `evaluate_decision` remains for dynamic
 callers: it sends any serializable body and returns untyped JSON.
-
-## Source target
-
-The client uses the canonical typed evaluation contract and receipt-bearing V5
-responses. Registry availability remains a post-publication check.

@@ -6,6 +6,7 @@ package mcpserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,6 +23,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/github"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/reassignment"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/server"
@@ -75,6 +77,11 @@ func signedDraftOtherTarget(t *testing.T, e *env, head string) (map[string]any, 
 }
 
 func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
+	for _, profile := range []string{"worker", "executor"} {
+		t.Run("cross-seat/"+profile, func(t *testing.T) {
+			proveSignedDraftCrossSeat(t, profile)
+		})
+	}
 	for _, drop := range []bool{false, true} {
 		t.Run(map[bool]string{false: "observed", true: "unknown"}[drop], func(t *testing.T) {
 			e, fake := realGitHubEnv(t)
@@ -329,5 +336,120 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				t.Fatal("changed target or work item duplicated the original provider effect")
 			}
 		})
+	}
+}
+
+// Both listener profiles must replay the actual draft write, not merely a
+// read effect. Reuse the native grant installer fixture; the CP producer
+// and real provider are deliberately outside this isolated proof.
+func proveSignedDraftCrossSeat(t *testing.T, profile string) {
+	t.Helper()
+	ctx := context.Background()
+	e, fake := realGitHubEnv(t)
+	i := newSignedContinuationIssuer(t)
+	client := "codex"
+	if profile == "worker" {
+		client = ""
+		i.validator = jwks.NewJWKSValidator(jwks.JWKSConfig{
+			JWKSURL: i.keysURL, Issuer: "helm-continuation-proof", Audience: "helm-gateway-worker:proof",
+			Algorithms: []string{"RS256"}, RequiredActor: cpActor, RejectExecutor: true,
+			MaxTokenTTL: 15 * time.Minute, AllowInsecureLoopback: true, Now: func() time.Time { return i.now },
+		})
+	}
+	e.auth.Validator = i.validator
+	old := signedReassignmentToken(t, i, "seat-1", "ep-seat-1", profile, client, nil)
+	// Both branch prerequisite and draft must be created with the signed
+	// source identity so the native drain binds their actual listener profile.
+	proposeAndApprove := func(tool string, args map[string]any, key string) string {
+		t.Helper()
+		got, failed := e.callTool(t, old, key, tool, args).structured(t)
+		id, ok := got["attempt_id"].(string)
+		if failed || !ok || got["status"] != "escalated" {
+			t.Fatalf("source proposal = %v error=%t", got, failed)
+		}
+		attempt := e.attempt(tenantA, id)
+		_, existing, err := e.svc.Approve(ctx, admission.Caller{
+			TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: cpActor,
+		}, admission.Token{Issuer: "helm-continuation-proof", ID: "cross-seat-" + key,
+			Scope: server.ScopeDecide, ExpiresAt: time.Now().Add(time.Minute)},
+			admission.DecideInput{AttemptID: id, ApprovalDigest: attempt.ApprovalDigest, Reason: "approved"})
+		must(t, err)
+		if existing {
+			t.Fatal("source approval unexpectedly replayed")
+		}
+		return id
+	}
+	dispatch := func(id string) admission.Attempt {
+		t.Helper()
+		result, existing, err := e.svc.Dispatch(ctx, admission.Caller{
+			TenantID: tenantA, WorkspaceID: workspace, PrincipalID: cpActor,
+		}, id)
+		must(t, err)
+		if existing {
+			t.Fatal("first dispatch unexpectedly replayed")
+		}
+		return result
+	}
+	const head = "helm/cross-seat-draft"
+	branchID := proposeAndApprove("github_branch_create_from_changes", branchToolArgs(fake, head), "branch")
+	if branch := dispatch(branchID); branch.State != "OBSERVED" || branch.Outcome != "SUCCEEDED" {
+		t.Fatalf("source branch prerequisite = %+v", branch)
+	}
+	args := pullToolArgs(branchID, head, fake.HeadSHA(head))
+	const tool = "github_pull_request_create_draft"
+	id := proposeAndApprove(tool, args, "draft")
+	fake.SetApplyThenDrop(false, true)
+	if draft := dispatch(id); draft.State != "UNKNOWN" || fake.AppliedPull(head) != 1 {
+		t.Fatalf("lost response draft = %+v writes=%d", draft, fake.AppliedPull(head))
+	}
+	installer, err := reassignment.New(e.runtime)
+	must(t, err)
+	raw, grant := signedGrantManifest(t, []string{branchID, id}, i.now, profile, client, cpActor)
+	effect := seedReassignmentApproval(t, e, raw)
+	digest := sha256.Sum256(raw)
+	if installed := installer.Dispatch(ctx, nil, effect, digest[:]); installed.Status != adapters.DispatchSent {
+		t.Fatalf("native grant installation = %+v", installed)
+	}
+	if observed := installer.Observe(ctx, nil, effect); observed.Outcome != adapters.OutcomeSucceeded {
+		t.Fatalf("native grant readback = %+v", observed)
+	}
+	claim := map[string]any{
+		"version": "helm.reassignment.v1", "grant_id": grant["reassignment_id"], "generation": 1,
+		"manifest_digest": grant["manifest_digest"], "application_digest": "sha256:" + strings.Repeat("d", 64),
+		"work_item_id": "work-ep-1", "recipient": grant["recipient"],
+	}
+	token := signedReassignmentToken(t, i, "seat-2", "ep-seat-2", profile, client, claim)
+	before := reassignmentLedgerSnapshot(t, e)
+	reads := fake.PullReads(head)
+	check := func(r reply) {
+		t.Helper()
+		got, failed := r.structured(t)
+		if failed || got["status"] != "reconciling" || got["attempt_id"] != id {
+			t.Fatalf("cross-seat draft replay = %v error=%t", got, failed)
+		}
+	}
+	e.srv.CloseClientConnections()
+	check(e.callTool(t, token, "modern-replay", tool, args))
+	init := e.legacy(t, token, "", "legacy-init", "initialize", map[string]any{
+		"protocolVersion": "2025-11-25", "capabilities": map[string]any{},
+		"clientInfo": map[string]string{"name": "recipient", "version": "1"},
+	})
+	if init.Status != http.StatusOK {
+		t.Fatalf("legacy recipient initialization = %d", init.Status)
+	}
+	e.srv.CloseClientConnections()
+	check(e.legacy(t, token, "2025-11-25", "legacy-replay", "tools/call",
+		map[string]any{"name": tool, "arguments": args}))
+	if after := reassignmentLedgerSnapshot(t, e); !reflect.DeepEqual(before, after) {
+		for table, rows := range before {
+			if after[table] != rows {
+				t.Errorf("cross-seat draft replay changed %s rows", table)
+			}
+		}
+		t.FailNow()
+	}
+	if fake.AppliedPull(head) != 1 || fake.PullReads(head) != reads ||
+		e.count(tenantA, "SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1", effectargs.GitHubPullRequestCreateDraft) != 1 {
+		t.Fatal("cross-seat replay changed provider state or duplicated the draft")
 	}
 }

@@ -98,3 +98,7 @@ indexed EvidencePack file is missing.
 Cosign verification requires matching `*.cosign.bundle` files in the release
 directory. OpenVEX consumption requires an OpenVEX file attached to that
 release.
+
+## Historical Release Qualification
+
+The v0.8.5 Wayfinder [answer key](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/45a27e0e170f77596cf2f0a3b38bb76d40118767/.wayfinder/helm-649-wayfinder-map-helm-ai-kernel-v085-publi-199bc201/answer-key.md) sets out 40 acceptance checks. Its [source manifest](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/45a27e0e170f77596cf2f0a3b38bb76d40118767/.wayfinder/helm-649-wayfinder-map-helm-ai-kernel-v085-publi-199bc201/source-manifest.md) records the inputs and independent review of the checklist. The [complete packet](https://github.com/Mindburn-Labs/helm-ai-kernel/tree/45a27e0e170f77596cf2f0a3b38bb76d40118767/.wayfinder/helm-649-wayfinder-map-helm-ai-kernel-v085-publi-199bc201) also preserves the decision map, RLM handoff and traceability. Use the exact release tag and its receipts for publication, deployment and runtime results.

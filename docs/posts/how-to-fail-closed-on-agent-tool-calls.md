@@ -14,7 +14,7 @@ HELM AI Kernel demonstrates the pattern locally:
 - unknown MCP server: DENY
 - unknown MCP tool: DENY
 - missing schema pin: DENY or ESCALATE
-- schema-pinned fixture call: ALLOW
+- schema-pinned `local.echo` call remains quarantined because the local registry lacks verified approval
 - dangerous shell fixture: DENY with a signed receipt
 - flipped-verdict receipt: verification failure
 
@@ -23,9 +23,9 @@ HELM AI Kernel demonstrates the pattern locally:
 ```mermaid
 flowchart LR
     Proposal["Agent proposes tool call"] --> Boundary["HELM boundary"]
-    Boundary --> Context{"Known identity, policy, and schema?"}
+    Boundary --> Context{"Does verified approval cover the tool and effect?"}
     Context -->|No| Deny["DENY or ESCALATE"]
-    Context -->|Yes| Allow["ALLOW fixture dispatch"]
+    Context -->|Yes| Allow["Evaluate the call against policy and schema"]
     Deny --> Receipt["Signed receipt"]
     Allow --> Receipt
     Receipt --> Verify["Offline verification"]

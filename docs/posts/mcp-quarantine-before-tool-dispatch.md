@@ -7,24 +7,25 @@ last_reviewed: 2026-06-02
 
 MCP makes tools discoverable to agents. That is powerful, but discovery is not
 authorization. A server can be unknown, a tool can be new, or a schema can be
-missing the pin needed for a safe dispatch decision.
+missing the pin needed for a dispatch decision.
 
 HELM AI Kernel treats that state as quarantine. Unknown servers, unknown tools,
 and missing schema pins return DENY or ESCALATE before fixture dispatch. A
-known schema-pinned call can be allowed.
+schema pin identifies the tool schema. The local demo also needs verified
+registry approval, so its pinned call stays quarantined.
 
 ## Quarantine Flow
 
 ```mermaid
 flowchart LR
     Discovery["MCP discovery"] --> Registry["HELM registry check"]
-    Registry --> Server{"Known server?"}
+    Registry --> Server{"Approved server?"}
     Server -->|No| Quarantine["Quarantine"]
     Server -->|Yes| Tool{"Known tool and schema pin?"}
     Tool -->|No| Quarantine
-    Tool -->|Yes| Permit["Authorize fixture call"]
+    Tool -->|Yes| Permit["Check approved scope and policy"]
     Quarantine --> Receipt["DENY or ESCALATE receipt"]
-    Permit --> Receipt
+    Permit --> Outcome["Record the decision"]
 ```
 
 ![HELM MCP quarantine and receipt proof board](../assets/helm-mcp-quarantine-demo.svg)
@@ -34,8 +35,8 @@ The local MCP launch demo exercises the path end to end:
 - inspect fixture metadata and schema
 - create a fail-closed wrapper profile
 - deny unknown server and unknown tool calls
-- approve a registry record bound to a HELM receipt
-- allow one schema-pinned `local.echo` fixture call
+- record an approval ceremony and attempt registry approval (HTTP 503)
+- refuse the schema-pinned `local.echo` call while the server is quarantined (HTTP 403)
 
 Run it locally:
 
@@ -46,8 +47,7 @@ make build
 bash scripts/launch/demo-mcp.sh
 ```
 
-The sanitized transcript is checked in at
-[`examples/launch/assets/mcp-quarantine.transcript.txt`](../../examples/launch/assets/mcp-quarantine.transcript.txt).
+An [earlier demo transcript](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/239d970d8ec2c4b61848f6c3ef7c10a252c672d9/examples/launch/assets/mcp-quarantine.transcript.txt) records a pinned call as ALLOW. Run the command above to see the current fixture outcomes.
 
 For a source-owned proof bundle with signed denial/escalation receipts, sealed
 EvidencePack output, and offline verifier output, run:

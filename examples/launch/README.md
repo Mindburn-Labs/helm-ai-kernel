@@ -10,10 +10,10 @@ data, and dry-run receipts.
 make launch-smoke
 ```
 
-The public proof board used by the README is generated from the same launch
-claims this suite exercises: unknown MCP inputs fail closed before fixture
-dispatch, schema-pinned calls are allowed, receipts verify, and tampered
-receipts fail verification.
+The MCP demo keeps unknown calls and the pinned `local.echo` call in
+quarantine. The diagram also shows the conditional dispatch path for a call
+with verified approval. The separate proof demo verifies a signed receipt
+and rejects a copy with a flipped verdict.
 
 ![HELM MCP quarantine and receipt proof board](../../docs/assets/helm-mcp-quarantine-demo.svg)
 

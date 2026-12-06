@@ -11,8 +11,7 @@ to approve it. For MCP and AI gateway workflows, that default matters.
 
 HELM AI Kernel demonstrates the pattern locally:
 
-- unknown MCP server: DENY
-- unknown MCP tool: DENY
+- unknown MCP server or tool stays quarantined (DENY or ESCALATE)
 - missing schema pin: DENY or ESCALATE
 - schema-pinned `local.echo` call remains quarantined because the local registry lacks verified approval
 - dangerous shell fixture: DENY with a signed receipt

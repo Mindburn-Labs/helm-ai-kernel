@@ -354,8 +354,8 @@
     <!-- DENY State (Emphasized Coral Banner, Seconds 1.2 to 3.4) -->
     <g class="text-deny-state" opacity="0" transform="translate(600 280)">
       <rect x="-140" y="-20" width="280" height="40" rx="8" fill="#ffe4e6" stroke="#f43f5e" stroke-width="1.5"/>
-      <text class="mono" x="0" y="5" fill="#be123c" font-size="14" font-weight="700">VERDICT: DENY (QUARANTINED)</text>
-      <text class="muted small" x="0" y="38" font-size="13" font-weight="600">Unknown server or tool blocked</text>
+      <text class="mono" x="0" y="5" fill="#be123c" font-size="14" font-weight="700">LOCAL DEMO: ESCALATE</text>
+      <text class="muted small" x="0" y="38" font-size="13" font-weight="600">Quarantined before dispatch</text>
     </g>
 
     <!-- ALLOW State (Emphasized Emerald/Teal Banner, Seconds 7.2 to 9.4) -->

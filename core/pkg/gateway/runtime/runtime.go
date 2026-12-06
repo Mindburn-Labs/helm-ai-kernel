@@ -665,8 +665,27 @@ func effectsFromEnv(getenv func(string) string, c *admission.Config) error {
 	if err != nil {
 		return err
 	}
-	c.Adapters = []adapters.Adapter{github.New(github.WithBaseURL(apiURL))}
-	app, err := custody.GitHubAppFromEnv(getenv)
+	opts := []github.Option{github.WithBaseURL(apiURL)}
+	var githubTransport http.RoundTripper
+	const mode = "HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER"
+	switch raw := strings.TrimSpace(getenv(mode)); raw {
+	case "", "false", "0":
+	case "true", "1":
+		base, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return fmt.Errorf("%s requires a configurable HTTP transport", mode)
+		}
+		// HTTP/1.1 does not send idle HTTP/2 control frames. Both token
+		// issuance and API calls use this pool and its configured proxy.
+		transport := github.WindowedTransport(base)
+		githubTransport = transport
+		opts = append(opts, github.WithWindowedPublisher(transport, slog.New(slog.NewJSONHandler(os.Stderr, nil))))
+		c.BoundGitHubPublishReadback = true
+	default:
+		return fmt.Errorf("%s must be true, 1, false or 0, not %q", mode, raw)
+	}
+	c.Adapters = []adapters.Adapter{github.New(opts...)}
+	app, err := custody.GitHubAppFromEnvWithTransport(getenv, githubTransport)
 	if err != nil {
 		return err
 	}

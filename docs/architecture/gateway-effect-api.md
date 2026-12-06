@@ -369,6 +369,15 @@ response, Observe finds the pull request by head and base. If the provider's
 answer was not definitive, the attempt stays UNKNOWN and is never
 re-dispatched blindly.
 
+A dedicated publisher can set `HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER=true`.
+It checks the head and existing open PR in parallel before creating a PR.
+GitHub App custody and the adapter share an HTTP/1.1 connection pool.
+The automatic readback uses the time left in `HELM_GATEWAY_DISPATCH_TIMEOUT`,
+then closes idle connections. Its diagnostic log records the public head,
+HTTP method, operation, status and request start and end times. The independent
+qualification proxy enforces the signed schedule and observes actual socket
+writes. A slow or inconclusive provider exchange can still return `UNKNOWN`.
+
 The read-back is SUCCEEDED only if `draft` matches the effect type (`true`
 for `create_draft`, `false` for `create`), `head_sha` equals the proposed value,
 `base_ref` equals `base`, and the title matches. Otherwise it

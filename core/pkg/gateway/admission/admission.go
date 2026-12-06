@@ -156,6 +156,9 @@ type Config struct {
 	// fence (dispatch_deadline) is the claim time plus this plus a minute.
 	// Default 2m.
 	DispatchTimeout time.Duration
+	// BoundGitHubPublishReadback keeps synchronous pull-request dispatch and
+	// automatic provider observation within the same network time budget.
+	BoundGitHubPublishReadback bool
 	// DispatchGrace is added to DispatchTimeout for the fence: a provider can
 	// still apply a write shortly after the gateway stopped waiting for it.
 	// Default 1m.

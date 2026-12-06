@@ -343,6 +343,7 @@ func withinValidity(chain []mandates.Mandate, now time.Time) bool {
 func (s *Service) send(ctx context.Context, c *claimed) {
 	ctx = context.WithoutCancel(ctx)
 	call, cancel := context.WithTimeout(ctx, s.cfg.DispatchTimeout)
+	deadline, _ := call.Deadline()
 	result := c.adapter.Dispatch(call, s.tokens(c.tenantID, c.effect), c.effect, c.permitDigest)
 	cancel()
 	var sent bool
@@ -358,8 +359,12 @@ func (s *Service) send(ctx context.Context, c *claimed) {
 		return
 	}
 	if sent {
-		s.readBack(ctx, observeTarget{tenantID: c.tenantID, workspaceID: c.workspaceID, attemptID: c.attemptID,
-			from: "DISPATCHED", effect: c.effect, adapter: c.adapter, resultSchema: s.resultSchemas[c.effect.EffectType]})
+		t := observeTarget{tenantID: c.tenantID, workspaceID: c.workspaceID, attemptID: c.attemptID,
+			from: "DISPATCHED", effect: c.effect, adapter: c.adapter, resultSchema: s.resultSchemas[c.effect.EffectType]}
+		if s.cfg.BoundGitHubPublishReadback && (c.effect.EffectType == effectargs.GitHubPullRequestCreateDraft || c.effect.EffectType == effectargs.GitHubPullRequestCreate) {
+			t.networkDeadline = deadline
+		}
+		s.readBack(ctx, t)
 	}
 }
 
@@ -499,6 +504,7 @@ func (s *Service) observeAttempt(ctx context.Context, tenantID, workspaceID, att
 
 // observeTarget is an attempt a read-back runs for, in state from.
 type observeTarget struct {
+	networkDeadline                        time.Time
 	tenantID, workspaceID, attemptID, from string
 	effect                                 adapters.Effect
 	adapter                                adapters.Adapter
@@ -509,7 +515,11 @@ type observeTarget struct {
 // the result if the attempt is still in the state the read-back started from.
 func (s *Service) readBack(ctx context.Context, t observeTarget) (existing bool) {
 	ctx = context.WithoutCancel(ctx)
-	call, cancel := context.WithTimeout(ctx, s.cfg.DispatchTimeout)
+	deadline := t.networkDeadline
+	if deadline.IsZero() {
+		deadline = time.Now().Add(s.cfg.DispatchTimeout)
+	}
+	call, cancel := context.WithDeadline(ctx, deadline)
 	result := t.adapter.Observe(call, s.tokens(t.tenantID, t.effect), t.effect)
 	cancel()
 	err := s.inTenant(ctx, t.tenantID, func(tx *sql.Tx) error {

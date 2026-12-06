@@ -10,14 +10,14 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
 case "$RENDER_GIF" in
-  0|1) ;;
+  0|1|transcript) ;;
   *)
-    echo "record-real-use-assets: HELM_RENDER_REAL_USE_GIF must be 0 or 1" >&2
+    echo "record-real-use-assets: HELM_RENDER_REAL_USE_GIF must be 0, 1, or transcript" >&2
     exit 1
     ;;
 esac
 
-if [[ ! -x "$BIN" ]]; then
+if [[ "$RENDER_GIF" != "transcript" && ! -x "$BIN" ]]; then
   make -C "$ROOT" build >/dev/null
 fi
 
@@ -68,11 +68,13 @@ sanitize() {
   '
 }
 
-run_capture
-{
-  printf '%s\n\n' '# quantum_posture: this sanitized capture references a classical Ed25519 local receipt signer; it is not a post-quantum or hybrid cryptographic claim.'
-  sanitize <"$RAW"
-} >"$TRANSCRIPT"
+if [[ "$RENDER_GIF" != "transcript" ]]; then
+  run_capture
+  {
+    printf '%s\n\n' '# quantum_posture: this sanitized capture references a classical Ed25519 local receipt signer; it is not a post-quantum or hybrid cryptographic claim.'
+    sanitize <"$RAW"
+  } >"$TRANSCRIPT"
+fi
 
 if ! grep -q "permissionDecision\":\"deny" "$TRANSCRIPT"; then
   echo "record-real-use-assets: capture did not include a hook DENY" >&2
@@ -89,7 +91,8 @@ if grep -q "target:    rm -rf /tmp/helm-risky-cleanup" "$TRANSCRIPT" || ! grep -
   exit 1
 fi
 
-cat >"$PROVENANCE" <<JSON
+if [[ "$RENDER_GIF" != "transcript" ]]; then
+  cat >"$PROVENANCE" <<JSON
 {
   "asset": "docs/assets/helm-real-use-deny-verify.transcript.txt",
   "kind": "real_cli_capture",
@@ -105,10 +108,11 @@ cat >"$PROVENANCE" <<JSON
   "transcript": "docs/assets/helm-real-use-deny-verify.transcript.txt"
 }
 JSON
+fi
 
-if [[ "$RENDER_GIF" == "1" ]]; then
+if [[ "$RENDER_GIF" != "0" ]]; then
   if ! command -v magick >/dev/null 2>&1; then
-    echo "record-real-use-assets: ImageMagick 'magick' is required when HELM_RENDER_REAL_USE_GIF=1" >&2
+    echo "record-real-use-assets: ImageMagick 'magick' is required to render the optional GIF" >&2
     exit 1
   fi
 
@@ -128,49 +132,38 @@ write_frame() {
   } >"$TMP/frame-${frame}.txt"
 }
 
-write_frame 1 <<'FRAME'
-$ helm-ai-kernel setup codex --dry-run --json \
-    --data-dir ~/.helm-ai-kernel
+{
+  grep -m 1 -F '$ helm-ai-kernel setup codex ' "$TRANSCRIPT"
+  echo
+  python3 - "$TRANSCRIPT" <<'PYTHON'
+import json
+import sys
 
-target:             codex
-client_config_path: ~/.codex/config.toml
-hook_config_path:   ~/.codex/hooks.json
-data_dir:           ~/.helm-ai-kernel
-kernel_url:         http://127.0.0.1:7714
+with open(sys.argv[1]) as transcript:
+    next(line for line in transcript if line.startswith("$ helm-ai-kernel setup codex "))
+    setup = json.loads(next(transcript))
+for field in ("target", "client_config_path", "hook_config_path", "data_dir", "kernel_url"):
+    print(f"{field + ':':<20}{setup[field]}")
+PYTHON
+} | write_frame 1
 
-This is a dry-run setup preview, not a demo script.
-FRAME
+{
+  grep -m 1 -F '$ printf <codex PreToolUse payload>' "$TRANSCRIPT" | fold -s -w 86
+  echo
+  python3 - "$TRANSCRIPT" <<'PYTHON'
+import json
+import sys
+import textwrap
 
-write_frame 2 <<'FRAME'
-$ printf <codex PreToolUse payload> | \
-    helm-ai-kernel hook pre-tool --client codex \
-    --data-dir ~/.helm-ai-kernel
+with open(sys.argv[1]) as transcript:
+    next(line for line in transcript if line.startswith("$ printf <codex PreToolUse payload>"))
+    hook = json.loads(next(transcript))["hookSpecificOutput"]
+for field in ("hookEventName", "permissionDecision", "permissionDecisionReason"):
+    print(textwrap.fill(f"{field}: {hook[field]}", width=86, subsequent_indent="  "))
+PYTHON
+} | write_frame 2
 
-payload:
-  tool:    Bash
-  command: rm -rf /tmp/helm-risky-cleanup
-
-hook output:
-  hookEventName:      PreToolUse
-  permissionDecision: deny
-  reason:             OPERATE_PERMISSIONS_EMPTY
-  receipt:            ~/.helm-ai-kernel/receipts/hooks/wpd_<decision>.json
-FRAME
-
-write_frame 3 <<'FRAME'
-$ helm-ai-kernel workstation verify-decision \
-    --receipt ~/.helm-ai-kernel/receipts/hooks/wpd_<decision>.json
-
-Workstation Policy Decision Verification
-  decision:  wpd_<decision>
-  verdict:   DENY
-  reason:    OPERATE_PERMISSIONS_EMPTY
-  effect:    WORKSTATION_SHELL_COMMAND
-  target:    sha256:<sha256>
-  hash:      <sha256>
-  integrity: true
-  trusted:   true
-FRAME
+sed -n '/^\$ helm-ai-kernel workstation verify-decision /,$p' "$TRANSCRIPT" | fold -s -w 86 | write_frame 3
 
 write_frame 4 <<'FRAME'
 What this real-use capture proves:
@@ -178,8 +171,8 @@ What this real-use capture proves:
 1. The setup command emits inspectable local config paths.
 2. The Codex-style PreToolUse hook denies a risky Bash call.
 3. HELM writes a decision receipt under ~/.helm-ai-kernel.
-4. The tiny CLI verifier checks the receipt offline.
-5. The captured verifier output proves both receipt integrity and the expected signer.
+4. The CLI verifies the receipt offline.
+5. The verifier reports receipt integrity and trust under the displayed anchor.
 
 No cloud account. No model key. No Docker. No production credentials.
 FRAME

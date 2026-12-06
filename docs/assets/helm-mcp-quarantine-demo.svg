@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
-  <title id="title">HELM AI Kernel execution firewall blueprint - Centered Symmetrical Flow</title>
-  <desc id="desc">A centered, highly legible blueprint-style architecture diagram showing model proposals entering the HELM policy boundary. Unpinned/unknown tool proposals fail closed and trigger Coral-colored quarantine DENY states with signed ProofGraph receipts. Schema-pinned tool proposals transition to safe Teal ALLOW states, execute their side-effects, and record verifiable audit receipts.</desc>
+  <title id="title">MCP quarantine in HELM AI Kernel</title>
+  <desc id="desc">The local MCP demo blocks unknown tools and servers. Even the schema-pinned local.echo call stays quarantined because registry approval is unavailable. The teal path shows where an authorized call would go if verified approval covered the tool and effect. ProofGraph links decision records by hash.</desc>
   <defs>
     <pattern id="minorGrid" width="16" height="16" patternUnits="userSpaceOnUse">
       <path d="M16 0H0V16" fill="none" stroke="#edf0f2" stroke-width="1"/>
@@ -240,7 +240,7 @@
   <!-- Header -->
   <g transform="translate(800 100)" text-anchor="middle">
     <text class="sans ink" x="0" y="0" font-size="46" font-weight="800" letter-spacing="-0.5px">HELM AI Kernel</text>
-    <text class="sans muted" x="0" y="38" font-size="22" font-weight="500">Open-source execution firewall for MCP and AI agents</text>
+    <text class="sans muted" x="0" y="38" font-size="22" font-weight="500">MCP quarantine in the local demo and the conditional dispatch path</text>
   </g>
 
   <!-- Flowchart Connections (Centered Pipeline & V-shape Ledger) -->
@@ -324,7 +324,7 @@
       
       <!-- State Badge -->
       <rect x="-65" y="110" width="130" height="28" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="1"/>
-      <text class="muted micro" x="0" y="128">schema-pinned</text>
+      <text class="muted micro" x="0" y="128">approval required</text>
     </g>
 
     <!-- 4. EFFECTS NODE (cx=1350, cy=450) -->
@@ -333,7 +333,7 @@
       <circle class="ring" cx="0" cy="0" r="65"/>
       <circle id="effects-node" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5" class="node-effects" cx="0" cy="0" r="52"/>
       <text class="ink nodeHead" x="0" y="-2">Effects</text>
-      <text class="muted nodeSubTight" x="0" y="19">Secure</text>
+      <text class="muted nodeSubTight" x="0" y="19">Conditional</text>
       <text class="muted nodeSubTight" x="0" y="34">Dispatch</text>
     </g>
 
@@ -343,7 +343,7 @@
       <circle class="ring" cx="0" cy="0" r="78"/>
       <circle id="pg-node" class="ring node-pg" cx="0" cy="0" r="65"/>
       <text class="ink nodeHead" x="0" y="-4" fill="#6366f1">ProofGraph</text>
-      <text class="muted nodeSub" x="0" y="19">immutable ledger</text>
+      <text class="muted nodeSub" x="0" y="19">hash-linked nodes</text>
     </g>
 
   </g>
@@ -354,15 +354,15 @@
     <!-- DENY State (Emphasized Coral Banner, Seconds 1.2 to 3.4) -->
     <g class="text-deny-state" opacity="0" transform="translate(600 280)">
       <rect x="-140" y="-20" width="280" height="40" rx="8" fill="#ffe4e6" stroke="#f43f5e" stroke-width="1.5"/>
-      <text class="mono" x="0" y="5" fill="#be123c" font-size="14" font-weight="700">VERDICT: DENY (QUARANTINED)</text>
-      <text class="muted small" x="0" y="38" font-size="13" font-weight="600">Unknown server and tool blocked</text>
+      <text class="mono" x="0" y="5" fill="#be123c" font-size="14" font-weight="700">LOCAL DEMO: ESCALATE</text>
+      <text class="muted small" x="0" y="38" font-size="13" font-weight="600">Quarantined before dispatch</text>
     </g>
 
     <!-- ALLOW State (Emphasized Emerald/Teal Banner, Seconds 7.2 to 9.4) -->
     <g class="text-allow-state" opacity="0" transform="translate(1000 280)">
       <rect x="-140" y="-20" width="280" height="40" rx="8" fill="#d1fae5" stroke="#10b981" stroke-width="1.5"/>
-      <text class="mono" x="0" y="5" fill="#065f46" font-size="14" font-weight="700">VERDICT: ALLOW (PINNED)</text>
-      <text class="muted small" x="0" y="38" font-size="13" font-weight="600">Schema-pinned fixture authorized</text>
+      <text class="mono" x="0" y="5" fill="#065f46" font-size="14" font-weight="700">IF VERIFIED AND AUTHORIZED</text>
+      <text class="muted small" x="0" y="38" font-size="13" font-weight="600">Conditional path outside the local demo</text>
     </g>
 
   </g>
@@ -376,17 +376,17 @@
       <!-- DENY -->
       <g transform="translate(0 5)">
         <circle cx="0" cy="0" r="7" fill="#f43f5e" filter="url(#glowRed)"/>
-        <text class="ink legendText" x="18" y="5">FAIL-CLOSED QUARANTINE: Deny unknown servers &amp; tools</text>
+        <text class="ink legendText" x="18" y="5">LOCAL DEMO: Pinned and unknown calls stay quarantined</text>
       </g>
       <!-- ALLOW -->
       <g transform="translate(450 5)">
         <circle cx="0" cy="0" r="7" fill="#14b8a6" filter="url(#glowTeal)"/>
-        <text class="ink legendText" x="18" y="5">AUTHORIZED EXECUTION: Allow schema-pinned tool calls</text>
+        <text class="ink legendText" x="18" y="5">CONDITIONAL: Dispatch requires verified approval</text>
       </g>
       <!-- RECORD -->
       <g transform="translate(870 5)">
         <circle cx="0" cy="0" r="7" fill="#818cf8" filter="url(#glowViolet)"/>
-        <text class="ink legendText" x="18" y="5">VERIFIABLE LEDGER: Record audit receipts</text>
+        <text class="ink legendText" x="18" y="5">PROOFGRAPH: Hash-linked records</text>
       </g>
     </g>
   </g>

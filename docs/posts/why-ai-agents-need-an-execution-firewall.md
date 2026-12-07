@@ -11,7 +11,7 @@ tool, export customer data, or run a shell command. Those requests need a
 deterministic execution boundary before anything reaches the tool.
 
 HELM AI Kernel is an open-source execution firewall for MCP and AI agents. It
-intercepts proposed tool calls, evaluates policy before dispatch, records
+evaluates policy before dispatch for calls routed through its boundary, records
 ALLOW, DENY, or ESCALATE decisions, and emits signed receipts that can be
 verified offline.
 
@@ -30,10 +30,10 @@ flowchart LR
 
 ![HELM MCP quarantine and receipt proof board](../assets/helm-mcp-quarantine-demo.svg)
 
-The key idea is simple: the agent can propose, but HELM decides whether the
-side effect is authorized. Unknown MCP servers and tools fail closed before
-fixture dispatch. Schema-pinned calls can be allowed. A DENY decision produces
-a receipt, and a flipped-verdict copy fails verification.
+The MCP demo refuses unknown servers and tools before dispatch. Its pinned
+`local.echo` call also stays quarantined because verified registry approval is
+unavailable. The separate proof demo produces a DENY receipt and rejects a
+copy with a flipped verdict.
 
 Run the local proof path without an account or production credentials:
 

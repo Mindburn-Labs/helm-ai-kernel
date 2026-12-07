@@ -115,7 +115,8 @@ Current assets:
   output: `integrity: true` and `trusted: true`. Machine-readable provenance:
   [helm-real-use-deny-verify.provenance.json](assets/helm-real-use-deny-verify.provenance.json).
   An optional rendered GIF can be generated locally with
-  `HELM_RENDER_REAL_USE_GIF=1 make real-use-assets`; the transcript is the
+  `HELM_RENDER_REAL_USE_GIF=transcript make real-use-assets` to render the existing capture,
+  or `HELM_RENDER_REAL_USE_GIF=1 make real-use-assets` to capture a new run and render it. The transcript is the
   canonical review record.
 - MCP quarantine proof board source: [helm-mcp-quarantine-demo.svg](assets/helm-mcp-quarantine-demo.svg)
 - Sanitized transcripts: [examples/launch/assets](../examples/launch/assets)

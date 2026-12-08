@@ -166,11 +166,7 @@ func readStorageProof(filePath string) ([]byte, error) {
 	return data, err
 }
 
-func verifyStorageWitness(data []byte, seal EvidencePackSeal, cfg *EvidencePackTrustConfig, archive string, now time.Time) (string, error) {
-	var envelope dsse.Envelope
-	if err := decodeClosedWitnessJSON(data, &envelope); err != nil {
-		return "invalid", fmt.Errorf("parse storage witness: %w", err)
-	}
+func verifyStorageWitness(envelope *dsse.Envelope, seal EvidencePackSeal, cfg *EvidencePackTrustConfig, archive string, now time.Time, verifiedSealKey ed25519.PublicKey) (string, error) {
 	if envelope.PayloadType != storageWitnessPayloadType || len(envelope.Signatures) != 1 {
 		return "invalid", errors.New("unsupported storage witness payload type or signature count")
 	}
@@ -185,8 +181,11 @@ func verifyStorageWitness(data []byte, seal EvidencePackSeal, cfg *EvidencePackT
 		return "invalid", errors.New("storage witness requires configured S3 storage")
 	}
 	pub, _ := hex.DecodeString(trust.PublicKey)
-	if strings.EqualFold(trust.PublicKey, cfg.TrustedKeys[seal.Signer.KeyID]) || strings.EqualFold(trust.PublicKey, cfg.Signer.PublicKey) || strings.EqualFold(trust.PublicKey, seal.Signer.PublicKey) {
-		return "invalid", errors.New("storage witness key must be independent of the pack signer")
+	if len(verifiedSealKey) != ed25519.PublicKeySize {
+		return externalProofUnverifiable, errors.New("storage witness independence requires a verified pack signing key")
+	}
+	if bytes.Equal(pub, verifiedSealKey) {
+		return "invalid", errors.New("storage witness key must be independent of the verified pack signing key")
 	}
 	signature := envelope.Signatures[0]
 	payload, err := envelope.DecodeB64Payload()

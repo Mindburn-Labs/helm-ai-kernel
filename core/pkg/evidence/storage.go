@@ -3,6 +3,7 @@ package evidence
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 )
 
 const (
@@ -24,7 +26,11 @@ const (
 	legacyEvidencePackStorageReceiptSchemaS3 = "helm.evidencepack.storage.s3-object-lock.v1"
 )
 
+// EvidencePackStorageReceipt represents either unsigned legacy metadata or a
+// DSSE witness. Reading an envelope does not authenticate it.
 type EvidencePackStorageReceipt struct {
+	Witness *dsse.Envelope `json:"-"`
+
 	SchemaVersion string    `json:"schema_version"`
 	StorageType   string    `json:"storage_type"`
 	SubjectRoot   string    `json:"subject_root"`
@@ -37,6 +43,36 @@ type EvidencePackStorageReceipt struct {
 	RetentionMode string    `json:"retention_mode"`
 	RetainUntil   time.Time `json:"retain_until"`
 	StoredAt      time.Time `json:"stored_at"`
+}
+
+type legacyStorageReceiptJSON EvidencePackStorageReceipt
+
+func (r EvidencePackStorageReceipt) MarshalJSON() ([]byte, error) {
+	if r.Witness != nil {
+		return json.Marshal(r.Witness)
+	}
+	return json.Marshal(legacyStorageReceiptJSON(r))
+}
+
+func (r *EvidencePackStorageReceipt) UnmarshalJSON(data []byte) error {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields["payloadType"] != nil || fields["signatures"] != nil || fields["payload"] != nil {
+		var envelope dsse.Envelope
+		if err := decodeClosedWitnessJSON(data, &envelope); err != nil {
+			return fmt.Errorf("parse storage witness: %w", err)
+		}
+		*r = EvidencePackStorageReceipt{Witness: &envelope}
+		return nil
+	}
+	var legacy legacyStorageReceiptJSON
+	if err := json.Unmarshal(data, &legacy); err != nil {
+		return err
+	}
+	*r = EvidencePackStorageReceipt(legacy)
+	return nil
 }
 
 var loadS3ObjectLockConfig = config.LoadDefaultConfig
@@ -60,7 +96,7 @@ func WriteStorageReceipt(path string, receipt EvidencePackStorageReceipt) error 
 }
 
 func ReadStorageReceipt(path string) (*EvidencePackStorageReceipt, error) {
-	data, err := os.ReadFile(path)
+	data, err := readStorageProof(path)
 	if err != nil {
 		return nil, err
 	}
@@ -148,10 +184,17 @@ func StoreArchiveWithS3ObjectLock(ctx context.Context, archivePath, subjectRoot 
 }
 
 func VerifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time) (string, string, []string) {
-	return verifyStorageReceiptForSeal(seal, profile, explicitPath, objectPath, now, nil)
+	return verifyStorageDocument(seal, profile, explicitPath, objectPath, now, nil, nil)
 }
 
-func verifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time, cfg *EvidencePackTrustConfig) (string, string, []string) {
+func verifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time, cfg *EvidencePackTrustConfig, verifiedSealKey ed25519.PublicKey) (string, string, []string) {
+	if cfg == nil || cfg.StorageWitness == nil {
+		return VerifyStorageReceiptForSeal(seal, profile, explicitPath, objectPath, now)
+	}
+	return verifyStorageDocument(seal, profile, explicitPath, objectPath, now, cfg, verifiedSealKey)
+}
+
+func verifyStorageDocument(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time, cfg *EvidencePackTrustConfig, verifiedSealKey ed25519.PublicKey) (string, string, []string) {
 	profile = NormalizeEvidenceTrustProfile(profile)
 	path := firstNonEmpty(explicitPath, seal.Storage.Receipt)
 	if strings.TrimSpace(path) == "" {
@@ -160,24 +203,19 @@ func verifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustPro
 		}
 		return "missing", "", []string{fmt.Sprintf("%s profile requires storage receipt", profile)}
 	}
-	data, err := readStorageProof(path)
+	receipt, err := ReadStorageReceipt(path)
 	if err != nil {
-		return "missing", path, []string{fmt.Sprintf("read storage receipt: %v", err)}
+		if os.IsNotExist(err) {
+			return "missing", path, []string{fmt.Sprintf("read storage receipt: %v", err)}
+		}
+		return "invalid", path, []string{fmt.Sprintf("read storage receipt: %v", err)}
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return "invalid", path, []string{fmt.Sprintf("parse storage receipt: %v", err)}
-	}
-	if fields["payloadType"] != nil || fields["signatures"] != nil || fields["payload"] != nil {
-		status, err := verifyStorageWitness(data, seal, cfg, objectPath, now)
+	if receipt.Witness != nil {
+		status, err := verifyStorageWitness(receipt.Witness, seal, cfg, objectPath, now, verifiedSealKey)
 		if err != nil {
 			return status, path, []string{err.Error()}
 		}
 		return status, path, nil
-	}
-	var receipt EvidencePackStorageReceipt
-	if err := json.Unmarshal(data, &receipt); err != nil {
-		return "invalid", path, []string{fmt.Sprintf("parse storage receipt: %v", err)}
 	}
 	var errs []string
 	if receipt.SchemaVersion != EvidencePackStorageReceiptSchemaS3 && receipt.SchemaVersion != legacyEvidencePackStorageReceiptSchemaS3 {

@@ -27,7 +27,7 @@ import (
 	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 )
 
-func witnessFixture(t *testing.T) ([]byte, EvidencePackSeal, string) {
+func witnessFixture(t *testing.T) ([]byte, EvidencePackSeal, string, *FileDevEvidenceSigner) {
 	t.Helper()
 	dir := writeSealTestPack(t, map[string][]byte{"event.json": []byte(`{"ok":true}`)})
 	signer, err := NewFileDevEvidenceSigner(t.TempDir())
@@ -36,7 +36,7 @@ func witnessFixture(t *testing.T) ([]byte, EvidencePackSeal, string) {
 	}
 	seal, err := SealEvidencePack(context.Background(), dir, SealEvidencePackOptions{
 		Profile:     EvidenceTrustProfileDevLocal,
-		Signer:      signer,
+		Signer:      struct{ EvidenceSigner }{signer},
 		TrustConfig: &EvidencePackTrustConfig{},
 		Storage:     EvidencePackSealStorage{Type: "s3", URI: "s3://audit/release/"},
 	})
@@ -60,11 +60,11 @@ func witnessFixture(t *testing.T) ([]byte, EvidencePackSeal, string) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-	return buf.Bytes(), *seal, dir
+	return buf.Bytes(), *seal, dir, signer
 }
 
 func TestStorageWitnessAuthenticatedVersionAndOfflineVerification(t *testing.T) {
-	archive, seal, packDir := witnessFixture(t)
+	archive, seal, packDir, packSigner := witnessFixture(t)
 	archivePath := filepath.Join(t.TempDir(), "pack.tar")
 	if err := os.WriteFile(archivePath, archive, 0600); err != nil {
 		t.Fatal(err)
@@ -74,6 +74,10 @@ func TestStorageWitnessAuthenticatedVersionAndOfflineVerification(t *testing.T) 
 	until := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Second)
 	var reads []string
 	provider := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.Header.Get("Authorization"), "accept-encoding") {
+			http.Error(w, "proxy normalized signed Accept-Encoding", http.StatusForbidden)
+			return
+		}
 		if r.Method != "GET" || r.URL.Path != "/audit/release/pack.tar" || r.URL.Query().Get("versionId") != "v17" || !strings.HasPrefix(r.Header.Get("Authorization"), "AWS4-HMAC-SHA256 Credential=witness/") {
 			http.Error(w, "wrong S3 read or missing SigV4", 403)
 			return
@@ -119,7 +123,7 @@ func TestStorageWitnessAuthenticatedVersionAndOfflineVerification(t *testing.T) 
 		t.Fatalf("unbound proof %+v", proof)
 	}
 	cfg := EvidencePackTrustConfig{StorageWitness: &StorageWitnessTrust{Endpoint: provider.URL, PublicKey: hex.EncodeToString(pub)}, Storage: EvidencePackSealStorage{Type: "s3", URI: seal.Storage.URI}}
-	cfg.TrustedKeys = map[string]string{seal.Signer.KeyID: seal.Signer.PublicKey}
+	cfg.TrustedKeys = map[string]string{seal.Signer.KeyID: packSigner.PublicKeyHex()}
 	proofPath := filepath.Join(t.TempDir(), "proof.json")
 	write := func(e dsse.Envelope) {
 		t.Helper()
@@ -129,9 +133,16 @@ func TestStorageWitnessAuthenticatedVersionAndOfflineVerification(t *testing.T) 
 		}
 	}
 	write(*envelope)
+	receipt, err := ReadStorageReceipt(proofPath)
+	if err != nil || receipt.Witness == nil || receipt.Witness.Payload != envelope.Payload {
+		t.Fatalf("reading signed witness changed its payload: %v", err)
+	}
+	if err := WriteStorageReceipt(proofPath, *receipt); err != nil {
+		t.Fatal(err)
+	}
 	expect := func(t *testing.T, c *EvidencePackTrustConfig, s EvidencePackSeal, file string, now time.Time, want string) {
 		t.Helper()
-		status, _, errs := verifyStorageReceiptForSeal(s, EvidenceTrustProfileCustomer, proofPath, file, now, c)
+		status, _, errs := verifyStorageReceiptForSeal(s, EvidenceTrustProfileCustomer, proofPath, file, now, c, packSigner.publicKey)
 		if status != want || (len(errs) == 0) != (want == "verified") {
 			t.Fatalf("got %s %v, want %s", status, errs, want)
 		}
@@ -146,6 +157,38 @@ func TestStorageWitnessAuthenticatedVersionAndOfflineVerification(t *testing.T) 
 		t.Fatalf("native verifier failed: %+v", result)
 	}
 
+	if seal.Signer.PublicKey != "" {
+		t.Fatal("fixture unexpectedly embeds a public key")
+	}
+	for _, source := range []string{"environment", "normalized trusted key", "missing verified signer"} {
+		t.Run(source, func(t *testing.T) {
+			testCfg := cfg
+			testCfg.StorageWitness = &StorageWitnessTrust{Endpoint: provider.URL, PublicKey: packSigner.PublicKeyHex()}
+			testCfg.TrustedKeys = nil
+			sameKey, err := WitnessS3ObjectLock(context.Background(), StorageWitnessSource{Endpoint: provider.URL, Bucket: "audit", Prefix: "release/", Region: "us-east-1"}, "release/pack.tar", "v17", packSigner.privateKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(*sameKey)
+			defer write(*envelope)
+			t.Setenv("HELM_EVIDENCE_TRUSTED_PUBLIC_KEY_HEX", "")
+			t.Setenv("HELM_EVIDENCE_SIGNER_PUBLIC_KEY_HEX", "")
+			normalized := " " + strings.ToUpper(packSigner.PublicKeyHex()) + " "
+			wantStatus := "invalid"
+			switch source {
+			case "environment":
+				t.Setenv("HELM_EVIDENCE_TRUSTED_PUBLIC_KEY_HEX", normalized)
+			case "normalized trusted key":
+				testCfg.TrustedKeys = map[string]string{seal.Signer.KeyID: normalized}
+			default:
+				wantStatus = "unverifiable"
+			}
+			result := VerifyEvidencePackSeal(packDir, VerifyEvidencePackSealOptions{TrustConfig: &testCfg, StorageReceiptPath: proofPath, StorageObjectPath: archivePath})
+			if result.StorageStatus != wantStatus || result.SignatureValid != (source != "missing verified signer") {
+				t.Fatalf("unproven independence admitted: %+v", result)
+			}
+		})
+	}
 	expect(t, &cfg, seal, archivePath, now, "verified")
 	expect(t, nil, seal, archivePath, now, "unverifiable")
 	expect(t, &cfg, seal, "", now, "unverifiable")
@@ -163,9 +206,6 @@ func TestStorageWitnessAuthenticatedVersionAndOfflineVerification(t *testing.T) 
 	stricter := *cfg.StorageWitness
 	stricter.MinRetentionDays = 399
 	bad.StorageWitness = &stricter
-	expect(t, &bad, seal, archivePath, now, "invalid")
-	bad = cfg
-	bad.Signer.PublicKey = hex.EncodeToString(pub)
 	expect(t, &bad, seal, archivePath, now, "invalid")
 	bad = cfg
 	bad.StorageWitness = &StorageWitnessTrust{Endpoint: provider.URL, PublicKey: strings.Repeat("cd", 32)}

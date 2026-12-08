@@ -446,7 +446,11 @@ func VerifyEvidencePackSeal(packDir string, opts VerifyEvidencePackSealOptions) 
 	anchorStatus, anchorErrs := verifyEvidenceAnchorReceipts(context.Background(), seal, cfg, profile)
 	result.AnchorStatus = anchorStatus
 	result.Errors = append(result.Errors, anchorErrs...)
-	storageStatus, storageReceipt, storageErrs := verifyStorageReceiptForSeal(seal, profile, opts.StorageReceiptPath, opts.StorageObjectPath, now, cfg)
+	var verifiedSealKey ed25519.PublicKey
+	if result.SignatureValid {
+		verifiedSealKey = publicKey
+	}
+	storageStatus, storageReceipt, storageErrs := verifyStorageReceiptForSeal(seal, profile, opts.StorageReceiptPath, opts.StorageObjectPath, now, cfg, verifiedSealKey)
 	result.StorageStatus = storageStatus
 	if storageReceipt != "" {
 		result.StorageReceipt = storageReceipt

@@ -22,6 +22,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/smithy-go/middleware"
 	"github.com/secure-systems-lab/go-securesystemslib/dsse"
 )
 
@@ -58,12 +59,24 @@ func WitnessS3ObjectLock(ctx context.Context, source StorageWitnessSource, key, 
 	}
 	// A redirect could transfer observation to a different authority. TLS
 	// authentication and SigV4 must terminate at the configured S3 origin.
-	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	transport := &http.Transport{Proxy: http.ProxyFromEnvironment, DisableCompression: true, ForceAttemptHTTP2: true}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	cfg, err := loadS3ObjectLockConfig(ctx, config.WithRegion(source.Region), config.WithHTTPClient(client))
 	if err != nil {
 		return nil, fmt.Errorf("configure witness provider: %w", err)
 	}
-	svc := s3.NewFromConfig(cfg, func(o *s3.Options) { o.BaseEndpoint = aws.String(source.Endpoint); o.UsePathStyle = true })
+	svc := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(source.Endpoint)
+		o.UsePathStyle = true
+		// An HTTPS reverse proxy may normalize Accept-Encoding. Keep this
+		// transport-only header outside SigV4, as the S3 presigner does. The
+		// transport above still reads the response bytes without decompression.
+		o.APIOptions = append(o.APIOptions, func(stack *middleware.Stack) error {
+			_, err := stack.Finalize.Remove("DisableAcceptEncodingGzip")
+			return err
+		})
+	})
 	obj, err := svc.GetObject(ctx, &s3.GetObjectInput{Bucket: &source.Bucket, Key: &key, VersionId: &version})
 	if err != nil {
 		return nil, fmt.Errorf("read versioned storage object: %w", err)

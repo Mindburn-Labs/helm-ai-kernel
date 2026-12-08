@@ -177,9 +177,9 @@ expected Kernel release workflow identity. In a directory containing the public
 release assets, run:
 
 ```bash
-tag=v0.13.1
+HELM_TAG=v0.13.1
 cosign verify-blob --bundle evidence-verifier-trust.json.cosign.bundle \
-  --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${tag}" \
+  --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${HELM_TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   evidence-verifier-trust.json
 helm-ai-kernel verify --profile customer --config evidence-verifier-trust.json \

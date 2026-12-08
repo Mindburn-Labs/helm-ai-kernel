@@ -77,7 +77,7 @@ helm upgrade --install helm-ai-kernel deploy/helm-chart \
 | `helm.dataDir` | `/data` | Mounted from the chart PVC or `emptyDir`. |
 | `helm.proxy.enabled` | `true` | Sets `HELM_ENABLE_OPENAI_PROXY=1` and `HELM_UPSTREAM_URL`. |
 | `helm.storage.type` | `sqlite` | Uses local SQLite unless another supported store is configured. |
-| `persistence.enabled` | `true` | Creates or reuses a PVC for receipts, state, and artifacts. |
+| `persistence.enabled` | `true` | Creates or reuses a PVC for receipts, state, and artifacts. A chart-created PVC is annotated `helm.sh/resource-policy: keep` and survives `helm uninstall`. |
 | `ingress.enabled` | `false` | Optional ingress; provide TLS and ingress class explicitly. |
 | `helm.tls.existingSecret` | empty | `kubernetes.io/tls` Secret whose `tls.crt` and `tls.key` serve the API listener over HTTPS (`HELM_TLS_CERT_FILE`, `HELM_TLS_KEY_FILE`). Empty keeps plain HTTP. |
 | `helm.tls.clientAuth` | empty | `require` or `verify-if-given` client certificates against the Secret's `ca.crt` (`HELM_TLS_CLIENT_AUTH`, `HELM_TLS_CLIENT_CA_FILE`). Needs `helm.tls.existingSecret`. |

@@ -108,6 +108,9 @@ helm_release_evidence_prepare() {
     --store s3
     --store-uri "$storage_uri"
     --object-lock
+    # The release writer requests 400 days. Allow for the time between upload
+    # and observation, then require at least 399 days at that observation.
+    --storage-witness-min-retention-days 399
     --storage-witness-public-key "$HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY"
     --storage-witness-endpoint "$HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT"
     --data-dir "$data_dir"

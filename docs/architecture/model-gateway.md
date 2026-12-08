@@ -265,6 +265,16 @@ a refusal; at most 1 MiB):
   times), because the provider or an upstream that passes Anthropic's tariff
   through bills a write above the input price; on an `openai` route they
   default to the input price, as OpenAI bills no write.
+- An OpenRouter route can set `openrouter_upstream` to an object containing the
+  provider's base `slug` from the OpenRouter endpoint catalogue and its reported
+  display `name`. The gateway sends the configured model and a single-provider
+  `only` list with fallbacks disabled. Caller-supplied routing controls are
+  refused. A successful response must identify that provider. Streams withhold
+  their opening events until the router identifies it. An absent or conflicting
+  identity leaves the attempt unknown with its reservation held as an estimate.
+  The signed observation source includes the returned provider. This identifies
+  a provider at the organization level. Region, service tier and data-handling
+  terms require separate qualification.
 - Provider keys are files the deployment mounts into the gateway Pod only (rule
   R8): the file is read when the gateway starts and again when it changes, and
   the gateway refuses to start on a missing, empty or unusable one. A key never

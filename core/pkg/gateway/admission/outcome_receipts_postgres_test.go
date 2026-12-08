@@ -324,7 +324,7 @@ func TestPostgresModelCallOutcomesCarryReceipts(t *testing.T) {
 	// Confirmed: OBSERVED and SETTLED in one transaction, each receipted at
 	// its own version, both on the one observation of the response.
 	claim, _ := f.claimModel("mi:receipt:confirmed", 3_000)
-	confirmed, err := f.svc.SettleModelCall(ctx, claim, ModelCallOutcome{Result: ModelCallConfirmed, ConfirmedMicros: 1_200,
+	confirmed, err := f.svc.SettleModelCall(ctx, claim, ModelCallOutcome{Result: ModelCallConfirmed, ConfirmedMicros: 1_200, ServingProvider: &ModelServingProvider{Slug: "example", Name: "Example Provider"},
 		Usage: []byte(`{"output_tokens":40, "cost":1.50, "rate":1e-7, "input_tokens":100}`), EvidenceDigest: sha(body)})
 	must(t, err)
 	wantOutcome(t, "confirmed", confirmed, "SETTLED", "SUCCEEDED", "")
@@ -333,7 +333,8 @@ func TestPostgresModelCallOutcomesCarryReceipts(t *testing.T) {
 	// 1.50 is 1.5 and 1e-7 stays 1e-7, though JSONB renders it 0.0000001.
 	usage := hex.EncodeToString(sha([]byte(`{"cost":1.5,"input_tokens":100,"output_tokens":40,"rate":1e-7}`)))
 	if bs[1].AttemptVersion != confirmed.Version-1 || bs[2].FromState != "OBSERVED" || bs[1].Observation.ID != bs[2].Observation.ID ||
-		bs[2].Observation.Source != modelObservationSource || bs[2].Observation.EvidenceDigest != hex.EncodeToString(sha(body)) ||
+		bs[1].Observation.Source != "gateway.model/openrouter/example/Example Provider" || bs[2].Observation.Source != bs[1].Observation.Source ||
+		bs[2].Observation.EvidenceDigest != hex.EncodeToString(sha(body)) ||
 		bs[2].SettledBy != settledByModelCall || bs[2].Reservation != "confirmed" ||
 		*bs[2].ModelCall != (bindingModelCall{State: SettlementConfirmed, CurrencyCode: "USD", HeldMicros: "3000", ConfirmedMicros: "1200", BillableMicros: "1200", UsageDigest: usage}) ||
 		*bs[1].ModelCall != *bs[2].ModelCall || len(bs[2].Exposures) != 1 || bs[2].Exposures[0].Amount != "1200" {

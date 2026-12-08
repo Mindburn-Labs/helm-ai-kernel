@@ -341,6 +341,8 @@ if (
     exit 1
 fi
 log_step "tampered release EvidencePack rejected"
+cp "$HELM_RELEASE_EVIDENCE_PREPARED_CONFIG_PATH" "$ASSETS_DIR/evidence-verifier-trust.json"
+cp "$HELM_RELEASE_EVIDENCE_PREPARED_STORAGE_RECEIPT_PATH" "$ASSETS_DIR/evidence-storage-receipt.json"
 
 (
     cd "$ASSETS_DIR"

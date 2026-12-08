@@ -42,6 +42,7 @@ GitHub release before publication is claimed:
 - `v0.13.1.openvex.json`
 - `release-attestation.json`
 - `evidence-pack.tar`
+- `evidence-storage-receipt.json` and `evidence-verifier-trust.json`
 - `release.high_risk.v3.toml`
 - `sample-policy-material.tar`
 - `helm-ai-kernel.mcpb`

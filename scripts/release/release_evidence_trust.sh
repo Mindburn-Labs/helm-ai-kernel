@@ -14,6 +14,9 @@ helm_release_evidence_contract_complete() {
   [[ -n "${HELM_RELEASE_EVIDENCE_PROFILE:-}" ]] &&
     [[ -n "${HELM_RELEASE_EVIDENCE_ANCHOR_TYPE:-}" ]] &&
     [[ -n "${HELM_RELEASE_EVIDENCE_ANCHOR_URI:-}" ]] &&
+    [[ "${HELM_RELEASE_EVIDENCE_ANCHOR_TYPE:-}" != "rfc3161" || -r "${HELM_RELEASE_EVIDENCE_TSA_CA_FILE:-}" ]] &&
+    [[ -n "${HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY:-}" ]] &&
+    [[ -n "${HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT:-}" ]] &&
     [[ -n "${HELM_RELEASE_EVIDENCE_STORAGE_URI:-}" ]] &&
     [[ -n "${HELM_EVIDENCE_KMS_KEY_ID:-${HELM_EVIDENCE_SIGNER_KEY_ID:-}}" ]] &&
     [[ -n "${HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX:-}" ]] &&
@@ -78,6 +81,14 @@ helm_release_evidence_prepare() {
     helm_release_evidence_error "$caller" "HELM_EVIDENCE_KMS_KEY_ID, HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX, and HELM_EVIDENCE_KMS_SIGN_COMMAND must be configured"
     return 1
   fi
+  if [[ "$anchor_type" == rfc3161 && ! -r "${HELM_RELEASE_EVIDENCE_TSA_CA_FILE:-}" ]]; then
+    helm_release_evidence_error "$caller" "HELM_RELEASE_EVIDENCE_TSA_CA_FILE must name the trusted time-stamping CA"
+    return 1
+  fi
+  if [[ -z "${HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY:-}" || -z "${HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT:-}" ]]; then
+    helm_release_evidence_error "$caller" "configure the storage witness public key and S3 endpoint"
+    return 1
+  fi
   if ! helm_release_evidence_contract_complete; then
     helm_release_evidence_error "$caller" "exactly one storage receipt source is required via HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND, HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_PATH, or HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_JSON"
     return 1
@@ -87,8 +98,7 @@ helm_release_evidence_prepare() {
     return 1
   fi
 
-  mkdir -p "$data_dir"
-  chmod 700 "$data_dir"
+  mkdir -p "$data_dir" && chmod 700 "$data_dir" || return 1
   trust_args=(
     "$kernel_bin" evidence trust init
     --profile "$profile"
@@ -97,13 +107,19 @@ helm_release_evidence_prepare() {
     --anchor-uri "$anchor_uri"
     --store s3
     --store-uri "$storage_uri"
+    --object-lock
+    --storage-witness-public-key "$HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY"
+    --storage-witness-endpoint "$HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT"
     --data-dir "$data_dir"
     --json
   )
-  if [[ "$profile" == "high-assurance" ]]; then
-    trust_args+=(--object-lock)
+  if [[ "$anchor_type" == rfc3161 ]]; then
+    trust_args+=(--tsa-ca-file "$HELM_RELEASE_EVIDENCE_TSA_CA_FILE")
   fi
-  "${trust_args[@]}" >"$trust_json"
+  # The release publishes this verifier configuration. The producer receives
+  # its signing command separately at seal time. Only public inputs enter here.
+  env -i HELM_EVIDENCE_KMS_KEY_ID="$kms_key_id" HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX="$kms_public_key" \
+    "${trust_args[@]}" >"$trust_json" || return 1
 
   HELM_RELEASE_EVIDENCE_PREPARED_CONFIG_PATH="$(
     python3 - "$trust_json" <<'PY'
@@ -117,7 +133,7 @@ if not isinstance(path, str) or not path:
     raise SystemExit("trust init JSON did not return a config path")
 print(path)
 PY
-  )"
+  )" || return 1
 
   HELM_RELEASE_EVIDENCE_PREPARED_PROFILE="$profile"
   HELM_RELEASE_EVIDENCE_PREPARED_DATA_DIR="$data_dir"
@@ -170,20 +186,20 @@ helm_release_evidence_write_storage_receipt() {
     helm_release_evidence_error "$caller" "storage receipt source contract is incomplete"
     return 1
   fi
-  mkdir -p "$(dirname "$out_path")"
+  mkdir -p "$(dirname "$out_path")" || return 1
   if [[ -n "$receipt_command" ]]; then
     HELM_RELEASE_EVIDENCE_ARCHIVE_PATH="$archive_path" \
       HELM_RELEASE_EVIDENCE_SUBJECT_ROOT="$subject_root" \
-      sh -c "$receipt_command" >"$out_path"
+      sh -c "$receipt_command" >"$out_path" || return 1
   elif [[ -n "$receipt_path" ]]; then
     if [[ ! -f "$receipt_path" ]]; then
       helm_release_evidence_error "$caller" "storage receipt path does not exist: $receipt_path"
       return 1
     fi
-    cp "$receipt_path" "$out_path"
+    cp "$receipt_path" "$out_path" || return 1
   else
     printf '%s' "$receipt_json" >"$out_path"
   fi
-  chmod 600 "$out_path"
+  [[ -s "$out_path" ]] && chmod 600 "$out_path" || return 1
   HELM_RELEASE_EVIDENCE_PREPARED_STORAGE_RECEIPT_PATH="$out_path"
 }

@@ -149,7 +149,7 @@ PROTECTED_SECRET_ENVIRONMENTS = {
     "HELM_EVIDENCE_KMS_KEY_ID": "release-production",
     "HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX": "release-production",
     "HELM_EVIDENCE_KMS_SIGN_COMMAND": "release-production",
-    "HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND": "release-production",
+    "HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_COMMAND": "release-production",
     "HOMEBREW_TAP_TOKEN": "release-production",
 }
 
@@ -803,7 +803,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("HELM_RELEASE_EVIDENCE_ANCHOR_TYPE: ${{ vars.HELM_RELEASE_EVIDENCE_ANCHOR_TYPE }}", binaries)
         self.assertIn("HELM_RELEASE_EVIDENCE_ANCHOR_URI: ${{ vars.HELM_RELEASE_EVIDENCE_ANCHOR_URI }}", binaries)
         self.assertIn("HELM_RELEASE_EVIDENCE_STORAGE_URI: ${{ vars.HELM_RELEASE_EVIDENCE_STORAGE_URI }}", binaries)
-        self.assertIn("HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND: ${{ secrets.HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND }}", binaries)
+        self.assertIn("HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND: ${{ secrets.HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_COMMAND }}", binaries)
         self.assertIn("HELM_EVIDENCE_KMS_KEY_ID: ${{ secrets.HELM_EVIDENCE_KMS_KEY_ID }}", binaries)
         self.assertIn("HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX: ${{ secrets.HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX }}", binaries)
         self.assertIn("HELM_EVIDENCE_KMS_SIGN_COMMAND: ${{ secrets.HELM_EVIDENCE_KMS_SIGN_COMMAND }}", binaries)
@@ -1006,6 +1006,45 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
                         )
                         # Different bytes under the same name: the lists differ.
                         self.assertNotEqual(builds["build1"], builds["build3"])
+
+    def test_release_trust_init_gets_only_public_signer_inputs(self) -> None:
+        helper = ROOT / "scripts/release/release_evidence_trust.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli = root / "kernel"
+            cli.write_text(
+                "#!/bin/sh\n"
+                "test -z \"${HELM_EVIDENCE_KMS_SIGN_COMMAND+x}\" || exit 3\n"
+                "test -z \"${HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND+x}\" || exit 4\n"
+                "test \"$HELM_EVIDENCE_KMS_KEY_ID\" = release-key || exit 5\n"
+                "test \"$HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX\" = public || exit 6\n"
+                "printf '%s\\n' '{\"path\":\"/public/test-config\"}'\n"
+            )
+            cli.chmod(0o700)
+            env = {
+                "PATH": os.environ["PATH"],
+                "HELM_RELEASE_EVIDENCE_PROFILE": "customer",
+                "HELM_RELEASE_EVIDENCE_ANCHOR_TYPE": "rfc3161",
+                "HELM_RELEASE_EVIDENCE_ANCHOR_URI": "https://timestamp.example",
+                "HELM_RELEASE_EVIDENCE_TSA_CA_FILE": str(ROOT / "release/trust/sigstore-tsa-root.pem"),
+                "HELM_RELEASE_EVIDENCE_STORAGE_URI": "s3://release/kernel/",
+                "HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY": "public",
+                "HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT": "https://storage.example",
+                "HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND": "exit 17",
+                "HELM_EVIDENCE_KMS_KEY_ID": "release-key",
+                "HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX": "public",
+                "HELM_EVIDENCE_KMS_SIGN_COMMAND": "private-sentinel",
+            }
+            script = """
+                source "$1"
+                helm_release_evidence_prepare "$2" "$3" test || exit 1
+                [[ "$HELM_RELEASE_EVIDENCE_PREPARED_CONFIG_PATH" == /public/test-config ]] || exit 2
+                if helm_release_evidence_write_storage_receipt "$2" root "$3/receipt" test; then
+                    exit 3
+                fi
+                [[ -z "$HELM_RELEASE_EVIDENCE_PREPARED_STORAGE_RECEIPT_PATH" ]]
+            """
+            subprocess.run(["bash", "-c", script, "--", helper, cli, tmp], env=env, check=True)
 
     def test_release_workflow_never_exposes_raw_evidence_private_pem(self) -> None:
         self.assertNotIn("HELM_EVIDENCE_KMS_PRIVATE_PEM", self.workflow)

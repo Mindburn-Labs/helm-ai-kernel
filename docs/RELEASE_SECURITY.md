@@ -162,12 +162,30 @@ the audit EvidencePack, verifies the staged `evidence-pack.tar`, and only then
 writes final checksums. A failed EvidencePack verification blocks release asset
 publication.
 
-Release EvidencePacks use the native
-`07_ATTESTATIONS/evidence_pack.sig` seal. If a release is cut under the
-customer or high-assurance profile, release verification must pass with
-`helm-ai-kernel verify --profile customer --storage-receipt <receipt>` or the
-equivalent high-assurance profile, proving the trusted external signer,
-Rekor/RFC3161 anchor receipt, and active S3 Object Lock storage receipt.
+The release seals the archive with its configured Ed25519 key. The RFC 3161
+token timestamps the seal's Merkle root. The release pins Sigstore's TSA root
+from the timestamp authority entry in its TUF trusted root. A separate witness
+reads the archived S3 version and its COMPLIANCE retention and signs a receipt.
+The receipt identifies the storage endpoint, object version, archive digest
+and retention expiry. A verifier with the independent trust configuration can
+check these records offline while retention is active.
+
+To use the published verifier configuration, first authenticate it against the
+expected Kernel release workflow identity. In a directory containing the public
+release assets, run:
+
+```bash
+tag=v0.13.1
+cosign verify-blob --bundle evidence-verifier-trust.json.cosign.bundle \
+  --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${tag}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  evidence-verifier-trust.json
+helm-ai-kernel verify --profile customer --config evidence-verifier-trust.json \
+  --storage-receipt evidence-storage-receipt.json evidence-pack.tar
+```
+
+The independent TSA public root is also available in the
+[Sigstore trust metadata](https://github.com/sigstore/root-signing/blob/e49f0191bb84f143d8ef42d217ffc413664a6f19/targets/trusted_root.json).
 
 For `v0.5.10`, use checksum verification, SBOM inspection, OpenVEX inspection,
 release metadata inspection, offline EvidencePack verification,

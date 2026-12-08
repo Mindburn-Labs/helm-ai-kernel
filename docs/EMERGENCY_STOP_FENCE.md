@@ -84,6 +84,16 @@ into its receipt hash and signature. A consumer must resolve that identity
 through a deployment-pinned Kernel keyring and compare the returned key before
 accepting the signature; an acknowledgement never establishes its own trust.
 
+The route answers `201` for a new fence and `200` for an exact replay. A
+`409` means a real conflict: a stale or equal epoch for the scope, the same
+command ID with a different payload or acknowledgement identity, or a command
+ID already bound to another scope. A `503` with `Retry-After` means the fence
+store was locked or briefly unreachable, for example a SQLite write lock held
+past `busy_timeout` by a migration, or a Postgres lock, serialization or
+statement timeout. The fence was not persisted; the caller resends the
+identical signed command, which is idempotent. Any other storage error is a
+`500`.
+
 The active-state table is not an immutable command/audit ledger. The Control
 Plane must persist the signed command, retry the same command through a
 leased outbox, verify the Kernel acknowledgement against a pinned Kernel key,

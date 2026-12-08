@@ -12,9 +12,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"time"
 
@@ -25,6 +27,12 @@ var (
 	ErrScopedStopInvalid    = errors.New("invalid scoped emergency-stop command")
 	ErrScopedStopStaleEpoch = errors.New("stale scoped emergency-stop epoch")
 	ErrScopedStopConflict   = errors.New("scoped emergency-stop command conflict")
+	// ErrScopedStopUnavailable marks a FENCE write that failed for a transient
+	// storage reason: a SQLite lock held past busy_timeout, a Postgres lock,
+	// serialization or statement timeout, a dropped connection, or an ended
+	// request context. The fence is not known to be stored, so the caller must
+	// resend the identical signed command; an exact replay is idempotent.
+	ErrScopedStopUnavailable = errors.New("scoped emergency-stop store temporarily unavailable")
 )
 
 const (
@@ -490,6 +498,14 @@ func (s *ScopedStopStore) Fence(ctx context.Context, command FenceCommand, ackno
 	}
 	commandSum := sha256.Sum256(commandPayload)
 	commandHash := "sha256:" + hex.EncodeToString(commandSum[:])
+	state, replayed, err := s.persistFence(ctx, normalized, normalizedAcknowledgement, commandHash)
+	if err != nil {
+		return FenceState{}, false, classifyScopedStopWriteError(err)
+	}
+	return state, replayed, nil
+}
+
+func (s *ScopedStopStore) persistFence(ctx context.Context, normalized FenceCommand, normalizedAcknowledgement AcknowledgementIdentity, commandHash string) (FenceState, bool, error) {
 	if !s.postgresScopeLocks {
 		return s.fenceWithExecutor(ctx, s.db, normalized, normalizedAcknowledgement, commandHash)
 	}
@@ -629,7 +645,14 @@ func (s *ScopedStopStore) fenceWithExecutor(
 		state.ReceiptHash,
 	)
 	if err != nil {
-		return FenceState{}, false, fmt.Errorf("%w: persist scoped emergency-stop fence: %v", ErrScopedStopConflict, err)
+		// Only a uniqueness violation is a conflict: the primary key is resolved
+		// by ON CONFLICT above, so it can only be UNIQUE(command_id), meaning
+		// this command ID already fences another scope. A lock or timeout is
+		// not a conflict; Fence reports it as ErrScopedStopUnavailable.
+		if isScopedStopUniqueViolation(err) {
+			return FenceState{}, false, fmt.Errorf("%w: command_id is already bound to another scope: %v", ErrScopedStopConflict, err)
+		}
+		return FenceState{}, false, fmt.Errorf("persist scoped emergency-stop fence: %w", err)
 	}
 	affected, err := result.RowsAffected()
 	if err != nil {
@@ -655,4 +678,93 @@ func (s *ScopedStopStore) fenceWithExecutor(
 		return FenceState{}, false, fmt.Errorf("%w: fence write was not applied", ErrScopedStopConflict)
 	}
 	return state, false, nil
+}
+
+// classifyScopedStopWriteError tags a transient storage failure on the FENCE
+// write path with ErrScopedStopUnavailable. A command, epoch or conflict error
+// keeps its own meaning, and any other error is returned unchanged. The read
+// path that the Guardian uses is not classified: every read error denies.
+func classifyScopedStopWriteError(err error) error {
+	if err == nil ||
+		errors.Is(err, ErrScopedStopInvalid) ||
+		errors.Is(err, ErrScopedStopStaleEpoch) ||
+		errors.Is(err, ErrScopedStopConflict) ||
+		errors.Is(err, ErrScopedStopUnavailable) {
+		return err
+	}
+	if isTransientScopedStopStorageError(err) {
+		return fmt.Errorf("%w: %w", ErrScopedStopUnavailable, err)
+	}
+	return err
+}
+
+// SQLite primary result codes (sqlite3.h). The Kernel package matches driver
+// errors structurally, so it imports no SQL driver.
+const (
+	sqliteResultBusy       = 5
+	sqliteResultLocked     = 6
+	sqliteResultInterrupt  = 9
+	sqliteResultConstraint = 19
+	// Extended result codes for a uniqueness or primary-key violation.
+	sqliteResultConstraintPrimaryKey = 1555
+	sqliteResultConstraintUnique     = 2067
+)
+
+// sqliteResultCoder matches modernc.org/sqlite's *sqlite.Error.
+type sqliteResultCoder interface {
+	Code() int
+}
+
+// postgresSQLStater matches lib/pq's *pq.Error and pgx's *pgconn.PgError.
+type postgresSQLStater interface {
+	SQLState() string
+}
+
+func isTransientScopedStopStorageError(err error) bool {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, driver.ErrBadConn) {
+		return true
+	}
+	var sqliteErr sqliteResultCoder
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() & 0xff {
+		case sqliteResultBusy, sqliteResultLocked, sqliteResultInterrupt:
+			return true
+		}
+		return false
+	}
+	var postgresErr postgresSQLStater
+	if errors.As(err, &postgresErr) {
+		state := postgresErr.SQLState()
+		switch {
+		case strings.HasPrefix(state, "08"): // connection_exception
+			return true
+		case state == "40001", // serialization_failure
+			state == "40P01", // deadlock_detected
+			state == "55P03", // lock_not_available (lock_timeout)
+			state == "57014", // query_canceled (statement_timeout)
+			state == "57P01", // admin_shutdown
+			state == "57P02", // crash_shutdown
+			state == "57P03": // cannot_connect_now
+			return true
+		}
+		return false
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
+}
+
+func isScopedStopUniqueViolation(err error) bool {
+	var sqliteErr sqliteResultCoder
+	if errors.As(err, &sqliteErr) {
+		switch sqliteErr.Code() {
+		case sqliteResultConstraintUnique, sqliteResultConstraintPrimaryKey, sqliteResultConstraint:
+			return true
+		}
+		return false
+	}
+	var postgresErr postgresSQLStater
+	if errors.As(err, &postgresErr) {
+		return postgresErr.SQLState() == "23505" // unique_violation
+	}
+	return false
 }

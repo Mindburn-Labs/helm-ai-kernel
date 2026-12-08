@@ -140,6 +140,9 @@ func witnessArchive(body io.Reader, length int64) (digest, root string, err erro
 		if entry.Typeflag != tar.TypeReg || !cleanStorageKey(name) || members[name] != "" {
 			return "", "", fmt.Errorf("unsupported or duplicate witnessed tar entry %q", name)
 		}
+		if entry.Size < 0 || entry.Size > maxArchive {
+			return "", "", errors.New("witnessed tar entry exceeds the EvidencePack size limit")
+		}
 		memberHash := sha256.New()
 		switch name {
 		case "00_INDEX.json", EvidencePackSealPath:
@@ -156,7 +159,7 @@ func witnessArchive(body io.Reader, length int64) (digest, root string, err erro
 				sealBytes = data
 			}
 		default:
-			if _, err := io.Copy(memberHash, archive); err != nil {
+			if _, err := io.CopyN(memberHash, archive, entry.Size); err != nil {
 				return "", "", err
 			}
 		}

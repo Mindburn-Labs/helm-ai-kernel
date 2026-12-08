@@ -244,3 +244,17 @@ func TestStorageWitnessSourceIsOperatorScoped(t *testing.T) {
 		}
 	}
 }
+
+func TestStorageWitnessRejectsIncompleteTarEntry(t *testing.T) {
+	var buf bytes.Buffer
+	w := tar.NewWriter(&buf)
+	if err := w.WriteHeader(&tar.Header{Name: "partial", Size: 16}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("short")); err != nil {
+		t.Fatal(err)
+	}
+	if digest, root, err := witnessArchive(bytes.NewReader(buf.Bytes()), int64(buf.Len())); err == nil || digest != "" || root != "" {
+		t.Fatalf("truncated tar produced digest %q, root %q, error %v", digest, root, err)
+	}
+}

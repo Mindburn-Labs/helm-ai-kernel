@@ -4,7 +4,7 @@ Typed Java client for the retained HELM kernel API.
 
 ## Package Status
 
-The source target is `0.13.0`. See the [SDK index](../../docs/sdks/00_INDEX.md) for the Maven coordinate.
+The source target is `0.13.1`. See the [SDK index](../../docs/sdks/00_INDEX.md) for the Maven coordinate.
 Verify Maven Central and tagged release evidence before using a registry artifact.
 
 ## Local Development

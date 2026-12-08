@@ -446,7 +446,7 @@ func VerifyEvidencePackSeal(packDir string, opts VerifyEvidencePackSealOptions) 
 	anchorStatus, anchorErrs := verifyEvidenceAnchorReceipts(context.Background(), seal, cfg, profile)
 	result.AnchorStatus = anchorStatus
 	result.Errors = append(result.Errors, anchorErrs...)
-	storageStatus, storageReceipt, storageErrs := VerifyStorageReceiptForSeal(seal, profile, opts.StorageReceiptPath, opts.StorageObjectPath, now)
+	storageStatus, storageReceipt, storageErrs := verifyStorageReceiptForSeal(seal, profile, opts.StorageReceiptPath, opts.StorageObjectPath, now, cfg)
 	result.StorageStatus = storageStatus
 	if storageReceipt != "" {
 		result.StorageReceipt = storageReceipt
@@ -500,6 +500,23 @@ func computeEvidencePackInventory(packDir string, verifyFiles bool, allowVerifie
 	if err != nil {
 		return evidencePackInventory{}, fmt.Errorf("read 00_INDEX.json: %w", err)
 	}
+	inventory, err := evidencePackIndexInventory(indexData)
+	if err != nil {
+		return evidencePackInventory{}, err
+	}
+	if verifyFiles {
+		if err := verifyEvidencePackIndexedFiles(packDir, inventory.Entries); err != nil {
+			return evidencePackInventory{}, err
+		}
+		allowConformanceSignature := len(allowVerifiedConformanceSignature) > 0 && allowVerifiedConformanceSignature[0]
+		if err := verifyNoUnindexedEvidencePackFiles(packDir, inventory.Entries, allowConformanceSignature); err != nil {
+			return evidencePackInventory{}, err
+		}
+	}
+	return inventory, nil
+}
+
+func evidencePackIndexInventory(indexData []byte) (evidencePackInventory, error) {
 	var index indexRootFile
 	if err := json.Unmarshal(indexData, &index); err != nil {
 		return evidencePackInventory{}, fmt.Errorf("parse 00_INDEX.json: %w", err)
@@ -524,15 +541,6 @@ func computeEvidencePackInventory(packDir string, verifyFiles bool, allowVerifie
 		leafInput := append([]byte{0x00}, digest...)
 		leaf := sha256.Sum256(leafInput)
 		leaves = append(leaves, leaf[:])
-	}
-	if verifyFiles {
-		if err := verifyEvidencePackIndexedFiles(packDir, index.Entries); err != nil {
-			return evidencePackInventory{}, err
-		}
-		allowConformanceSignature := len(allowVerifiedConformanceSignature) > 0 && allowVerifiedConformanceSignature[0]
-		if err := verifyNoUnindexedEvidencePackFiles(packDir, index.Entries, allowConformanceSignature); err != nil {
-			return evidencePackInventory{}, err
-		}
 	}
 	return evidencePackInventory{Roots: EvidencePackIndexRoots{
 		IndexHash:  sha256HexEvidence(indexData),

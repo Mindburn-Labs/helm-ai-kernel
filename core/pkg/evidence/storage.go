@@ -148,6 +148,10 @@ func StoreArchiveWithS3ObjectLock(ctx context.Context, archivePath, subjectRoot 
 }
 
 func VerifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time) (string, string, []string) {
+	return verifyStorageReceiptForSeal(seal, profile, explicitPath, objectPath, now, nil)
+}
+
+func verifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time, cfg *EvidencePackTrustConfig) (string, string, []string) {
 	profile = NormalizeEvidenceTrustProfile(profile)
 	path := firstNonEmpty(explicitPath, seal.Storage.Receipt)
 	if strings.TrimSpace(path) == "" {
@@ -156,9 +160,24 @@ func VerifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustPro
 		}
 		return "missing", "", []string{fmt.Sprintf("%s profile requires storage receipt", profile)}
 	}
-	receipt, err := ReadStorageReceipt(path)
+	data, err := readStorageProof(path)
 	if err != nil {
 		return "missing", path, []string{fmt.Sprintf("read storage receipt: %v", err)}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return "invalid", path, []string{fmt.Sprintf("parse storage receipt: %v", err)}
+	}
+	if fields["payloadType"] != nil || fields["signatures"] != nil || fields["payload"] != nil {
+		status, err := verifyStorageWitness(data, seal, cfg, objectPath, now)
+		if err != nil {
+			return status, path, []string{err.Error()}
+		}
+		return status, path, nil
+	}
+	var receipt EvidencePackStorageReceipt
+	if err := json.Unmarshal(data, &receipt); err != nil {
+		return "invalid", path, []string{fmt.Sprintf("parse storage receipt: %v", err)}
 	}
 	var errs []string
 	if receipt.SchemaVersion != EvidencePackStorageReceiptSchemaS3 && receipt.SchemaVersion != legacyEvidencePackStorageReceiptSchemaS3 {

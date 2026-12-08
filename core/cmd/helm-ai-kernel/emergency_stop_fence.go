@@ -142,7 +142,7 @@ func openStandaloneEmergencyStopFence(ctx context.Context, dataDir string) (*sta
 		if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 			return nil, fmt.Errorf("create emergency-stop fence database directory: %w", err)
 		}
-		if db, err = sql.Open("sqlite", path); err != nil {
+		if db, err = openLiteSQLite(path); err != nil {
 			return nil, fmt.Errorf("open emergency-stop fence database: %w", err)
 		}
 	}

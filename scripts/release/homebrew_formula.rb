@@ -80,7 +80,8 @@ class HelmAiKernel < Formula
     assert_match version.to_s, shell_output("\#{bin}/helm-ai-kernel version 2>&1")
     # The coding-agent hook denies a destructive shell command and signs a receipt.
     payload = '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"rm -rf ~/project"}}'
-    output = pipe_output("\#{bin}/helm-ai-kernel hook pre-tool --client claude-code --data-dir \#{testpath}/.helm", payload, 0)
+    command = "\#{bin}/helm-ai-kernel hook pre-tool --client claude-code --data-dir \#{testpath}/.helm"
+    output = pipe_output(command, payload, 0)
     assert_match(/"permissionDecision":"deny"/, output)
     assert_predicate testpath/".helm/receipts/hooks", :directory?
   end

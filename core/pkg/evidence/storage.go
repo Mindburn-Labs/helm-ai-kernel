@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/packfs"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -96,7 +97,7 @@ func WriteStorageReceipt(path string, receipt EvidencePackStorageReceipt) error 
 }
 
 func ReadStorageReceipt(path string) (*EvidencePackStorageReceipt, error) {
-	data, err := readStorageProof(path)
+	data, err := packfs.ReadPathLimit(path, 64<<10)
 	if err != nil {
 		return nil, err
 	}
@@ -188,6 +189,9 @@ func VerifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustPro
 }
 
 func verifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time, cfg *EvidencePackTrustConfig, verifiedSealKey ed25519.PublicKey) (string, string, []string) {
+	if explicitPath == "" && cfg != nil {
+		explicitPath = cfg.Storage.Receipt
+	}
 	if cfg == nil || cfg.StorageWitness == nil {
 		return VerifyStorageReceiptForSeal(seal, profile, explicitPath, objectPath, now)
 	}
@@ -196,7 +200,18 @@ func verifyStorageReceiptForSeal(seal EvidencePackSeal, profile EvidenceTrustPro
 
 func verifyStorageDocument(seal EvidencePackSeal, profile EvidenceTrustProfile, explicitPath, objectPath string, now time.Time, cfg *EvidencePackTrustConfig, verifiedSealKey ed25519.PublicKey) (string, string, []string) {
 	profile = NormalizeEvidenceTrustProfile(profile)
-	path := firstNonEmpty(explicitPath, seal.Storage.Receipt)
+	path := explicitPath
+	if path == "" && seal.Storage.Receipt != "" {
+		// A sender can name its own sidecar but cannot choose which file on the
+		// verifier's machine is opened. Resolve the default beside the archive.
+		if objectPath != "" {
+			path = DefaultStorageReceiptPath(objectPath)
+		} else if profileRequiresExternalTrust(profile) {
+			return externalProofUnverifiable, seal.Storage.Receipt, []string{"storage receipt location requires --storage-receipt or the original archive"}
+		} else {
+			return externalProofNotChecked, seal.Storage.Receipt, nil
+		}
+	}
 	if strings.TrimSpace(path) == "" {
 		if !profileRequiresExternalTrust(profile) {
 			return "local-only", "", nil

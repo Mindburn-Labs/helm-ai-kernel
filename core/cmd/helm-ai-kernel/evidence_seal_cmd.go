@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/packfs"
 	"io"
 	"os"
 	"path/filepath"
@@ -83,7 +84,7 @@ func runEvidenceTrustInit(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "Error: --tsa-ca-file requires --anchor rfc3161")
 			return 2
 		}
-		ca, err := os.ReadFile(tsaCAFile)
+		ca, err := packfs.ReadPathLimit(tsaCAFile, 1<<20)
 		if err != nil {
 			fmt.Fprintf(stderr, "Error: read TSA CA file: %v\n", err)
 			return 2

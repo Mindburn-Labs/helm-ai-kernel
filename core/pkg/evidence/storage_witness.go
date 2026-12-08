@@ -10,9 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
-	"os"
 	"path"
 	"strings"
 	"time"
@@ -143,27 +141,6 @@ func decodeClosedWitnessJSON(data []byte, target any) error {
 		return errors.New("JSON does not match the closed storage witness schema")
 	}
 	return nil
-}
-
-func readStorageProof(filePath string) ([]byte, error) {
-	const maxProofBytes = 64 << 10
-	info, err := os.Stat(filePath)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() || info.Size() > maxProofBytes {
-		return nil, errors.New("expected a regular storage proof file of at most 64 KiB")
-	}
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, maxProofBytes+1))
-	if len(data) > maxProofBytes {
-		return nil, errors.New("storage proof exceeds 64 KiB")
-	}
-	return data, err
 }
 
 func verifyStorageWitness(envelope *dsse.Envelope, seal EvidencePackSeal, cfg *EvidencePackTrustConfig, archive string, now time.Time, verifiedSealKey ed25519.PublicKey) (string, error) {

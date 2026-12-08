@@ -298,3 +298,24 @@ func TestStorageWitnessRejectsIncompleteTarEntry(t *testing.T) {
 		t.Fatalf("truncated tar produced digest %q, root %q, error %v", digest, root, err)
 	}
 }
+
+func TestStorageReceiptLocationComesFromVerifier(t *testing.T) {
+	archive := filepath.Join(t.TempDir(), "pack.tar")
+	hostFile := filepath.Join(t.TempDir(), "private.json")
+	if err := os.WriteFile(hostFile, []byte("this host file is not proof"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	seal := EvidencePackSeal{Storage: EvidencePackSealStorage{Receipt: hostFile}}
+	status, path, _ := VerifyStorageReceiptForSeal(seal, EvidenceTrustProfileCustomer, "", archive, time.Now())
+	if status != "missing" || path != DefaultStorageReceiptPath(archive) {
+		t.Fatalf("untrusted receipt selected: %s %s", status, path)
+	}
+	status, _, _ = VerifyStorageReceiptForSeal(seal, EvidenceTrustProfileCustomer, "", "", time.Now())
+	if status != "unverifiable" {
+		t.Fatalf("untrusted receipt opened without a verifier-selected file: %s", status)
+	}
+	status, path, _ = VerifyStorageReceiptForSeal(seal, EvidenceTrustProfileCustomer, hostFile, archive, time.Now())
+	if status != "invalid" || path != hostFile {
+		t.Fatalf("explicit file was not checked: %s %s", status, path)
+	}
+}

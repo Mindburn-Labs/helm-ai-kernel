@@ -10,10 +10,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/packfs"
 )
 
 func runWitnessStorage(args []string, out, stderr io.Writer) int {
@@ -39,7 +39,7 @@ func runWitnessStorage(args []string, out, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Expected --signing-key-file, --key and --version-id")
 		return 2
 	}
-	seedHex, err := os.ReadFile(keyFile)
+	seedHex, err := packfs.ReadPathLimit(keyFile, 256)
 	if err != nil {
 		fmt.Fprintf(stderr, "Read storage witness key: %v\n", err)
 		return 2

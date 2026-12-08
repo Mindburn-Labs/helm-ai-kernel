@@ -136,7 +136,7 @@ type Configure func(context.Context, *sql.DB, *admission.Config) error
 // Run is the shared gateway command used by the OSS and HELM OS compositions.
 func Run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, extensions ...Configure) error {
 	if len(args) == 0 {
-		return errors.New("usage: helm-gateway migrate | activate-policy --expect-generation N | serve [--listen :8443] [--worker-listen :8444] [--executor-listen :8445] [--health-listen :8081] [--dev-insecure-listen 127.0.0.1:PORT] | db scram-verifier | receipt-key")
+		return errors.New("usage: helm-gateway migrate | serve [--listen :8443] [--worker-listen :8444] [--executor-listen :8445] [--health-listen :8081] [--dev-insecure-listen 127.0.0.1:PORT] | db scram-verifier | receipt-key | activate-policy --expect-generation N")
 	}
 	switch args[0] {
 	case "migrate":

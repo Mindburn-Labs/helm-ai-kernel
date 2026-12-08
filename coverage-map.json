@@ -7014,7 +7014,7 @@
       "id": "CTL-066",
       "title": "A model call's hold bounds what the provider can bill",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway's model gateway quotes a call at one token per request byte plus a token floor for each inline image and each tool definition the provider adds, and the clamped output maximum at the route's price, the input at the dearest cache-write price when the request may write a prompt cache (on an anthropic or openai-compatible route that names none, 1.25 and 2 times input), and refuses with 400, before any attempt exists, every request form whose bill that quote does not bound: a member of the request, of a message, of an input item, of a content part, of a block or block source, or of reasoning, text, thinking, output_config, output_format or context_management outside a closed list per API (core/pkg/gateway/modelbound), Responses instructions that are not a string, so a stored conversation, a stored prompt, store true, a reasoning item without its encrypted content, an item named by its id alone, remote or uploaded media, a data URL that is not an image, PDFs, cited documents, audio, predicted outputs, routing members, priority tiers, compaction and Anthropic's speed and inference_geo, and an anthropic-beta outside its allowlist, which it forwards on the Messages API only. It forwards a Responses request with store false unless it names it, and on a vendor route the standard service tier when the request names none or auto (helm-tracker#313). For a configured OpenRouter upstream, the gateway sends a single allowed provider and disables fallback. It checks the provider reported by OpenRouter and binds that provider to the signed observation for a completed response.",
+      "claim": "helm-gateway's model gateway quotes a call at one token per request byte plus a token floor for each inline image and each tool definition the provider adds, and the clamped output maximum at the route's price, the input at the dearest cache-write price when the request may write a prompt cache (on an anthropic or openai-compatible route that names none, 1.25 and 2 times input), and refuses with 400, before any attempt exists, every request form whose bill that quote does not bound: a member of the request, of a message, of an input item, of a content part, of a block or block source, or of reasoning, text, thinking, output_config, output_format or context_management outside a closed list per API (core/pkg/gateway/modelbound), Responses instructions that are not a string, so a stored conversation, a stored prompt, store true, a reasoning item without its encrypted content, an item named by its id alone, remote or uploaded media, a data URL that is not an image, PDFs, cited documents, audio, predicted outputs, routing members, priority tiers, compaction and Anthropic's speed and inference_geo, and an anthropic-beta outside its allowlist, which it forwards on the Messages API only. It forwards a Responses request with store false unless it names it, and on a vendor route the standard service tier when the request names none or auto (helm-tracker#313). For a configured OpenRouter upstream, the gateway sends a single allowed provider, first in order, disables fallback and denies data collection. It checks the provider reported by OpenRouter and binds that provider to the signed observation for a completed response.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -7123,6 +7123,18 @@
         "bypass": []
       },
       "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/modelgw/openrouter.go",
+          "tests": [
+            "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/modelgw/openrouter.go",
+          "tests": [
+            "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+          ]
+        },
         {
           "file": "core/pkg/gateway/modelgw/openrouter.go",
           "tests": [

@@ -2203,6 +2203,18 @@ removal_proofs:
       - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
   - control: CTL-066
     file: core/pkg/gateway/modelgw/openrouter.go
+    find: '"data_collection":"deny"'
+    replace: '"data_collection":"allow"'
+    tests:
+      - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+  - control: CTL-066
+    file: core/pkg/gateway/modelgw/openrouter.go
+    find: '`{"order":["` + pin.Slug + `"],"only":'
+    replace: '`{"order":[],"only":'
+    tests:
+      - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+  - control: CTL-066
+    file: core/pkg/gateway/modelgw/openrouter.go
     find: 'json.Unmarshal(name, &actual) != nil || actual != pin.Name'
     replace: 'json.Unmarshal(name, &actual) != nil'
     tests:
@@ -6797,7 +6809,8 @@ controls:
       API only. It forwards a Responses request with store false unless it
       names it, and on a vendor route the standard service tier when the
       request names none or auto (helm-tracker#313). For a configured OpenRouter
-      upstream, the gateway sends a single allowed provider and disables fallback.
+      upstream, the gateway sends a single allowed provider, first in order, disables
+      fallback and denies data collection.
       It checks the provider reported by OpenRouter and binds that provider to the signed
       observation for a completed response.
     status: enforced

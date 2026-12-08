@@ -267,8 +267,11 @@ a refusal; at most 1 MiB):
   default to the input price, as OpenAI bills no write.
 - An OpenRouter route can set `openrouter_upstream` to an object containing the
   provider's base `slug` from the OpenRouter endpoint catalogue and its reported
-  display `name`. The gateway sends the configured model and a single-provider
-  `only` list with fallbacks disabled. Caller-supplied routing controls are
+  display `name`. The gateway sends the configured model and the provider object
+  `{"order": [slug], "only": [slug], "allow_fallbacks": false,
+  "data_collection": "deny"}`: one provider, no fallback, and no endpoint that may
+  store or train on the request. A base slug does not match a service-tier
+  endpoint such as `openai/fast`. Caller-supplied routing controls are
   refused. A successful response must identify that provider. Streams withhold
   their opening events until the router identifies it. An absent or conflicting
   identity leaves the attempt unknown with its reservation held as an estimate.

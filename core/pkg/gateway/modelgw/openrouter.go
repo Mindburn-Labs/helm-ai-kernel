@@ -46,9 +46,14 @@ func (r *Route) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 
+// requestPreference is the provider object a pinned route forwards: the one
+// provider first in order and alone in only, no fallback, and data_collection
+// deny, so OpenRouter refuses the call rather than send it to an endpoint that
+// may store or train on the request. The base slug never matches a service-tier
+// endpoint such as openai/fast.
 func (pin OpenRouterUpstream) requestPreference() json.RawMessage {
 	// Slug is restricted to ASCII letters, digits and hyphens at config load.
-	return json.RawMessage(`{"only":["` + pin.Slug + `"],"allow_fallbacks":false}`)
+	return json.RawMessage(`{"order":["` + pin.Slug + `"],"only":["` + pin.Slug + `"],"allow_fallbacks":false,"data_collection":"deny"}`)
 }
 
 // reportedProvider reads only router-owned envelope fields. A provider name

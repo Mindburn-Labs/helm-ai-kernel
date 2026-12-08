@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	evidencepkg "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence"
+	proofanchor "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/proofgraph/anchor"
 )
 
 func runEvidenceTrust(args []string, stdout, stderr io.Writer) int {
@@ -36,11 +37,14 @@ func runEvidenceTrustInit(args []string, stdout, stderr io.Writer) int {
 	cmd := flag.NewFlagSet("evidence trust init", flag.ContinueOnError)
 	cmd.SetOutput(stderr)
 
+	var storageWitnessKey, storageWitnessEndpoint string
+	var storageMinimumDays int
 	var (
 		profile    string
 		signer     string
 		anchor     string
 		anchorURI  string
+		tsaCAFile  string
 		store      string
 		storeURI   string
 		keyID      string
@@ -52,8 +56,12 @@ func runEvidenceTrustInit(args []string, stdout, stderr io.Writer) int {
 	cmd.StringVar(&profile, "profile", "", "Trust profile: dev-local, team, customer, high-assurance (default: active config or dev-local)")
 	cmd.StringVar(&signer, "signer", "", "Signer type: file-dev or kms")
 	cmd.StringVar(&anchor, "anchor", "", "Anchor type: local-dev, rekor, rfc3161")
+	cmd.StringVar(&tsaCAFile, "tsa-ca-file", "", "PEM trust anchors for RFC 3161 timestamp verification")
 	cmd.StringVar(&anchorURI, "anchor-uri", "", "Anchor URI for external trust profiles")
 	cmd.StringVar(&store, "store", "", "Storage type: local-dev or s3")
+	cmd.IntVar(&storageMinimumDays, "storage-witness-min-retention-days", 0, "Minimum observed lifetime of the locked version, in days (default 1)")
+	cmd.StringVar(&storageWitnessKey, "storage-witness-public-key", "", "Operator-pinned Ed25519 witness public key in hex")
+	cmd.StringVar(&storageWitnessEndpoint, "storage-witness-endpoint", "", "Expected HTTPS origin of the witnessed S3 provider")
 	cmd.StringVar(&storeURI, "store-uri", "", "Storage URI for external trust profiles")
 	cmd.StringVar(&keyID, "key-id", "", "External signer key id for kms profiles")
 	cmd.StringVar(&dataDir, "data-dir", "", "HELM data directory for trust config and file-dev keys")
@@ -70,11 +78,34 @@ func runEvidenceTrustInit(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "Error: initialize evidence trust config: %v\n", err)
 		return 2
 	}
+	if tsaCAFile != "" {
+		if cfg.Anchor.Type != "rfc3161" {
+			fmt.Fprintln(stderr, "Error: --tsa-ca-file requires --anchor rfc3161")
+			return 2
+		}
+		ca, err := os.ReadFile(tsaCAFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: read TSA CA file: %v\n", err)
+			return 2
+		}
+		if _, err := proofanchor.ParseTSARootsPEM(ca); err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 2
+		}
+		cfg.TSACAPEM = string(ca)
+	}
 	if anchorURI != "" {
 		cfg.Anchor.URI = anchorURI
 	}
 	if storeURI != "" {
 		cfg.Storage.URI = storeURI
+	}
+	if storageWitnessKey != "" || storageWitnessEndpoint != "" || storageMinimumDays != 0 {
+		cfg.StorageWitness = &evidencepkg.StorageWitnessTrust{PublicKey: storageWitnessKey, Endpoint: storageWitnessEndpoint, MinRetentionDays: storageMinimumDays}
+		if err := cfg.StorageWitness.Validate(cfg.Storage.URI); err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 2
+		}
 	}
 	if keyID != "" {
 		cfg.Signer.KeyID = keyID

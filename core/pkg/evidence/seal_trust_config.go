@@ -16,13 +16,15 @@ import (
 // EvidencePackTrustConfig is the local trust profile configuration used by
 // seal producers and verifiers.
 type EvidencePackTrustConfig struct {
-	Version       string                  `json:"version" yaml:"version"`
-	ActiveProfile EvidenceTrustProfile    `json:"active_profile" yaml:"active_profile"`
-	Signer        EvidencePackTrustSigner `json:"signer" yaml:"signer"`
-	Anchor        EvidencePackSealAnchor  `json:"anchor" yaml:"anchor"`
-	Storage       EvidencePackSealStorage `json:"storage" yaml:"storage"`
-	TrustedKeys   map[string]string       `json:"trusted_keys,omitempty" yaml:"trusted_keys,omitempty"`
-	UpdatedAt     time.Time               `json:"updated_at" yaml:"updated_at"`
+	Version        string                  `json:"version" yaml:"version"`
+	ActiveProfile  EvidenceTrustProfile    `json:"active_profile" yaml:"active_profile"`
+	Signer         EvidencePackTrustSigner `json:"signer" yaml:"signer"`
+	Anchor         EvidencePackSealAnchor  `json:"anchor" yaml:"anchor"`
+	Storage        EvidencePackSealStorage `json:"storage" yaml:"storage"`
+	TSACAPEM       string                  `json:"tsa_ca_pem,omitempty" yaml:"tsa_ca_pem,omitempty"`
+	StorageWitness *StorageWitnessTrust    `json:"storage_witness,omitempty" yaml:"storage_witness,omitempty"`
+	TrustedKeys    map[string]string       `json:"trusted_keys,omitempty" yaml:"trusted_keys,omitempty"`
+	UpdatedAt      time.Time               `json:"updated_at" yaml:"updated_at"`
 }
 
 type EvidencePackTrustSigner struct {
@@ -167,14 +169,16 @@ type evidencePackTrustYAMLFile struct {
 }
 
 type evidencePackTrustYAML struct {
-	Version       string                  `yaml:"version,omitempty"`
-	Profile       EvidenceTrustProfile    `yaml:"profile,omitempty"`
-	ActiveProfile EvidenceTrustProfile    `yaml:"active_profile,omitempty"`
-	Signer        EvidencePackTrustSigner `yaml:"signer,omitempty"`
-	Anchor        EvidencePackSealAnchor  `yaml:"anchor,omitempty"`
-	Storage       EvidencePackSealStorage `yaml:"storage,omitempty"`
-	TrustedKeys   map[string]string       `yaml:"trusted_keys,omitempty"`
-	UpdatedAt     time.Time               `yaml:"updated_at,omitempty"`
+	Version        string                  `yaml:"version,omitempty"`
+	Profile        EvidenceTrustProfile    `yaml:"profile,omitempty"`
+	ActiveProfile  EvidenceTrustProfile    `yaml:"active_profile,omitempty"`
+	Signer         EvidencePackTrustSigner `yaml:"signer,omitempty"`
+	Anchor         EvidencePackSealAnchor  `yaml:"anchor,omitempty"`
+	Storage        EvidencePackSealStorage `yaml:"storage,omitempty"`
+	TSACAPEM       string                  `yaml:"tsa_ca_pem,omitempty"`
+	StorageWitness *StorageWitnessTrust    `yaml:"storage_witness,omitempty"`
+	TrustedKeys    map[string]string       `yaml:"trusted_keys,omitempty"`
+	UpdatedAt      time.Time               `yaml:"updated_at,omitempty"`
 }
 
 func parseEvidencePackTrustConfig(data []byte) (*EvidencePackTrustConfig, error) {
@@ -183,13 +187,15 @@ func parseEvidencePackTrustConfig(data []byte) (*EvidencePackTrustConfig, error)
 		nested := file.Trust.EvidencePack
 		if hasEvidencePackTrustYAML(nested) {
 			cfg := EvidencePackTrustConfig{
-				Version:       nested.Version,
-				ActiveProfile: firstNonEmptyProfile(nested.ActiveProfile, nested.Profile),
-				Signer:        nested.Signer,
-				Anchor:        nested.Anchor,
-				Storage:       nested.Storage,
-				TrustedKeys:   nested.TrustedKeys,
-				UpdatedAt:     nested.UpdatedAt,
+				Version:        nested.Version,
+				ActiveProfile:  firstNonEmptyProfile(nested.ActiveProfile, nested.Profile),
+				Signer:         nested.Signer,
+				Anchor:         nested.Anchor,
+				Storage:        nested.Storage,
+				StorageWitness: nested.StorageWitness,
+				TSACAPEM:       nested.TSACAPEM,
+				TrustedKeys:    nested.TrustedKeys,
+				UpdatedAt:      nested.UpdatedAt,
 			}
 			cfg.ActiveProfile = NormalizeEvidenceTrustProfile(cfg.ActiveProfile)
 			return &cfg, nil
@@ -212,6 +218,7 @@ func hasEvidencePackTrustYAML(cfg evidencePackTrustYAML) bool {
 		cfg.Signer.PublicKey != "" ||
 		cfg.Signer.KMSKeyID != "" ||
 		cfg.Signer.SignCommand != "" ||
+		cfg.TSACAPEM != "" ||
 		cfg.Anchor.Type != "" ||
 		cfg.Anchor.URI != "" ||
 		cfg.Anchor.URL != "" ||
@@ -225,13 +232,15 @@ func hasEvidencePackTrustYAML(cfg evidencePackTrustYAML) bool {
 func marshalEvidencePackTrustYAML(cfg EvidencePackTrustConfig) ([]byte, error) {
 	file := evidencePackTrustYAMLFile{Version: "1.0"}
 	file.Trust.EvidencePack = evidencePackTrustYAML{
-		Version:     cfg.Version,
-		Profile:     cfg.ActiveProfile,
-		Signer:      cfg.Signer,
-		Anchor:      cfg.Anchor,
-		Storage:     cfg.Storage,
-		TrustedKeys: cfg.TrustedKeys,
-		UpdatedAt:   cfg.UpdatedAt,
+		Version:        cfg.Version,
+		Profile:        cfg.ActiveProfile,
+		Signer:         cfg.Signer,
+		Anchor:         cfg.Anchor,
+		Storage:        cfg.Storage,
+		StorageWitness: cfg.StorageWitness,
+		TSACAPEM:       cfg.TSACAPEM,
+		TrustedKeys:    cfg.TrustedKeys,
+		UpdatedAt:      cfg.UpdatedAt,
 	}
 	return yaml.Marshal(file)
 }

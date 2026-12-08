@@ -194,6 +194,11 @@ func TestRFC3161TimestampCertificate(t *testing.T) {
 	}
 	t.Run("ESSCertIDv1-only", func(t *testing.T) {
 		v1 := asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
+		// Independently obtained with openssl x509 -fingerprint -sha1.
+		fingerprint, err := hex.DecodeString("bb5e0d2d5bef59592ff216eb5bb6e669d3a9011f")
+		if err != nil {
+			t.Fatal(err)
+		}
 		value := struct{ Certs []struct{ Hash []byte } }{[]struct{ Hash []byte }{{fingerprint}}}
 		attr, err := protocol.NewAttribute(v1, value)
 		if err != nil {

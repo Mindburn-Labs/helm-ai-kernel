@@ -217,7 +217,13 @@ both from the token and never from the request.
 
 - **Main listener** (`--listen`, default `:8443`): TLS, optionally with client
   certificates. The Control Plane's workload calls here with its existing token
-  profile (audience `helm-gateway:<env>`).
+  profile (audience `helm-gateway:<env>`). It serves the model endpoints
+  whenever routes are configured, with or without an episode listener; the
+  Helm chart renders that composition from `gateway.models` alone. A client
+  certificate and a valid token are not authority: a principal with no active
+  `model.inference` mandate is denied `MANDATE_INACTIVE`, an unregistered one
+  `PRINCIPAL_INACTIVE`, and a call over its limit `BUDGET_EXCEEDED`, each
+  before any provider call and with nothing held.
 - **Worker listener** (`--worker-listen`, default off): the model endpoints and
   the MCP endpoint (`/mcp`, see [gateway-mcp.md](gateway-mcp.md)), for episode
   workers. It serves no effect API. Server TLS without a client certificate (unmodified

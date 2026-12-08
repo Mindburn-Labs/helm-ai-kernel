@@ -298,9 +298,6 @@ this, so a missing value fails `helm template` whichever object renders first.
 {{- if and (or $g.worker.enabled $g.executor.enabled) (not $g.models.routesConfigMap) -}}
 {{- fail "gateway worker/executor listener requires gateway.models.routesConfigMap" -}}
 {{- end -}}
-{{- if and $g.models.routesConfigMap (not (or $g.worker.enabled $g.executor.enabled)) -}}
-{{- fail "gateway.models.routesConfigMap requires a worker or executor listener" -}}
-{{- end -}}
 {{- if and $g.models.credentialsSecret (not $g.models.routesConfigMap) -}}
 {{- fail "gateway.models.credentialsSecret requires gateway.models.routesConfigMap" -}}
 {{- end -}}

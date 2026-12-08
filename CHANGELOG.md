@@ -28,6 +28,8 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+- The Helm chart serves model routes on the gateway's main mTLS listener without a worker or executor listener. `gateway.models.routesConfigMap` no longer requires an episode listener; provider keys still mount only in the gateway Pod, and every call is admitted against the caller's `model.inference` mandate and limits.
+
 ## [0.13.1]
 
 - The release verifier checks the RFC 3161 signature and TSA chain against an operator-pinned CA.

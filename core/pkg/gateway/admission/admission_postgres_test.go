@@ -133,9 +133,9 @@ func newFixtureAt(t *testing.T, version int, receiptTables bool) *fixture {
 			_, err = owner.ExecContext(ctx, ddl)
 			must(t, err)
 		}
-		if version < 18 {
+		if version < 17 {
 			// Earlier upgrade fixtures run this binary against their synthetic
-			// schema. Version 18 is kept intact for the policy upgrade proof.
+			// schema. Versions 17 and 18 stay exact for the policy upgrade proofs.
 			ddl, err := withRowSecurity("", "schema/019_permit_policy_generation.sql", nil)
 			must(t, err)
 			_, err = owner.ExecContext(ctx, ddl)
@@ -143,7 +143,7 @@ func newFixtureAt(t *testing.T, version int, receiptTables bool) *fixture {
 			_, err = owner.ExecContext(ctx, `UPDATE gateway_policy_generation SET writer_protocol=$1 WHERE singleton`, permitWriterProtocol)
 			must(t, err)
 		}
-		if version < 18 {
+		if version < 17 {
 			// The outcome-receipt upgrade also uses the current writer to
 			// admit an attempt while its journal is still at version 15.
 			ddl, err := withRowSecurity("", "schema/018_disclosure_restrictions.sql", []string{"authority_disclosure_sources", "authority_disclosure_restrictions"})

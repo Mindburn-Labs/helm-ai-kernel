@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -51,7 +50,7 @@ func enableEmergencyStopFenceForTest(t *testing.T) {
 // through a handle of its own, as another kernel process would.
 func recordFenceInDataDir(t *testing.T, dataDir, commandID, workspaceID string) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "helm.db"))
+	db, err := openLiteSQLite(filepath.Join(dataDir, "helm.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

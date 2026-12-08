@@ -90,8 +90,9 @@ command ID with a different payload or acknowledgement identity, or a command
 ID already bound to another scope. A `503` with `Retry-After` means the fence
 store was locked or briefly unreachable, for example a SQLite write lock held
 past `busy_timeout` by a migration, or a Postgres lock, serialization or
-statement timeout. The fence was not persisted; the caller resends the
-identical signed command, which is idempotent. Any other storage error is a
+statement timeout. A lost commit acknowledgement can also return `503` after
+the write has committed. The caller resends the identical signed command to
+confirm the original write or persist it on retry. Any other storage error is a
 `500`.
 
 The active-state table is not an immutable command/audit ledger. The Control

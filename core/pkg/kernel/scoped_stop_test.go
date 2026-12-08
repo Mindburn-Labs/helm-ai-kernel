@@ -385,6 +385,7 @@ func TestClassifyScopedStopWriteErrorSeparatesTransientFromConflict(t *testing.T
 		unavailable bool
 		unique      bool
 	}{
+		{name: "postgres transaction resolution unknown", err: postgresStateErrorForTest("08007"), unavailable: true},
 		{name: "postgres lock_timeout", err: postgresStateErrorForTest("55P03"), unavailable: true},
 		{name: "postgres statement_timeout", err: postgresStateErrorForTest("57014"), unavailable: true},
 		{name: "postgres serialization_failure", err: postgresStateErrorForTest("40001"), unavailable: true},

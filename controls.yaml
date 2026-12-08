@@ -3368,6 +3368,8 @@ controls:
         - "core/pkg/guardian.TestScopedStopReaderFailureFailsClosedForScopedDispatch"
         - "core/cmd/helm-ai-kernel.TestEmergencyStopFenceRouteFailsClosed"
         - "core/cmd/helm-ai-kernel.TestEmergencyStopFenceRouteKeepsGenuineConflictsAt409"
+        - "core/pkg/guardian.TestScopedStopLockedStoreDeniesByTheCallerDeadline"
+        - "core/cmd/helm-ai-kernel.TestStandaloneFenceDeniesLockedStoreByTheCallerDeadline"
         - "core/cmd/helm-ai-kernel.TestEvaluateRouteBindsWorkspaceFromVerifiedHeaderWhenScopedFenceEnabled"
         - "core/cmd/helm-ai-kernel.TestEmergencyStopFenceDeniesThroughEveryEntryPoint"
       removal:

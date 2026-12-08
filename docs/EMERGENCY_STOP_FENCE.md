@@ -123,6 +123,11 @@ persisted state is rejected fail-closed rather than repackaged under a new key.
   Ext-authz binds the configured scope in both modes. See
   [Tenant and Workspace Binding](reference/http-api.md#tenant-and-workspace-binding).
   No route trusts a workspace supplied in JSON.
+- A Guardian evaluation that cannot read the fence store denies with a signed
+  `EMERGENCY_STOP_UNVERIFIED` decision. A read waiting on a lock ends at the
+  caller's context deadline with that denial instead of waiting out the SQLite
+  `busy_timeout`. `proxy` evaluates without a deadline, so there the read can
+  wait the full busy timeout before it denies.
 - The intended fence coverage is new governed dispatches only. Current proven
   coverage is limited to the Kernel-owned gates listed here; connector-boundary
   coverage still depends on the Data Plane integration below.

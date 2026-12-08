@@ -411,3 +411,60 @@ func TestClassifyScopedStopWriteErrorSeparatesTransientFromConflict(t *testing.T
 		})
 	}
 }
+
+// TestScopedStopStoreIsFencedHonoursContextDeadline holds an EXCLUSIVE lock on
+// a rollback-journal database, which blocks readers, while the fence read has
+// a busy_timeout far longer than the caller's deadline. The read must return
+// an error at the deadline instead of waiting out the busy timeout.
+func TestScopedStopStoreIsFencedHonoursContextDeadline(t *testing.T) {
+	now := time.Date(2026, 7, 11, 20, 0, 0, 0, time.UTC)
+	path := filepath.Join(t.TempDir(), "helm.db")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	store := NewScopedStopStore(db, nowFunc(now))
+	if err := store.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	lock, err := holder.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if _, err := lock.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = lock.ExecContext(context.Background(), "ROLLBACK") })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, fenced, err := store.IsFenced(ctx, StopScope{TenantID: "tenant-a", WorkspaceID: "workspace-a"})
+	elapsed := time.Since(start)
+	if err == nil || fenced {
+		t.Fatalf("locked fence read fenced=%t err=%v, want an error", fenced, err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("locked fence read error = %v, want the context deadline", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("locked fence read returned after %s, want the 200ms deadline, not the 5s busy timeout", elapsed)
+	}
+}
+
+func TestScopedStopStoreIsFencedRefusesAnEndedContext(t *testing.T) {
+	now := time.Date(2026, 7, 11, 20, 0, 0, 0, time.UTC)
+	_, store := newScopedStopStoreForTest(t, now)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, fenced, err := store.IsFenced(ctx, StopScope{TenantID: "tenant-a", WorkspaceID: "workspace-a"}); !errors.Is(err, context.Canceled) || fenced {
+		t.Fatalf("ended context read fenced=%t err=%v, want context.Canceled", fenced, err)
+	}
+}

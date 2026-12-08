@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -209,6 +210,68 @@ func TestFencedMCPDecisionsBindTheConfiguredScope(t *testing.T) {
 	want := map[string]any{"tenant_id": fencedTestTenant, "workspace_id": fencedTestWorkspace, "path": "a.txt"}
 	if fmt.Sprint(bound) != fmt.Sprint(want) {
 		t.Fatalf("bound context = %v, want %v", bound, want)
+	}
+}
+
+// TestStandaloneFenceDeniesLockedStoreByTheCallerDeadline covers the fence of
+// proxy and mcp serve on the Lite opener, whose connections wait up to
+// busy_timeout=5000 for a lock. With a cold pool and another process holding
+// helm.db EXCLUSIVE, the fence read used to wait the full busy timeout before
+// the Guardian denied, whatever the caller's deadline. The signed
+// EMERGENCY_STOP_UNVERIFIED denial must come by the deadline.
+func TestStandaloneFenceDeniesLockedStoreByTheCallerDeadline(t *testing.T) {
+	enableEmergencyStopFenceForTest(t)
+	dataDir := t.TempDir()
+	fence, err := openStandaloneEmergencyStopFence(context.Background(), dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fence.Close()
+	// A cold pool, as at startup or after every idle connection has closed.
+	fence.db.SetMaxIdleConns(0)
+
+	holder, err := sql.Open("sqlite", filepath.Join(dataDir, "helm.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	lock, err := holder.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	for _, statement := range []string{"PRAGMA locking_mode=EXCLUSIVE", "BEGIN EXCLUSIVE"} {
+		if _, err := lock.ExecContext(context.Background(), statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	t.Cleanup(func() { _, _ = lock.ExecContext(context.Background(), "ROLLBACK") })
+
+	guard, err := newProductionGuardian(newProductionGuardianTestSigner(t), prg.NewGraph(), nil, utcRuntimeClock{}, fence.guardianState(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	evaluator, err := bindEmergencyStopScope(guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	decision, err := evaluator.EvaluateDecision(ctx, guardian.DecisionRequest{
+		Principal: "mcp-caller",
+		Action:    "EXECUTE_TOOL",
+		Resource:  "file_read",
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != string(contracts.VerdictDeny) || decision.ReasonCode != string(contracts.ReasonEmergencyStopUnverified) || decision.Signature == "" {
+		t.Fatalf("locked fence decision = %+v, want a signed EMERGENCY_STOP_UNVERIFIED deny", decision)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("locked fence denied after %s, want the 300ms caller deadline, not the 5s busy timeout", elapsed)
 	}
 }
 

@@ -470,8 +470,44 @@ func getScopedStop(ctx context.Context, queryer scopedStopQueryer, scope StopSco
 	return state, true, nil
 }
 
+// IsFenced is the Guardian's fence read. When the caller has a deadline, it
+// returns by that deadline even if the store is still waiting for a lock:
+// SQLite's busy handler does not observe the context, so a read of a locked
+// database would otherwise hold the caller for the whole busy_timeout. A read
+// that does not finish in time returns an error, which every caller denies as
+// unverified; the abandoned read ends on its own within the busy timeout. A
+// caller without a deadline reads synchronously and pays no extra goroutine.
 func (s *ScopedStopStore) IsFenced(ctx context.Context, scope StopScope) (FenceState, bool, error) {
-	return s.Get(ctx, scope)
+	if ctx == nil {
+		return s.Get(ctx, scope)
+	}
+	if err := ctx.Err(); err != nil {
+		return FenceState{}, false, fmt.Errorf("read scoped emergency-stop fence: %w", err)
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		return s.Get(ctx, scope)
+	}
+	type fenceRead struct {
+		state  FenceState
+		fenced bool
+		err    error
+	}
+	done := make(chan fenceRead, 1)
+	go func() {
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				done <- fenceRead{err: fmt.Errorf("read scoped emergency-stop fence: panic: %v", recovered)}
+			}
+		}()
+		state, fenced, err := s.Get(ctx, scope)
+		done <- fenceRead{state: state, fenced: fenced, err: err}
+	}()
+	select {
+	case read := <-done:
+		return read.state, read.fenced, read.err
+	case <-ctx.Done():
+		return FenceState{}, false, fmt.Errorf("read scoped emergency-stop fence: %w", ctx.Err())
+	}
 }
 
 // Fence atomically persists a higher scoped fence epoch. Replaying the same

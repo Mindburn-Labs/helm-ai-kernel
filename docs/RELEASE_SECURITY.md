@@ -163,7 +163,9 @@ writes final checksums. A failed EvidencePack verification blocks release asset
 publication.
 
 The release seals the archive with its configured Ed25519 key. The RFC 3161
-token timestamps the seal's Merkle root. The release pins Sigstore's TSA root
+token timestamps the seal's Merkle root. Verification requires a signed RFC 5816
+ESSCertIDv2 certificate identifier using SHA-256, SHA-384, or SHA-512.
+The release pins Sigstore's TSA root
 from the timestamp authority entry in its TUF trusted root. A separate witness
 reads the archived S3 version and its COMPLIANCE retention and signs a receipt.
 The receipt identifies the storage endpoint, object version, archive digest

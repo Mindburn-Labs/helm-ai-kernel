@@ -1,12 +1,11 @@
 package anchor
 
-// quantum_posture: the verifier authenticates classical CMS signatures with
-// SHA-2. SHA-1 is used only for the historical ESSCertID certificate lookup.
+// quantum_posture: the verifier authenticates classical CMS signatures and
+// RFC 5816 ESSCertIDv2 signing-certificate identifiers with SHA-2.
 
 import (
 	"bytes"
 	"crypto"
-	"crypto/sha1"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
@@ -141,72 +140,49 @@ func verifyTimestampSignature(signer protocol.SignerInfo, leaf *x509.Certificate
 	return nil
 }
 
-var (
-	signingCertificate   = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
-	signingCertificateV2 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
-)
+var signingCertificateV2 = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 47}
 
-// RFC 3161 and RFC 5816 bind the TSA's signing certificate in a signed
-// ESSCertID or ESSCertIDv2. When both are present both must identify the leaf.
+// The release profile requires RFC 5816's signed ESSCertIDv2. Its first
+// identifier binds the exact TSA signing certificate to the signed attributes.
 func verifyTimestampSignerID(attrs protocol.Attributes, leaf *x509.Certificate) error {
-	if !attrs.HasAttribute(signingCertificate) && !attrs.HasAttribute(signingCertificateV2) {
-		return errors.New("rfc3161: missing signed timestamp certificate identifier")
+	raw, err := attrs.GetOnlyAttributeValueBytes(signingCertificateV2)
+	if err != nil {
+		return fmt.Errorf("rfc3161: a signed ESSCertIDv2 timestamp certificate identifier is required: %w", err)
 	}
-	for _, id := range []asn1.ObjectIdentifier{signingCertificate, signingCertificateV2} {
-		if !attrs.HasAttribute(id) {
-			continue
-		}
-		raw, err := attrs.GetOnlyAttributeValueBytes(id)
-		if err != nil {
-			return fmt.Errorf("rfc3161: timestamp certificate identifier: %w", err)
-		}
-		var ids struct {
-			Certs []struct {
-				Algorithm    pkix.AlgorithmIdentifier `asn1:"optional"`
-				Hash         []byte
-				IssuerSerial struct {
-					Issuers []asn1.RawValue
-					Serial  *big.Int
-				} `asn1:"optional"`
-			}
-		}
-		if rest, err := asn1.Unmarshal(raw.FullBytes, &ids); err != nil || len(rest) != 0 || len(ids.Certs) == 0 {
-			return errors.New("rfc3161: malformed timestamp certificate identifier")
-		}
-		certID := ids.Certs[0]
-		var digest []byte
-		if id.Equal(signingCertificate) {
-			if len(certID.Algorithm.Algorithm) != 0 {
-				return errors.New("rfc3161: invalid ESSCertID algorithm")
-			}
-			h := sha1.Sum(leaf.Raw)
-			digest = h[:]
-		} else {
-			hash := crypto.SHA256 // ESSCertIDv2 DEFAULT
-			if len(certID.Algorithm.Algorithm) != 0 {
-				hash = oid.DigestAlgorithmToCryptoHash[certID.Algorithm.Algorithm.String()]
-			}
-			if hash != crypto.SHA256 && hash != crypto.SHA384 && hash != crypto.SHA512 {
-				return errors.New("rfc3161: unsupported ESSCertIDv2 algorithm")
-			}
-			h := hash.New()
-			h.Write(leaf.Raw)
-			digest = h.Sum(nil)
-		}
-		if !bytes.Equal(digest, certID.Hash) {
-			return errors.New("rfc3161: signed certificate hash does not match the TSA signer")
-		}
-		if certID.IssuerSerial.Serial != nil {
-			matches := false
-			for _, name := range certID.IssuerSerial.Issuers {
-				if name.Class == asn1.ClassContextSpecific && name.Tag == 4 && bytes.Equal(name.Bytes, leaf.RawIssuer) {
-					matches = true
-				}
-			}
-			if !matches || certID.IssuerSerial.Serial.Cmp(leaf.SerialNumber) != 0 {
-				return errors.New("rfc3161: signed certificate issuer or serial does not match the TSA signer")
-			}
+	var ids struct {
+		Certs []struct {
+			Algorithm    pkix.AlgorithmIdentifier `asn1:"optional"`
+			Hash         []byte
+			IssuerSerial struct {
+				Issuers []asn1.RawValue
+				Serial  *big.Int
+			} `asn1:"optional"`
 		}
 	}
-	return nil
+	if rest, err := asn1.Unmarshal(raw.FullBytes, &ids); err != nil || len(rest) != 0 || len(ids.Certs) == 0 {
+		return errors.New("rfc3161: malformed timestamp certificate identifier")
+	}
+	certID := ids.Certs[0]
+	hash := crypto.SHA256 // ESSCertIDv2 DEFAULT
+	if len(certID.Algorithm.Algorithm) != 0 {
+		hash = oid.DigestAlgorithmToCryptoHash[certID.Algorithm.Algorithm.String()]
+	}
+	if hash != crypto.SHA256 && hash != crypto.SHA384 && hash != crypto.SHA512 {
+		return errors.New("rfc3161: unsupported ESSCertIDv2 algorithm")
+	}
+	h := hash.New()
+	h.Write(leaf.Raw)
+	if !bytes.Equal(h.Sum(nil), certID.Hash) {
+		return errors.New("rfc3161: signed certificate hash does not match the TSA signer")
+	}
+	if certID.IssuerSerial.Serial == nil {
+		return nil
+	}
+	for _, name := range certID.IssuerSerial.Issuers {
+		if name.Class == asn1.ClassContextSpecific && name.Tag == 4 && bytes.Equal(name.Bytes, leaf.RawIssuer) &&
+			certID.IssuerSerial.Serial.Cmp(leaf.SerialNumber) == 0 {
+			return nil
+		}
+	}
+	return errors.New("rfc3161: signed certificate issuer or serial does not match the TSA signer")
 }

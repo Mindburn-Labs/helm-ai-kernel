@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"encoding/base64"
+	"encoding/hex"
 	"github.com/github/smimesign/ietf-cms/oid"
 	"github.com/github/smimesign/ietf-cms/protocol"
 	"os"
@@ -191,4 +192,16 @@ func TestRFC3161TimestampCertificate(t *testing.T) {
 	if err := verifyTimestampSignerID(nil, leaf); err == nil {
 		t.Fatal("absent certificate identifier accepted")
 	}
+	t.Run("ESSCertIDv1-only", func(t *testing.T) {
+		v1 := asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 2, 12}
+		value := struct{ Certs []struct{ Hash []byte } }{[]struct{ Hash []byte }{{fingerprint}}}
+		attr, err := protocol.NewAttribute(v1, value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = verifyTimestampSignerID(protocol.Attributes{attr}, leaf)
+		if err == nil || !strings.Contains(err.Error(), "ESSCertIDv2") {
+			t.Fatalf("v1-only certificate identifier: %v", err)
+		}
+	})
 }

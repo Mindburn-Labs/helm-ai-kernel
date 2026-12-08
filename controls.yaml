@@ -140,6 +140,24 @@ sections:
 # They sit apart from the entries because they are anchored to code:
 # when the code moves, the anchor stops matching and the gate says so.
 removal_proofs:
+  - control: CTL-069
+    file: core/pkg/proofgraph/anchor/rfc3161_verify.go
+    find: "if err := leaf.CheckSignature(alg, signed, signer.Signature); err != nil {"
+    replace: "if err := leaf.CheckSignature(alg, signed, signer.Signature); err != nil && false {"
+    tests:
+      - "core/pkg/proofgraph/anchor.TestRFC3161SigstoreTimestamp"
+  - control: CTL-069
+    file: core/pkg/evidence/storage_witness.go
+    find: "!ed25519.Verify(pub, dsse.PAE(envelope.PayloadType, payload), sig)"
+    replace: "(!ed25519.Verify(pub, dsse.PAE(envelope.PayloadType, payload), sig) && false)"
+    tests:
+      - "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+  - control: CTL-069
+    file: core/pkg/evidence/storage_witness_s3.go
+    find: "aws.ToString(obj.VersionId) != version"
+    replace: "(aws.ToString(obj.VersionId) != version && false)"
+    tests:
+      - "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
   - control: CTL-016
     file: core/pkg/spendproxy/export.go
     find: "\t\tif err := verifyDetached(pub, payload, rec.PayloadSignature); err != nil {\n"
@@ -6836,3 +6854,38 @@ controls:
         - "core/pkg/gateway/modelbound.TestFloorsArePinned"
         - "core/pkg/gateway/modelbound.TestStreamMustBeABoolean"
       bypass: []
+
+  - id: CTL-069
+    title: "Verify the timestamp and retained S3 version of an archived EvidencePack"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      For a customer or high-assurance archive using RFC 3161 and S3, the
+      verifier checks the timestamp signature and CA chain over the seal root.
+      It checks a separate witness signature binding the archive digest and root
+      to an object version whose COMPLIANCE retention is still active.
+    status: enforced
+    entry_points:
+      - "core/pkg/proofgraph/anchor.RFC3161Backend.Verify"
+      - "core/pkg/evidence.WitnessS3ObjectLock"
+      - "core/pkg/evidence.VerifyEvidencePackSeal"
+    config:
+      - "Operator-supplied timestamp CA, storage witness key, HTTPS S3 endpoint and allowed s3:// bucket and prefix."
+    protected_operations:
+      - "Issuing a storage witness receipt after authenticated version-specific GetObject and GetObjectRetention reads."
+      - "Verifying the external timestamp and storage proof for a sealed archive."
+    bypass_assumptions:
+      - "The operator authenticates the verifier configuration independently and controls the evaluation clock."
+      - "The storage provider enforces Object Lock. The independent witness host and its signing key are trusted."
+      - "The TSA check validates its certificate chain at generation time. It does not retrieve revocation status."
+    tests:
+      allowed:
+        - "core/pkg/proofgraph/anchor.TestRFC3161SigstoreTimestamp"
+        - "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+      forbidden:
+        - "core/pkg/proofgraph/anchor.TestRFC3161TimestampCertificate"
+        - "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+      removal:
+        - "core/pkg/proofgraph/anchor.TestRFC3161SigstoreTimestamp"
+        - "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+      bypass:
+        - "core/pkg/evidence.TestStorageWitnessSourceIsOperatorScoped"

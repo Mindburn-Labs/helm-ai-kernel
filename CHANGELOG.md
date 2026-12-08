@@ -28,6 +28,11 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.13.1]
+
+- The release verifier checks the RFC 3161 signature and TSA chain against an operator-pinned CA.
+- Release EvidencePacks include a detached signed receipt for the exact S3 object version and a public verifier configuration. Customer verification checks the archive digest and active COMPLIANCE retention against the storage witness signature. See [Release security](docs/RELEASE_SECURITY.md) for the offline command.
+
 ## [0.13.0]
 
 This release fixes cold startup of the sealed reference appliance. Install the

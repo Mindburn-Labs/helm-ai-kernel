@@ -50,10 +50,15 @@ make release-assets
 4. Confirm `dist/release-assets/` contains CLI binaries, the five standalone
    `receipt_verify-*` verifier binaries, `SHA256SUMS.txt`,
    `sbom.json`, `v<version>.openvex.json`, `release-attestation.json`,
-   `evidence-pack.tar`, `release.high_risk.v3.toml`,
+   `evidence-pack.tar`, `evidence-storage-receipt.json`, `evidence-verifier-trust.json`,
+   `release.high_risk.v3.toml`,
    `sample-policy-material.tar`, `helm-ai-kernel.mcpb`, and `helm-ai-kernel.rb`.
-5. Confirm `./bin/helm-ai-kernel verify dist/release-assets/evidence-pack.tar` passes
-   offline.
+5. From the staged assets directory, confirm offline verification with the release profile:
+
+```bash
+helm-ai-kernel verify --profile customer --config evidence-verifier-trust.json \
+  --storage-receipt evidence-storage-receipt.json evidence-pack.tar
+```
 
 ## Publish
 

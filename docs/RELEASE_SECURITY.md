@@ -51,14 +51,14 @@ flowchart TD
 ```
 
 
-Current source release target: `v0.13.0`:
-<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.0>. The
+Current source release target: `v0.13.1`:
+<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.1>. The
 release is complete only when GitHub shows Darwin/Linux/Windows binaries,
 `SHA256SUMS.txt`, `sbom.json`,
-`v0.13.0.openvex.json`, `release-attestation.json`, `evidence-pack.tar`,
+`v0.13.1.openvex.json`, `release-attestation.json`, `evidence-pack.tar`,
 `release.high_risk.v3.toml`, `sample-policy-material.tar`,
 `helm-ai-kernel.mcpb`, `helm-ai-kernel.rb`,
-`v0.13.0.json`, `version-status.json`, and matching `*.cosign.bundle` files for
+`v0.13.1.json`, `version-status.json`, and matching `*.cosign.bundle` files for
 each primary asset. Browser UI bundles are not Kernel release assets. Where a
 release declares the loopback Console local-sidecar, it is a verified standalone
 native closure—not a Homebrew resource or a hosted UI.
@@ -162,12 +162,32 @@ the audit EvidencePack, verifies the staged `evidence-pack.tar`, and only then
 writes final checksums. A failed EvidencePack verification blocks release asset
 publication.
 
-Release EvidencePacks use the native
-`07_ATTESTATIONS/evidence_pack.sig` seal. If a release is cut under the
-customer or high-assurance profile, release verification must pass with
-`helm-ai-kernel verify --profile customer --storage-receipt <receipt>` or the
-equivalent high-assurance profile, proving the trusted external signer,
-Rekor/RFC3161 anchor receipt, and active S3 Object Lock storage receipt.
+The release seals the archive with its configured Ed25519 key. The RFC 3161
+token timestamps the seal's Merkle root. Verification requires a signed RFC 5816
+ESSCertIDv2 certificate identifier using SHA-256, SHA-384, or SHA-512.
+The release pins Sigstore's TSA root
+from the timestamp authority entry in its TUF trusted root. A separate witness
+reads the archived S3 version and its COMPLIANCE retention and signs a receipt.
+The receipt identifies the storage endpoint, object version, archive digest
+and retention expiry. A verifier with the independent trust configuration can
+check these records offline while retention is active.
+
+To use the published verifier configuration, first authenticate it against the
+expected Kernel release workflow identity. In a directory containing the public
+release assets, run:
+
+```bash
+HELM_TAG=v0.13.1
+cosign verify-blob --bundle evidence-verifier-trust.json.cosign.bundle \
+  --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${HELM_TAG}" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  evidence-verifier-trust.json
+helm-ai-kernel verify --profile customer --config evidence-verifier-trust.json \
+  --storage-receipt evidence-storage-receipt.json evidence-pack.tar
+```
+
+The independent TSA public root is also available in the
+[Sigstore trust metadata](https://github.com/sigstore/root-signing/blob/e49f0191bb84f143d8ef42d217ffc413664a6f19/targets/trusted_root.json).
 
 For `v0.5.10`, use checksum verification, SBOM inspection, OpenVEX inspection,
 release metadata inspection, offline EvidencePack verification,

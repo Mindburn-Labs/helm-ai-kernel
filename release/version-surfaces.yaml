@@ -668,6 +668,20 @@
       ]
     },
     {
+      "id": "github-release-evidence-witness",
+      "kind": "github_release_assets",
+      "introduced_in": "0.13.1",
+      "url": "https://api.github.com/repos/Mindburn-Labs/helm-ai-kernel/releases/tags/v{version}",
+      "human_url": "https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v{version}",
+      "required_assets": [
+        "evidence-pack.tar",
+        "evidence-storage-receipt.json",
+        "evidence-storage-receipt.json.cosign.bundle",
+        "evidence-verifier-trust.json",
+        "evidence-verifier-trust.json.cosign.bundle"
+      ]
+    },
+    {
       "id": "github-release-console-local-sidecar",
       "kind": "github_release_assets",
       "introduced_in": "0.8.0",

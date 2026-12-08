@@ -5,8 +5,8 @@
     "quantum_posture: this map records which code paths hold existing signing, hashing and key-separation properties; it pins no algorithm and makes no post-quantum claim"
   ],
   "summary": {
-    "total": 93,
-    "enforced": 57,
+    "total": 94,
+    "enforced": 58,
     "observed_only": 20,
     "unmanaged": 16,
     "retired_invariants": 15,
@@ -7237,6 +7237,78 @@
           "file": "core/pkg/gateway/modelbound/bound.go",
           "tests": [
             "core/pkg/gateway/modelbound.TestFloorsArePinned"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CTL-069",
+      "title": "Verify the timestamp and retained S3 version of an archived EvidencePack",
+      "owner": "Mindburn Labs core team (kernel)",
+      "claim": "For a customer or high-assurance archive using RFC 3161 and S3, the verifier checks the timestamp signature and CA chain over the seal root. It checks a separate witness signature binding the archive digest and root to an object version whose COMPLIANCE retention is still active.",
+      "status": "enforced",
+      "plane": "runtime",
+      "entry_points": [
+        {
+          "symbol": "core/pkg/proofgraph/anchor.RFC3161Backend.Verify",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/evidence.WitnessS3ObjectLock",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/evidence.VerifyEvidencePackSeal",
+          "reachability": "reachable"
+        }
+      ],
+      "gates": [],
+      "config": [
+        "Operator-supplied timestamp CA, storage witness key, HTTPS S3 endpoint and allowed s3:// bucket and prefix."
+      ],
+      "protected_operations": [
+        "Issuing a storage witness receipt after authenticated version-specific GetObject and GetObjectRetention reads.",
+        "Verifying the external timestamp and storage proof for a sealed archive."
+      ],
+      "bypass_assumptions": [
+        "The operator authenticates the verifier configuration independently and controls the evaluation clock.",
+        "The storage provider enforces Object Lock. The independent witness host and its signing key are trusted.",
+        "The TSA check validates its certificate chain at generation time. It does not retrieve revocation status."
+      ],
+      "tests": {
+        "allowed": [
+          "core/pkg/proofgraph/anchor.TestRFC3161SigstoreTimestamp",
+          "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+        ],
+        "forbidden": [
+          "core/pkg/proofgraph/anchor.TestRFC3161TimestampCertificate",
+          "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+        ],
+        "removal": [
+          "core/pkg/proofgraph/anchor.TestRFC3161SigstoreTimestamp",
+          "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+        ],
+        "bypass": [
+          "core/pkg/evidence.TestStorageWitnessSourceIsOperatorScoped"
+        ]
+      },
+      "removal_proofs": [
+        {
+          "file": "core/pkg/proofgraph/anchor/rfc3161_verify.go",
+          "tests": [
+            "core/pkg/proofgraph/anchor.TestRFC3161SigstoreTimestamp"
+          ]
+        },
+        {
+          "file": "core/pkg/evidence/storage_witness.go",
+          "tests": [
+            "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+          ]
+        },
+        {
+          "file": "core/pkg/evidence/storage_witness_s3.go",
+          "tests": [
+            "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
           ]
         }
       ]

@@ -199,6 +199,7 @@ func rfc3161TokenForRoot(t *testing.T, root string) []byte {
 			EContentType asn1.ObjectIdentifier
 			EContent     []byte `asn1:"explicit,tag:0"`
 		}
+		SignerInfos []asn1.RawValue `asn1:"set"`
 	}{Version: 3, DigestAlgorithms: []algorithm{{sha256OID}}, EncapContentInfo: struct {
 		EContentType asn1.ObjectIdentifier
 		EContent     []byte `asn1:"explicit,tag:0"`

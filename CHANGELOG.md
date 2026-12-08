@@ -35,6 +35,10 @@ kernel binary and both systemd units from this release together. It also removes
 Launchpad and the associated planning interfaces. Operators who use those
 interfaces should review the removals and upgrade notes below before updating.
 
+- A dedicated GitHub publisher can set `HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER=true`
+  to give pull request creation and its automatic readback one shared dispatch
+  timeout. The gateway closes idle connections when readback finishes.
+
 - `run maintenance` lists open and acknowledged local incidents and returns
   exit status 1 when any need review. It no longer fabricates conformance
   results or marks incidents resolved.

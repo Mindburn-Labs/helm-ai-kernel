@@ -5267,6 +5267,7 @@ controls:
         - "core/pkg/gateway/runtime.TestDevInsecureListenRefusesAnythingButLoopback"
         - "core/pkg/gateway/runtime.TestServeRefusesToStartWithoutItsConfiguration"
         - "core/pkg/gateway/runtime.TestServeRequiresAClientCertificateWhenConfigured"
+        - "core/pkg/gateway/modelgw.TestPostgresMainListenerAdmitsOnlyMandatedMTLSCallers"
         - "core/pkg/gateway/admission.TestPostgresListAttemptsAreTenantAndWorkspaceScoped"
         - "core/pkg/gateway/admission.TestPostgresListAttemptsPageIsOneSnapshot"
         - "core/pkg/gateway/admission.TestPostgresListAttemptsPageSizeDefaultsAndCaps"

@@ -1,5 +1,9 @@
 package modelgw
 
+// quantum_posture: throwaway classical ECDSA P-256 test certificates for a
+// loopback mTLS listener and fake token claims; nothing here is a production
+// credential, and no post-quantum claim is made.
+
 import (
 	"context"
 	"crypto/ecdsa"

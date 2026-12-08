@@ -125,7 +125,7 @@ flowchart TD
 | `helm.policy.runtimeActions` | `[]` | Explicit mounted-file rules compiled into the chart-managed reference pack; empty remains fail-closed. Prefer signed control-plane/CRD policy in production. |
 | `helm.policy.reloadHints.httpWakeEndpoint` | `/internal/policy/reconcile` | Wake-only internal endpoint for sidecars/operators. |
 | `helm.policy.reloadHints.configReloaderSidecar.enabled` | `false` | Optional mounted-file wake hint; disabled by default. |
-| `persistence.enabled` | `true` | Creates or uses a PVC for `/data`; required in production so policy replay watermarks survive restarts. |
+| `persistence.enabled` | `true` | Creates or uses a PVC for `/data`; required in production so policy replay watermarks survive restarts. A chart-created claim carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves it and its receipts in place; delete it yourself once a backup exists. |
 | `ingress.enabled` | `false` | Enables Kubernetes ingress. |
 | `helm.metrics.enabled` | `false` | Enables `/metrics` on `service.metricsPort`. |
 | `helm.metrics.bearerTokenSecret.name` | empty | Existing Secret holding the `/metrics` bearer token, rendered as `HELM_METRICS_BEARER_TOKEN`. Empty keeps `/metrics` loopback-only. |

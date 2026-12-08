@@ -515,8 +515,8 @@ func TestEveryOutcomeWriteAppendsItsSignedReceiptLast(t *testing.T) {
 			mock.ExpectQuery(`INSERT INTO authority_observations`).
 				WillReturnRows(sqlmock.NewRows([]string{"observation_id"}).AddRow(sampleObservation))
 		}
-		mock.ExpectQuery(`SELECT limit_id::text, bucket_start, amount FROM authority_exposures`).
-			WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount"}))
+		mock.ExpectQuery(`SELECT e.limit_id::text, e.bucket_start, e.amount, l.measure=`).
+			WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount", "rolling"}))
 		mock.ExpectQuery(`UPDATE authority_effect_attempts\s+SET state = \$4, outcome = \$5, outcome_basis = \$4`).
 			WithArgs(tenantA, sampleAttempt, o.FromState, o.State, o.Outcome, o.ReasonCode).
 			WillReturnRows(outcomeRows(o))
@@ -592,8 +592,8 @@ func TestModelCallSettlementAppendsItsSignedReceiptsLast(t *testing.T) {
 			name: "refused",
 			out:  ModelCallOutcome{Result: ModelCallNotSent, Reason: contracts.ReasonProviderError},
 			money: func() {
-				mock.ExpectQuery(`SELECT limit_id::text, bucket_start, amount FROM authority_exposures`).
-					WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount"}))
+				mock.ExpectQuery(`SELECT e.limit_id::text, e.bucket_start, e.amount, l.measure=`).
+					WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount", "rolling"}))
 				mock.ExpectExec(`UPDATE authority_model_calls`).WillReturnResult(sqlmock.NewResult(0, 1))
 			},
 			outcomes: []storedOutcome{refused},
@@ -602,8 +602,8 @@ func TestModelCallSettlementAppendsItsSignedReceiptsLast(t *testing.T) {
 			name: "confirmed",
 			out:  ModelCallOutcome{Result: ModelCallConfirmed, ConfirmedMicros: 1200, EvidenceDigest: sum256("event: message_stop")},
 			money: func() {
-				mock.ExpectQuery(`SELECT e.limit_id::text, e.bucket_start, e.amount, l.unit, l.measure`).
-					WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount", "unit", "measure"}))
+				mock.ExpectQuery(`SELECT e.limit_id::text, e.bucket_start, e.amount, l.unit, l.measure, l.window_kind`).
+					WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount", "unit", "measure", "window_kind"}))
 				mock.ExpectExec(`UPDATE authority_model_calls`).WillReturnResult(sqlmock.NewResult(0, 1))
 			},
 			outcomes: []storedOutcome{observed, settled},

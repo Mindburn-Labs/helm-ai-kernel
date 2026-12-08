@@ -369,7 +369,17 @@ func (s *Service) readmit(ctx context.Context, tx *sql.Tx, a lockedAttempt, appr
 		MandateID: a.mandateID, EffectType: a.effectType, Target: a.target, Arguments: content,
 		Quote: a.quote, Distinct: a.distinct,
 	}
-	requester := Caller{TenantID: a.tenantID, WorkspaceID: a.workspaceID, PrincipalID: a.requester, ActorID: a.requesterActor}
+	requester := a.originalCaller()
+	if requester.PrincipalID == projectionPrincipal {
+		err := tx.QueryRowContext(ctx, `SELECT descriptor_digest FROM authority_projection_bindings
+			WHERE tenant_id=$1 AND attempt_id=$2`, a.tenantID, a.id).Scan(&in.projection)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if in.projection != "" && s.cfg.ProjectionDirectory == "" {
+			return projectionRefusal()
+		}
+	}
 	return s.admit(ctx, tx, requester, in, args, a.id, a.argumentDigest, a.targetDigest, approval, "ESCALATED")
 }
 
@@ -464,9 +474,10 @@ func release(ctx context.Context, tx *sql.Tx, tenantID, attemptID, cause string)
 // the same amount; the counter moves the amount out of reserved, and into
 // used for confirmed.
 func settleHeld(ctx context.Context, tx *sql.Tx, tenantID, attemptID, kind, cause string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT limit_id::text, bucket_start, amount FROM authority_exposures
-		WHERE tenant_id = $1 AND attempt_id = $2 AND kind = 'held'
-		ORDER BY limit_id, bucket_start FOR UPDATE`, tenantID, attemptID)
+	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.measure='sum' AND l.window_kind<>'none'
+		FROM authority_exposures e JOIN authority_limits l USING (tenant_id,limit_id)
+		WHERE e.tenant_id = $1 AND e.attempt_id = $2 AND e.kind = 'held'
+		ORDER BY e.limit_id, e.bucket_start FOR UPDATE OF e`, tenantID, attemptID)
 	if err != nil {
 		return err
 	}
@@ -474,11 +485,12 @@ func settleHeld(ctx context.Context, tx *sql.Tx, tenantID, attemptID, kind, caus
 		limitID string
 		start   time.Time
 		amount  int64
+		rolling bool
 	}
 	var exposures []held
 	for rows.Next() {
 		var h held
-		if err := rows.Scan(&h.limitID, &h.start, &h.amount); err != nil {
+		if err := rows.Scan(&h.limitID, &h.start, &h.amount, &h.rolling); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -486,6 +498,13 @@ func settleHeld(ctx context.Context, tx *sql.Tx, tenantID, attemptID, kind, caus
 	}
 	if err := rows.Close(); err != nil {
 		return err
+	}
+	for _, h := range exposures {
+		if h.rolling {
+			if err := lockBudgetWindow(ctx, tx, tenantID, h.limitID); err != nil {
+				return err
+			}
+		}
 	}
 	used := int64(0)
 	if kind == "confirmed" {
@@ -574,6 +593,7 @@ type lockedAttempt struct {
 	requester, requesterActor       string
 	state, risk, effectType, target string
 	mandateID                       string
+	workItemID, organizationVersion string
 	approvalDigest                  []byte
 	approvalExpiresAt, now          time.Time
 	dispatchDeadline                sql.NullTime
@@ -585,6 +605,16 @@ type lockedAttempt struct {
 	fence time.Duration
 }
 
+// Claim and re-admission evaluate the authenticated work of the original
+// requester, including when a control-plane credential resumes the operation.
+func (a lockedAttempt) originalCaller() Caller {
+	c := Caller{TenantID: a.tenantID, WorkspaceID: a.workspaceID, PrincipalID: a.requester, ActorID: a.requesterActor}
+	if a.workItemID != "" {
+		c.Episode = &Episode{WorkItemID: a.workItemID, OrganizationVersionID: a.organizationVersion}
+	}
+	return c
+}
+
 func lockAttempt(ctx context.Context, tx *sql.Tx, caller Caller, attemptID string) (lockedAttempt, error) {
 	a := lockedAttempt{tenantID: caller.TenantID}
 	var risk, mandate sql.NullString
@@ -592,12 +622,12 @@ func lockAttempt(ctx context.Context, tx *sql.Tx, caller Caller, attemptID strin
 	var quote, distinct []byte
 	err := tx.QueryRowContext(ctx, `SELECT attempt_id, workspace_id, requester_principal_id, requester_actor_id, state, risk_class,
 			effect_type, target, mandate_id::text, approval_digest, approval_expires_at, argument_digest, target_digest,
-			quote, distinct_values, dispatch_deadline, now()
+			quote, distinct_values, dispatch_deadline, now(), CASE WHEN episode_id IS NOT NULL THEN case_id ELSE '' END, COALESCE(organization_version_id,'')
 		FROM authority_effect_attempts WHERE tenant_id = $1 AND attempt_id = $2 AND workspace_id = $3
 			AND ($4 = '' OR (episode_id = $4 AND requester_principal_id = $5)) FOR UPDATE`,
 		caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&a.id, &a.workspaceID, &a.requester, &a.requesterActor, &a.state, &risk,
 		&a.effectType, &a.target, &mandate, &a.approvalDigest, &expires, &a.argumentDigest, &a.targetDigest, &quote, &distinct,
-		&a.dispatchDeadline, &a.now)
+		&a.dispatchDeadline, &a.now, &a.workItemID, &a.organizationVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, errNotFound
 	}

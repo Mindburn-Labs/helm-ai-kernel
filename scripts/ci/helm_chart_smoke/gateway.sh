@@ -60,6 +60,8 @@ helm_runner template "$RELEASE" "$CHART" \
     --set gateway.github.existingSecret=gw-github-app \
     --set-file gateway.github.installationsFile="$GATEWAY_TESTDATA/installations.json" \
     --set gateway.github.apiURL=https://ghe.example.internal/api/v3 \
+    --set-file gateway.informationFlowPolicyFile="$GATEWAY_TESTDATA/information-flow.json" \
+    --set gateway.projectionExistingClaim=gw-projection-input \
     --set-file gateway.activity.sourcesFile="$GATEWAY_TESTDATA/activity-sources.json" \
     --set gateway.activity.pollInterval=45s \
     --set gateway.activity.webhookSecretKey=activity-secret \
@@ -68,6 +70,14 @@ helm_runner template "$RELEASE" "$CHART" \
 assert_contains "$gateway_rendered" "name: HELM_GATEWAY_GITHUB_API_URL"
 assert_contains "$gateway_rendered" 'value: "https://ghe.example.internal/api/v3"'
 assert_contains "$gateway_rendered" "name: HELM_GATEWAY_DISPATCH_TIMEOUT"
+assert_contains "$gateway_rendered" "checksum/information-flow:"
+assert_contains "$gateway_rendered" "name: HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE"
+assert_contains "$gateway_rendered" 'value: "/etc/helm-gateway/information-flow/policy.json"'
+assert_contains "$gateway_rendered" "mountPath: /etc/helm-gateway/information-flow"
+assert_contains "$gateway_rendered" "name: HELM_GATEWAY_PROJECTION_DIRECTORY"
+assert_contains "$gateway_rendered" "mountPath: /var/run/helm-gateway-projection"
+assert_contains "$gateway_rendered" 'claimName: "gw-projection-input"'
+assert_contains "$gateway_rendered" "restricted/reports"
 assert_contains "$gateway_rendered" "name: HELM_GATEWAY_ACTIVITY_SOURCES_FILE"
 assert_contains "$gateway_rendered" 'value: "45s"'
 assert_contains "$gateway_rendered" "path: activity-webhook-secret"
@@ -80,6 +90,8 @@ helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARG
     --set-string 'gateway.ownerOrigins[0]=https://console.helm.example' \
     --set-string 'gateway.ownerOrigins[1]=http://localhost:5173' >"$gateway_owner_rendered"
 assert_contains "$gateway_owner_rendered" "name: HELM_GATEWAY_OWNER_ASSERTION_REQUIRED"
+assert_not_contains "$gateway_owner_rendered" "HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE"
+assert_not_contains "$gateway_owner_rendered" "HELM_GATEWAY_PROJECTION_DIRECTORY"
 assert_contains "$gateway_owner_rendered" "name: HELM_GATEWAY_OWNER_ORIGINS"
 assert_contains "$gateway_owner_rendered" 'value: "https://console.helm.example,http://localhost:5173"'
 assert_contains "$gateway_rendered" '"installation_id\":1,\"repositories\":[\"example/repo\"]'

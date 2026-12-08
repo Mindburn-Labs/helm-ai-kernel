@@ -203,10 +203,17 @@ held, estimated, confirmed and billable micros). The billable amount never
 exceeds the amount held; an overage is recorded as reported. A call cut before
 the provider reported usage, or whose transport was lost after the provider
 accepted it, is `UNKNOWN` with its hold kept as an estimate until it is
-resolved. The same request in the same scope is answered from the stored
-response (`authority_model_replays`, bounded by `max_replay_bytes` and
-`replay_ttl`) and never reaches the provider twice; a request that changes the
-stream flag, the route or any byte has another digest and is another call.
+resolved. A rolling sum limit continues to count that estimate and any open
+reservation from an earlier bucket. Confirmed usage belongs to the original
+admission bucket. Repeated delivery of a final usage report posts the correction
+once.
+
+A completed response retained in `authority_model_replays` can satisfy the
+same request in the same scope without contacting the provider. Replay is
+bounded by `max_replay_bytes` and `replay_ttl`. Retrying an unknown call
+requires a new admission and budget reservation while the original estimate
+is still counted. A change to the stream flag, route or request bytes changes
+the request digest.
 
 The scope is, on the main listener, `X-Helm-Idempotency-Scope` (the Control
 Plane's workload may name it, and `X-Helm-Case-Id`) and otherwise the token's

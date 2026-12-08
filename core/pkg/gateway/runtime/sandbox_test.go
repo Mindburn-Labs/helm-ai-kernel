@@ -71,7 +71,7 @@ func TestSandboxEffectsAreWiredFromTheConfigurationFile(t *testing.T) {
 			t.Errorf("%s is declared without its schemas", d.EffectType)
 		}
 	}
-	if strings.Join(effects, ",") != "sandbox.create,sandbox.exec,sandbox.terminate" {
+	if strings.Join(effects, ",") != "sandbox.create,sandbox.exec,sandbox.terminate,sandbox.aggregate_tsv,sandbox.read_tsv" {
 		t.Fatalf("effects = %v", effects)
 	}
 	// The provider key reaches only sandbox effects of its provider; GitHub

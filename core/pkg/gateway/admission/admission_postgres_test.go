@@ -133,6 +133,24 @@ func newFixtureAt(t *testing.T, version int, receiptTables bool) *fixture {
 			_, err = owner.ExecContext(ctx, ddl)
 			must(t, err)
 		}
+		if version < 18 {
+			// Earlier upgrade fixtures run this binary against their synthetic
+			// schema. Version 18 is kept intact for the policy upgrade proof.
+			ddl, err := withRowSecurity("", "schema/019_permit_policy_generation.sql", nil)
+			must(t, err)
+			_, err = owner.ExecContext(ctx, ddl)
+			must(t, err)
+			_, err = owner.ExecContext(ctx, `UPDATE gateway_policy_generation SET writer_protocol=$1 WHERE singleton`, permitWriterProtocol)
+			must(t, err)
+		}
+		if version < 18 {
+			// The outcome-receipt upgrade also uses the current writer to
+			// admit an attempt while its journal is still at version 15.
+			ddl, err := withRowSecurity("", "schema/018_disclosure_restrictions.sql", []string{"authority_disclosure_sources", "authority_disclosure_restrictions"})
+			must(t, err)
+			_, err = owner.ExecContext(ctx, ddl)
+			must(t, err)
+		}
 		// This binary reads and records an approval's owner assertion
 		// (migration 17) in every schema it serves, so the receipt proofs'
 		// exact older schemas have it too; migration 17 is idempotent over
@@ -202,6 +220,9 @@ func grantRuntime(t *testing.T, owner *sql.DB, schema, role string) {
 		`REVOKE UPDATE ON authority_distinct_values, authority_token_replay FROM ` + role,
 		`GRANT DELETE ON authority_token_replay TO ` + role,
 		`GRANT SELECT ON gateway_schema_migrations TO ` + role,
+	}
+	if slices.Contains(tables, "authority_disclosure_restrictions") {
+		statements = append(statements, `REVOKE UPDATE ON authority_disclosure_sources, authority_disclosure_restrictions FROM `+role)
 	}
 	if slices.Contains(tables, "authority_receipts") {
 		// Receipts are append-only for the runtime role.
@@ -546,6 +567,17 @@ func TestPostgresProposeIsIdempotent(t *testing.T) {
 	must(t, err)
 	if existing || b.ID == first.ID {
 		t.Fatal("tenant B's key collided with tenant A's")
+	}
+	// A regular caller's idempotency key is opaque, including on a gateway
+	// that also serves the independent disclosure scheduler.
+	f.svc.cfg.ProjectionDirectory = t.TempDir()
+	prefixed := note(projectionPrefix + "ordinary-key")
+	ordinary, _, err := f.svc.Propose(ctx, human, prefixed)
+	must(t, err)
+	repeat, existing, err := f.svc.Propose(ctx, human, prefixed)
+	must(t, err)
+	if !existing || ordinary.ID != repeat.ID {
+		t.Fatal("an ordinary caller's projection-prefixed key did not replay")
 	}
 }
 

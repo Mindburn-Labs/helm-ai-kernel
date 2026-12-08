@@ -161,6 +161,16 @@ func GitHubAppFromEnv(getenv func(string) string) (*GitHubApp, error) {
 	return NewGitHubApp(strings.TrimSpace(string(contents[0])), contents[1], contents[2], baseURL)
 }
 
+// GitHubAppFromEnvWithTransport routes token mints through the same HTTP
+// transport as the dedicated publisher. Redirect and scoping checks still apply.
+func GitHubAppFromEnvWithTransport(getenv func(string) string, transport http.RoundTripper) (*GitHubApp, error) {
+	app, err := GitHubAppFromEnv(getenv)
+	if app != nil && transport != nil {
+		app.client.Transport = transport
+	}
+	return app, err
+}
+
 // NewGitHubApp builds the custody for one App: its numeric ID, its PEM
 // private key (PKCS#1 or PKCS#8) and the installations file.
 func NewGitHubApp(appID string, keyPEM, installationsJSON []byte, baseURL string) (*GitHubApp, error) {

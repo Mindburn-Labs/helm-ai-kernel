@@ -759,8 +759,8 @@ removal_proofs:
       - "core/pkg/gateway/adapters/github.TestTargets"
   - control: CTL-051
     file: core/pkg/gateway/runtime/runtime.go
-    find: "\tc.Adapters = []adapters.Adapter{github.New(github.WithBaseURL(apiURL))}\n"
-    replace: "\tc.Adapters = []adapters.Adapter{github.New(github.WithBaseURL(apiURL))}[:0]\n"
+    find: "\tc.Adapters = []adapters.Adapter{github.New(opts...)}\n"
+    replace: "\tc.Adapters = []adapters.Adapter{github.New(opts...)}[:0]\n"
     tests:
       - "core/pkg/gateway/runtime.TestServeWiresTheGitHubAdapter"
   - control: CTL-051
@@ -5129,6 +5129,7 @@ controls:
     config:
       - "HELM_GATEWAY_GITHUB_APP_ID_FILE, HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE and HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE, all or none (the chart mounts them into the gateway Pod only); without them every GitHub dispatch is NOT_SENT with PROVIDER_CREDENTIAL_REJECTED."
       - "HELM_GATEWAY_GITHUB_API_URL (default https://api.github.com; https, or http on loopback only)."
+      - "HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER enables a dedicated HTTP/1.1 pool shared with GitHub App custody. Pull request dispatch and its automatic readback share HELM_GATEWAY_DISPATCH_TIMEOUT. The qualification measures the independent scheduled wire and GitHub separately."
     protected_operations:
       - "Dispatch and Observe of github.repository.get, github.branch.create_from_changes and github.pull_request.create_draft on helm-gateway serve."
     bypass_assumptions:
@@ -5141,6 +5142,8 @@ controls:
         - "core/pkg/gateway/adapters/github.TestQualificationFake"
         - "core/pkg/gateway/custody.TestGitHubAppMintsRepositoryScopedTokensAndCachesThem"
         - "core/pkg/gateway/custody.TestGitHubAppSlowMintBlocksOnlyItsOwnKey"
+        - "core/pkg/gateway/adapters/github.TestWindowedPublisherChecksBothReadsAndClosesItsPool"
+        - "core/pkg/gateway/admission.TestPostgresPublisherSharesDeadlineWithAutomaticObservation"
         - "core/pkg/gateway/runtime.TestServeWiresTheGitHubAdapter"
         - "core/pkg/gateway/server.TestPostgresWalkingSkeletonOnTheWire"
       forbidden:

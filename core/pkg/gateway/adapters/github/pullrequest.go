@@ -30,11 +30,16 @@ func (c *client) checkHeadAt(ctx context.Context, head, sha string) error {
 // and then opens the requested draft or ready pull request. An open pull request for the same
 // head and base is not opened again: the dispatch is SENT without a write,
 // and Observe decides whether it is this one.
-func (c *client) dispatchPullRequest(ctx context.Context, args pullRequestArgs) adapters.DispatchResult {
-	if err := c.checkHeadAt(ctx, args.Head, args.HeadSHA); err != nil {
-		return notSent(err)
+func (c *client) dispatchPullRequest(ctx context.Context, args pullRequestArgs) (result adapters.DispatchResult) {
+	c.publicHead = args.Head
+	if c.a.publisherLog != nil {
+		defer func() {
+			if result.Status != adapters.DispatchSent {
+				c.a.httpClient.CloseIdleConnections()
+			}
+		}()
 	}
-	open, err := c.listPulls(ctx, args.Head, args.Base, "open")
+	open, err := c.preflightPull(ctx, args)
 	if err != nil {
 		return notSent(err)
 	}
@@ -53,6 +58,26 @@ func (c *client) dispatchPullRequest(ctx context.Context, args pullRequestArgs) 
 	return writeResult(err)
 }
 
+func (c *client) preflightPull(ctx context.Context, args pullRequestArgs) ([]pullRequest, error) {
+	if c.a.publisherLog == nil {
+		if err := c.checkHeadAt(ctx, args.Head, args.HeadSHA); err != nil {
+			return nil, err
+		}
+		return c.listPulls(ctx, args.Head, args.Base, "open")
+	}
+	// Both reads are required before the one conditional write. They operate
+	// on independent REST resources and collect their own response evidence.
+	head := *c
+	head.evidence = nil
+	checked := make(chan error, 1)
+	go func() { checked <- head.checkHeadAt(ctx, args.Head, args.HeadSHA) }()
+	open, err := c.listPulls(ctx, args.Head, args.Base, "open")
+	if headErr := <-checked; headErr != nil {
+		return nil, headErr
+	}
+	return open, err
+}
+
 // observePullRequest finds the pull request by head and base, preferring an
 // open one. SUCCEEDED needs the requested draft state from this repository, at head_sha, into
 // base, with the proposed title; its state is recorded, not judged, because
@@ -60,6 +85,10 @@ func (c *client) dispatchPullRequest(ctx context.Context, args pullRequestArgs) 
 // with the URL recorded; none found is READBACK_MISMATCH with an empty
 // result. A read that fails is UNKNOWN.
 func (c *client) observePullRequest(ctx context.Context, args pullRequestArgs) adapters.ObserveResult {
+	c.publicHead = args.Head
+	if c.a.publisherLog != nil {
+		defer c.a.httpClient.CloseIdleConnections()
+	}
 	pulls, err := c.listPulls(ctx, args.Head, args.Base, "all")
 	if err != nil {
 		return unknown(err)

@@ -21,6 +21,8 @@ package github
 
 import (
 	"context"
+	"crypto/tls"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -62,6 +64,7 @@ type Adapter struct {
 	maxResponseBytes int64
 	maxCompareBytes  int64
 	now              func() time.Time
+	publisherLog     *slog.Logger
 }
 
 // Option configures an Adapter.
@@ -69,6 +72,33 @@ type Option func(*Adapter)
 
 // WithBaseURL points the adapter at another API root, such as a test server.
 func WithBaseURL(u string) Option { return func(a *Adapter) { a.baseURL = u } }
+
+// quantum_posture: TLS peer verification and key agreement use the configured Go transport.
+
+// WindowedTransport preserves the configured proxy, dialer and trust roots.
+// Cloning a transport can initialize and copy its HTTP/2 ALPN advertisement
+// even when the new transport is configured to speak HTTP/1.1 only.
+func WindowedTransport(base *http.Transport) *http.Transport {
+	t := base.Clone()
+	t.Protocols = new(http.Protocols)
+	t.Protocols.SetHTTP1(true)
+	t.ForceAttemptHTTP2 = false
+	t.TLSNextProto = nil
+	if t.TLSClientConfig == nil {
+		t.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+	}
+	t.TLSClientConfig.NextProtos = []string{"http/1.1"}
+	return t
+}
+
+// WithWindowedPublisher uses a dedicated connection pool shared with custody.
+// The observer closes its idle connections before returning the final result.
+func WithWindowedPublisher(transport *http.Transport, diagnostics *slog.Logger) Option {
+	return func(a *Adapter) {
+		a.httpClient = &http.Client{Timeout: 30 * time.Second, Transport: transport}
+		a.publisherLog = diagnostics
+	}
+}
 
 // New builds an adapter.
 func New(opts ...Option) *Adapter {

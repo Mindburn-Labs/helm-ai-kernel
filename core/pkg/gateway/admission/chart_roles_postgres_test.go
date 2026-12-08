@@ -289,6 +289,7 @@ func chartBootstrapProof(t *testing.T, base, adminKind string, sqlFiles map[stri
 	// every table Migrate creates has one.
 	want := map[string]string{"gateway_schema_migrations": "SELECT"}
 	want["gateway_activity_schema_migrations"] = "SELECT"
+	want["gateway_policy_generation"] = "SELECT"
 	for _, table := range activitytrail.Tables {
 		want[table] = "INSERT,SELECT,UPDATE"
 	}
@@ -302,6 +303,10 @@ func chartBootstrapProof(t *testing.T, base, adminKind string, sqlFiles map[stri
 		want[table] = "INSERT,SELECT"
 	}
 	// Signed receipts are append-only; the chain head moves with each append.
+	want["authority_disclosure_sources"] = "INSERT,SELECT"
+	want["authority_disclosure_restrictions"] = "INSERT,SELECT"
+	want["authority_projection_scopes"] = "INSERT,SELECT"
+	want["authority_projection_bindings"] = "INSERT,SELECT"
 	want["authority_receipts"] = "INSERT,SELECT"
 	want["authority_receipt_chains"] = "INSERT,SELECT,UPDATE"
 	if _, ok := want["authority_token_replay"]; ok {

@@ -158,7 +158,8 @@ var declarations = []adapters.Declaration{
 		Notes:       "Dispatch refuses the default branch and uses updateRefs beforeOid plus force=false to reject stale heads. Readback checks the new parent, paths and blobs.",
 	},
 	{
-		EffectType: EffectPullRequestCreateDraft,
+		EffectType:          EffectPullRequestCreateDraft,
+		ProjectionTextField: "body",
 		// Medium: mandate policy escalates it for approval; the effect type
 		// itself is not high risk.
 		RiskClass:     adapters.RiskMedium,

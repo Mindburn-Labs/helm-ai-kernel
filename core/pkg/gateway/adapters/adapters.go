@@ -130,6 +130,10 @@ const (
 
 // Declaration is one operation's §9.1 declaration.
 type Declaration struct {
+	// ProjectionTextField receives canonical text within the audience fixed by
+	// Target and the other signed arguments. Empty disables computed releases.
+	ProjectionTextField string `json:"-"`
+
 	EffectType string
 	RiskClass  RiskClass
 	Idempotent Idempotency
@@ -160,6 +164,8 @@ type Declaration struct {
 	// the gateway, never accepted from an effect's arguments or observation.
 	ResultSchemaID string
 	ResultSchema   []byte
+	// RequiresDisclosurePolicy marks a result whose target must have an operator-defined disclosure rule before its bytes can be released.
+	RequiresDisclosurePolicy bool
 	// Grantable is whether a mandate may grant the effect type. It is false for
 	// the gateway's own authority effects (helm.authority.*).
 	Grantable bool

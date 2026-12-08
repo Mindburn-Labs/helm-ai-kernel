@@ -1,0 +1,10 @@
+{{- if and .Values.gateway.enabled .Values.gateway.informationFlowPolicyFile }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "helm-ai-kernel.gatewayName" . }}-information-flow
+  labels:
+    {{- include "helm-ai-kernel.gatewayLabels" . | nindent 4 }}
+data:
+  policy.json: {{ .Values.gateway.informationFlowPolicyFile | quote }}
+{{- end }}

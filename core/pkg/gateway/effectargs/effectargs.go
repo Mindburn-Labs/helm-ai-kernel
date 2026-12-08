@@ -91,7 +91,7 @@ func Validate(effectType, target string, raw []byte) (map[string]any, error) {
 		return nil, invalid("arguments are not one JSON object")
 	}
 	switch effectType {
-	case SandboxCreate, SandboxExec, SandboxTerminate:
+	case SandboxCreate, SandboxExec, SandboxAggregateTSV, SandboxReadTSV, SandboxTerminate:
 		if err := checkSandboxTarget(effectType, target); err != nil {
 			return nil, err
 		}

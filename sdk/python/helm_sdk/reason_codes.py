@@ -400,6 +400,10 @@ STEP_UP_REQUIRED = "STEP_UP_REQUIRED"
 # DENY: Approving a high-risk, irreversible or authority-widening effect needs a step-up
 # assertion the request did not carry
 
+INFORMATION_FLOW_DENIED = "INFORMATION_FLOW_DENIED"
+# DENY: A protected resource has no disclosure policy or a retained disclosure
+# restriction excludes the proposed destination
+
 AUTHORITY_CHANGED = "AUTHORITY_CHANGED"
 # DENY: An authority row the permit was issued under changed before the dispatch claim;
 # the permit is voided and the effect must be proposed again
@@ -546,6 +550,7 @@ ALL: frozenset[str] = frozenset(
         APPROVER_NOT_DISTINCT,
         APPROVAL_REJECTED,
         STEP_UP_REQUIRED,
+        INFORMATION_FLOW_DENIED,
         AUTHORITY_CHANGED,
         PERMIT_EXPIRED,
         STAGE_CEILING_EXCEEDED,

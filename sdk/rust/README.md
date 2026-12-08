@@ -9,7 +9,7 @@ cd sdk/rust
 cargo test
 ```
 
-The source target is `0.13.1`. Use the checked-out crate as a Cargo path dependency.
+The source target is `0.13.2`. Use the checked-out crate as a Cargo path dependency.
 Check the registry and tagged release evidence before installing a registry version.
 
 ## Generated Sources

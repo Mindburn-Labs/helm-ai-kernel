@@ -1,5 +1,8 @@
 package evidence
 
+// quantum_posture: Storage verification binds SHA-256 archive bytes and the
+// classical Ed25519 key authenticated by the EvidencePack seal.
+
 import (
 	"bytes"
 	"context"

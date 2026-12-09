@@ -133,12 +133,13 @@ type claimed struct {
 // when the claim was refused (and recorded as CANCELLED).
 func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispatcher Caller) (*claimed, error) {
 	var permitID string
+	var issuedBinding sql.NullString
 	var permitDigest, stored []byte
 	var expired bool
 	var expiresAt time.Time
-	err := tx.QueryRowContext(ctx, `SELECT permit_id, argument_digest, authority_versions, expires_at <= now(), expires_at
+	err := tx.QueryRowContext(ctx, `SELECT permit_id, argument_digest, authority_versions, expires_at <= now(), expires_at, policy_binding
 		FROM authority_permits WHERE tenant_id = $1 AND attempt_id = $2 AND consumed_at IS NULL AND voided_at IS NULL
-		FOR UPDATE`, a.tenantID, a.id).Scan(&permitID, &permitDigest, &stored, &expired, &expiresAt)
+		FOR UPDATE`, a.tenantID, a.id).Scan(&permitID, &permitDigest, &stored, &expired, &expiresAt, &issuedBinding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, refuse(CodeFailedPrecondition, "", "the attempt holds no unused permit; a permit is consumed once")
 	}
@@ -152,7 +153,7 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 
 	// Re-lock the authority rows in the global order, then read the stops
 	// (ADR-0001 §1: a stop committed after admission is seen here).
-	requester := Caller{TenantID: a.tenantID, WorkspaceID: a.workspaceID, PrincipalID: a.requester, ActorID: a.requesterActor}
+	requester := a.originalCaller()
 	// An authority plan has no mandate; every other admitted attempt has one.
 	var leaf uuid.UUID
 	var chain []mandates.Mandate
@@ -169,11 +170,7 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 	if err != nil {
 		return nil, err
 	}
-	var organizationVersion sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT organization_version_id FROM authority_effect_attempts WHERE tenant_id=$1 AND attempt_id=$2`, a.tenantID, a.id).Scan(&organizationVersion); err != nil {
-		return nil, err
-	}
-	if err := allowRecoveryVersion(ctx, tx, a.tenantID, a.workspaceID, organizationVersion.String); err != nil {
+	if err := allowRecoveryVersion(ctx, tx, a.tenantID, a.workspaceID, a.organizationVersion); err != nil {
 		return nil, err
 	}
 	stops, err := activeStops(ctx, tx, a.tenantID, a.effectType, auth)
@@ -188,7 +185,12 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 	}
 	stops = append(stops, dispatcherStops...)
 	stops = withoutStop(stops, liftedStop(a.effectType, a.target)) // a lift is not blocked by the stop it lifts
-	reason := claimRefusal(claimInput{Stops: stops, Expired: expired, Permitted: permitted, Current: auth.versions,
+	source := s.sourceRestrictions(a.target, a.id)
+	disclosureDenied, err := s.disclosureDecision(ctx, tx, requester, a.id, a.effectType, a.target, len(source) != 0)
+	if err != nil {
+		return nil, err
+	}
+	reason := claimRefusal(claimInput{DisclosureDenied: disclosureDenied, Stops: stops, Expired: expired, PolicyChanged: issuedBinding.String != s.policyBinding, Permitted: permitted, Current: auth.versions,
 		Chain: auth.chain, Now: a.now})
 	var content []byte
 	if reason == "" {
@@ -210,6 +212,17 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 			return nil, err
 		}
 		return nil, transition(ctx, tx, a.tenantID, a.id, "ADMITTED", "CANCELLED", reason)
+	}
+
+	// Save the source's policy before provider I/O, including a streaming model
+	// response. A concurrent write is ordered at its own immutable permit claim.
+	if len(source) > 0 {
+		if err := s.retainSource(ctx, tx, a.tenantID, Attempt{ID: a.id, EffectType: a.effectType, Target: a.target}); err != nil {
+			return nil, err
+		}
+		if err := retainDisclosures(ctx, tx, a.tenantID, disclosureScopes(requester), source); err != nil {
+			return nil, err
+		}
 	}
 
 	// Consume the permit once, and record the attempt and its fence, before
@@ -260,12 +273,14 @@ func invocationFor(a lockedAttempt, permitID, claimID string, expires time.Time)
 
 // claimInput is what the dispatch claim read under its locks.
 type claimInput struct {
-	Stops     []string
-	Expired   bool
-	Permitted []AuthorityVersion
-	Current   []AuthorityVersion
-	Chain     []mandates.Mandate
-	Now       time.Time
+	DisclosureDenied bool
+	PolicyChanged    bool
+	Stops            []string
+	Expired          bool
+	Permitted        []AuthorityVersion
+	Current          []AuthorityVersion
+	Chain            []mandates.Mandate
+	Now              time.Time
 }
 
 // claimRefusal is the dispatch claim's decision (ADR-0001 §1), pure: why the
@@ -278,9 +293,11 @@ func claimRefusal(in claimInput) contracts.ReasonCode {
 	switch {
 	case len(in.Stops) > 0:
 		return contracts.ReasonEmergencyStopFenced
+	case in.DisclosureDenied:
+		return contracts.ReasonInformationFlowDenied
 	case in.Expired:
 		return contracts.ReasonPermitExpired
-	case !sameVersions(in.Permitted, in.Current):
+	case in.PolicyChanged || !sameVersions(in.Permitted, in.Current):
 		return contracts.ReasonAuthorityChanged
 	case !withinValidity(in.Chain, in.Now):
 		return contracts.ReasonMandateOutsideValidity
@@ -343,6 +360,7 @@ func withinValidity(chain []mandates.Mandate, now time.Time) bool {
 func (s *Service) send(ctx context.Context, c *claimed) {
 	ctx = context.WithoutCancel(ctx)
 	call, cancel := context.WithTimeout(ctx, s.cfg.DispatchTimeout)
+	deadline, _ := call.Deadline()
 	result := c.adapter.Dispatch(call, s.tokens(c.tenantID, c.effect), c.effect, c.permitDigest)
 	cancel()
 	var sent bool
@@ -358,8 +376,12 @@ func (s *Service) send(ctx context.Context, c *claimed) {
 		return
 	}
 	if sent {
-		s.readBack(ctx, observeTarget{tenantID: c.tenantID, workspaceID: c.workspaceID, attemptID: c.attemptID,
-			from: "DISPATCHED", effect: c.effect, adapter: c.adapter, resultSchema: s.resultSchemas[c.effect.EffectType]})
+		t := observeTarget{tenantID: c.tenantID, workspaceID: c.workspaceID, attemptID: c.attemptID,
+			from: "DISPATCHED", effect: c.effect, adapter: c.adapter, resultSchema: s.resultSchemas[c.effect.EffectType]}
+		if s.cfg.BoundGitHubPublishReadback && (c.effect.EffectType == effectargs.GitHubPullRequestCreateDraft || c.effect.EffectType == effectargs.GitHubPullRequestCreate) {
+			t.networkDeadline = deadline
+		}
+		s.readBack(ctx, t)
 	}
 }
 
@@ -499,6 +521,7 @@ func (s *Service) observeAttempt(ctx context.Context, tenantID, workspaceID, att
 
 // observeTarget is an attempt a read-back runs for, in state from.
 type observeTarget struct {
+	networkDeadline                        time.Time
 	tenantID, workspaceID, attemptID, from string
 	effect                                 adapters.Effect
 	adapter                                adapters.Adapter
@@ -509,7 +532,11 @@ type observeTarget struct {
 // the result if the attempt is still in the state the read-back started from.
 func (s *Service) readBack(ctx context.Context, t observeTarget) (existing bool) {
 	ctx = context.WithoutCancel(ctx)
-	call, cancel := context.WithTimeout(ctx, s.cfg.DispatchTimeout)
+	deadline := t.networkDeadline
+	if deadline.IsZero() {
+		deadline = time.Now().Add(s.cfg.DispatchTimeout)
+	}
+	call, cancel := context.WithDeadline(ctx, deadline)
 	result := t.adapter.Observe(call, s.tokens(t.tenantID, t.effect), t.effect)
 	cancel()
 	err := s.inTenant(ctx, t.tenantID, func(tx *sql.Tx) error {
@@ -530,7 +557,7 @@ func (s *Service) readBack(ctx context.Context, t observeTarget) (existing bool)
 						slog.ErrorContext(ctx, "a late adapter observation breaks the contract", "attempt_id", t.attemptID, "error", err)
 						return nil
 					}
-					_, err = insertObservation(ctx, tx, t, result, kind, body)
+					_, err = s.insertObservation(ctx, tx, t, result, kind, body)
 					return err
 				}
 			}
@@ -589,7 +616,7 @@ func (s *Service) recordObservation(ctx context.Context, tx *sql.Tx, t observeTa
 		}
 		return nil
 	}
-	observationID, err := insertObservation(ctx, tx, t, result, kind, body)
+	observationID, err := s.insertObservation(ctx, tx, t, result, kind, body)
 	if err != nil {
 		return err
 	}
@@ -621,7 +648,10 @@ func (s *Service) recordObservation(ctx context.Context, tx *sql.Tx, t observeTa
 // already held that evidence. The attempt row is locked by each caller; the
 // unique evidence index is a second guard against concurrent delivery of
 // identical facts.
-func insertObservation(ctx context.Context, tx *sql.Tx, t observeTarget, result adapters.ObserveResult, kind string, body []byte) (int64, error) {
+func (s *Service) insertObservation(ctx context.Context, tx *sql.Tx, t observeTarget, result adapters.ObserveResult, kind string, body []byte) (int64, error) {
+	if err := s.retainSource(ctx, tx, t.tenantID, Attempt{ID: t.attemptID, EffectType: t.effect.EffectType, Target: t.effect.Target}); err != nil {
+		return 0, err
+	}
 	o := result.Observation
 	// result_ref is the content address of the typed result, which the row
 	// keeps (§5.6): SHA-256 over its RFC 8785 (JCS) form, so it recomputes

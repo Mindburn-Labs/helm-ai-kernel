@@ -70,14 +70,14 @@ helm upgrade --install helm-ai-kernel deploy/helm-chart \
 | Value | Default | Source-backed behavior |
 | --- | --- | --- |
 | `image.repository` | `ghcr.io/mindburn-labs/helm-ai-kernel` | Container image used by the Deployment. |
-| `image.tag` | chart `appVersion` | The source target is `v0.13.0` from `Chart.yaml`. It is not a published image until the tag-driven release workflow publishes and verifies it; use only a source-owned image tag (or local override) you can verify. |
+| `image.tag` | chart `appVersion` | The source target is `v0.13.2` from `Chart.yaml`. It is not a published image until the tag-driven release workflow publishes and verifies it; use only a source-owned image tag (or local override) you can verify. |
 | `helm.bindAddr` | `0.0.0.0` | Required because the pod must bind beyond loopback. |
 | `service.port` | `8080` | Runtime HTTP port passed to `helm-ai-kernel serve --port`. |
 | `service.healthPort` | `8081` | Health probe port via `HELM_HEALTH_PORT`. |
 | `helm.dataDir` | `/data` | Mounted from the chart PVC or `emptyDir`. |
 | `helm.proxy.enabled` | `true` | Sets `HELM_ENABLE_OPENAI_PROXY=1` and `HELM_UPSTREAM_URL`. |
 | `helm.storage.type` | `sqlite` | Uses local SQLite unless another supported store is configured. |
-| `persistence.enabled` | `true` | Creates or reuses a PVC for receipts, state, and artifacts. |
+| `persistence.enabled` | `true` | Creates or reuses a PVC for receipts, state, and artifacts. A chart-created PVC is annotated `helm.sh/resource-policy: keep` and survives `helm uninstall`. |
 | `ingress.enabled` | `false` | Optional ingress; provide TLS and ingress class explicitly. |
 | `helm.tls.existingSecret` | empty | `kubernetes.io/tls` Secret whose `tls.crt` and `tls.key` serve the API listener over HTTPS (`HELM_TLS_CERT_FILE`, `HELM_TLS_KEY_FILE`). Empty keeps plain HTTP. |
 | `helm.tls.clientAuth` | empty | `require` or `verify-if-given` client certificates against the Secret's `ca.crt` (`HELM_TLS_CLIENT_AUTH`, `HELM_TLS_CLIENT_CA_FILE`). Needs `helm.tls.existingSecret`. |

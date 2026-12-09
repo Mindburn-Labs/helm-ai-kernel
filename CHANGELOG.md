@@ -28,12 +28,23 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+- The Helm chart serves model routes on the gateway's main mTLS listener without a worker or executor listener. `gateway.models.routesConfigMap` no longer requires an episode listener; provider keys still mount only in the gateway Pod, and every call is admitted against the caller's `model.inference` mandate and limits.
+
+## [0.13.1]
+
+- The release verifier checks the RFC 3161 signature and TSA chain against an operator-pinned CA.
+- Release EvidencePacks include a detached signed receipt for the exact S3 object version and a public verifier configuration. Customer verification checks the archive digest and active COMPLIANCE retention against the storage witness signature. See [Release security](docs/RELEASE_SECURITY.md) for the offline command.
+
 ## [0.13.0]
 
 This release fixes cold startup of the sealed reference appliance. Install the
 kernel binary and both systemd units from this release together. It also removes
 Launchpad and the associated planning interfaces. Operators who use those
 interfaces should review the removals and upgrade notes below before updating.
+
+- A dedicated GitHub publisher can set `HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER=true`
+  to give pull request creation and its automatic readback one shared dispatch
+  timeout. The gateway closes idle connections when readback finishes.
 
 - `run maintenance` lists open and acknowledged local incidents and returns
   exit status 1 when any need review. It no longer fabricates conformance

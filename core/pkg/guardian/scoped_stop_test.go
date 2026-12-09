@@ -2,12 +2,16 @@ package guardian
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel"
+
+	_ "modernc.org/sqlite"
 )
 
 type scopedStopReaderStub struct {
@@ -76,6 +80,64 @@ func TestScopedStopReaderFailureFailsClosedForScopedDispatch(t *testing.T) {
 	}
 	if decision.Verdict != string(contracts.VerdictDeny) || decision.ReasonCode != string(contracts.ReasonEmergencyStopUnverified) {
 		t.Fatalf("decision = %+v, want EMERGENCY_STOP_UNVERIFIED deny", decision)
+	}
+}
+
+// TestScopedStopLockedStoreDeniesByTheCallerDeadline reads the fence from a
+// real store whose database another connection holds EXCLUSIVE, with a
+// busy_timeout far longer than the caller's deadline. The Guardian must return
+// its signed EMERGENCY_STOP_UNVERIFIED denial by the deadline.
+func TestScopedStopLockedStoreDeniesByTheCallerDeadline(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "helm.db")
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(DELETE)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	stops := kernel.NewScopedStopStore(db, time.Now)
+	if err := stops.Init(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	lock, err := holder.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if _, err := lock.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = lock.ExecContext(context.Background(), "ROLLBACK") })
+
+	g := newMinimalGuardian(WithScopedStopReader(stops))
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	decision, err := g.EvaluateDecision(ctx, DecisionRequest{
+		Principal: "agent-a",
+		Action:    "EXECUTE_TOOL",
+		Resource:  "tool:dispatch",
+		Context: map[string]interface{}{
+			"tenant_id":    "tenant-a",
+			"workspace_id": "workspace-a",
+		},
+	})
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decision.Verdict != string(contracts.VerdictDeny) || decision.ReasonCode != string(contracts.ReasonEmergencyStopUnverified) {
+		t.Fatalf("decision = %+v, want EMERGENCY_STOP_UNVERIFIED deny", decision)
+	}
+	if decision.Signature == "" {
+		t.Fatal("locked-store denial must be signed")
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("denial came after %s, want the 200ms caller deadline, not the 5s busy timeout", elapsed)
 	}
 }
 

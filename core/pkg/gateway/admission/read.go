@@ -139,9 +139,15 @@ func (s *Service) Get(ctx context.Context, caller Caller, attemptID string) (Att
 	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		var err error
 		a, err = loadAttempt(ctx, tx, caller, attemptID)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.discloseAttempt(ctx, tx, caller, a, a.LatestObservation != nil)
 	})
-	return a, err
+	if err != nil {
+		return Attempt{}, err
+	}
+	return a, nil
 }
 
 // GetContent returns the argument bytes of an attempt the caller may read.
@@ -153,18 +159,25 @@ func (s *Service) GetContent(ctx context.Context, caller Caller, attemptID strin
 		return nil, err
 	}
 	var content []byte
+	a := Attempt{ID: attemptID}
 	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
-		err := tx.QueryRowContext(ctx, `SELECT c.arguments FROM authority_attempt_contents c
+		err := tx.QueryRowContext(ctx, `SELECT c.arguments, a.effect_type, a.target FROM authority_attempt_contents c
 			JOIN authority_effect_attempts a ON a.tenant_id = c.tenant_id AND a.attempt_id = c.attempt_id
 			WHERE c.tenant_id = $1 AND c.attempt_id = $2 AND a.workspace_id = $3
 				AND ($4 = '' OR (a.episode_id = $4 AND a.requester_principal_id = $5))`,
-			caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&content)
+			caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&content, &a.EffectType, &a.Target)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errNotFound
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return s.discloseAttempt(ctx, tx, caller, a, true)
 	})
-	return content, err
+	if err != nil {
+		return nil, err
+	}
+	return content, nil
 }
 
 func checkAttemptID(id string) error {

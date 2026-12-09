@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -16,8 +15,6 @@ import (
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store"
-
-	_ "modernc.org/sqlite"
 )
 
 // ── Rollup Types ───────────────────────────────────────────────────────────
@@ -88,7 +85,7 @@ func runRollupCmd(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 
 	// Open receipt store (SQLite only for CLI; production uses Postgres via services).
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openLiteSQLite(dbPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: cannot open database %s: %v\n", dbPath, err)
 		return 2

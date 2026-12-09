@@ -422,7 +422,8 @@ func (h *handler) checkPrincipal(g admission.Grants) *apiError {
 // replayed is a stored answer to the same request: the response, and the
 // attempt that first produced it.
 type replayed struct {
-	AttemptID string
+	observation *admission.Observation
+	AttemptID   string
 	*admission.ModelCallReplay
 }
 
@@ -495,7 +496,7 @@ func (h *handler) admitAndClaim(ctx context.Context, p *pending) (*admission.Mod
 						return nil, nil, h.ledgerError(ctx, "replay", err, attempt.ID)
 					}
 					if replay != nil {
-						return nil, &replayed{AttemptID: attempt.ID, ModelCallReplay: replay}, nil
+						return nil, &replayed{AttemptID: attempt.ID, ModelCallReplay: replay, observation: attempt.LatestObservation}, nil
 					}
 				}
 				continue
@@ -605,7 +606,7 @@ func (h *handler) priorLegacyDefault(ctx context.Context, p *pending) (*replayed
 					return nil, h.ledgerError(ctx, "legacy_replay", err, a.ID)
 				}
 				if r != nil {
-					return &replayed{AttemptID: a.ID, ModelCallReplay: r}, nil
+					return &replayed{AttemptID: a.ID, ModelCallReplay: r, observation: a.LatestObservation}, nil
 				}
 			}
 		case "ADMITTED":
@@ -655,7 +656,7 @@ func (h *handler) priorDefaultAttempt(ctx context.Context, p *pending, n int) (*
 				return nil, h.ledgerError(ctx, "replay", err, a.ID), false
 			}
 			if r != nil {
-				return &replayed{AttemptID: a.ID, ModelCallReplay: r}, nil, false
+				return &replayed{AttemptID: a.ID, ModelCallReplay: r, observation: a.LatestObservation}, nil, false
 			}
 		}
 	case "ADMITTED":
@@ -757,6 +758,12 @@ func (h *handler) ledgerError(ctx context.Context, step string, err error, attem
 // replay answers a request from the response its first answer stored, with no
 // provider call and no new attempt.
 func (h *handler) replay(w http.ResponseWriter, replay *replayed, p *pending, api string) {
+	if pin := p.route.OpenRouterUpstream; pin != nil && !pin.matchesObservation(replay.observation) {
+		e := refuse(http.StatusConflict, kindConflict, "upstream_unverified", "the stored response was not attributed to this route's provider")
+		e.AttemptID = replay.AttemptID
+		writeAPIError(w, api, e)
+		return
+	}
 	for name, value := range replay.Headers {
 		w.Header().Set(name, value)
 	}

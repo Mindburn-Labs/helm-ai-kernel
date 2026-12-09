@@ -1040,7 +1040,14 @@ mod tests {
 
     #[test]
     fn test_reason_codes_are_registry_strings() {
-        assert_eq!(reason_codes::ALL.len(), 127);
+        assert_eq!(reason_codes::ALL.len(), 128);
+        assert_eq!(
+            reason_codes::INFORMATION_FLOW_DENIED,
+            "INFORMATION_FLOW_DENIED"
+        );
+        assert!(reason_codes::is_registered(
+            reason_codes::INFORMATION_FLOW_DENIED
+        ));
         assert_eq!(reason_codes::EMERGENCY_STOP_FENCED, "EMERGENCY_STOP_FENCED");
         assert!(reason_codes::is_registered(
             reason_codes::EMERGENCY_STOP_FENCED

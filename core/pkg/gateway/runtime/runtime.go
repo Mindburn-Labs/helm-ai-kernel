@@ -87,6 +87,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -135,7 +136,7 @@ type Configure func(context.Context, *sql.DB, *admission.Config) error
 // Run is the shared gateway command used by the OSS and HELM OS compositions.
 func Run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, extensions ...Configure) error {
 	if len(args) == 0 {
-		return errors.New("usage: helm-gateway migrate | serve [--listen :8443] [--worker-listen :8444] [--executor-listen :8445] [--health-listen :8081] [--dev-insecure-listen 127.0.0.1:PORT] | db scram-verifier | receipt-key")
+		return errors.New("usage: helm-gateway migrate | serve [--listen :8443] [--worker-listen :8444] [--executor-listen :8445] [--health-listen :8081] [--dev-insecure-listen 127.0.0.1:PORT] | db scram-verifier | receipt-key | activate-policy --expect-generation N")
 	}
 	switch args[0] {
 	case "migrate":
@@ -154,6 +155,31 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stderr 
 			return fmt.Errorf("river migration: %w", err)
 		}
 		fmt.Fprintf(stderr, "gateway schema at version %d\n", admission.HeadVersion())
+		return nil
+	case "activate-policy":
+		fs := flag.NewFlagSet("activate-policy", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		expected := fs.Int64("expect-generation", 0, "required current policy generation")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *expected < 1 || fs.NArg() != 0 {
+			return errors.New("usage: helm-gateway activate-policy --expect-generation N")
+		}
+		rules, err := disclosureRulesFromEnv(getenv)
+		if err != nil {
+			return err
+		}
+		db, err := openDatabase(getenv)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = db.Close() }()
+		generation, err := admission.ActivatePolicy(ctx, db, *expected, rules)
+		if err != nil {
+			return fmt.Errorf("activate gateway policy: %w", err)
+		}
+		fmt.Fprintf(stderr, "activated gateway policy generation %d\n", generation)
 		return nil
 	case "serve":
 		return serve(ctx, args[1:], getenv, stderr, extensions...)
@@ -371,7 +397,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		address = cfg.devInsecureListen
 		slog.Warn("serving the gateway API over plain HTTP on loopback; never use this outside development", "address", address)
 	}
-	healthServer := &http.Server{Addr: cfg.healthListen, Handler: healthHandler(db), ReadHeaderTimeout: 10 * time.Second,
+	healthServer := &http.Server{Addr: cfg.healthListen, Handler: healthHandler(db, svc), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 60 * time.Second}
 
 	listener, err := net.Listen("tcp", address)
@@ -578,7 +604,7 @@ func modelsFromEnv(getenv func(string) string, cfg serveConfig, identity *jwks.C
 
 // healthHandler serves /healthz (the process is up) and /readyz (the
 // database answers and its gateway schema is at this binary's head).
-func healthHandler(db *sql.DB) http.Handler {
+func healthHandler(db *sql.DB, svc *admission.Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "ok\n")
@@ -592,6 +618,8 @@ func healthHandler(db *sql.DB) http.Handler {
 			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
 		case version != admission.HeadVersion():
 			http.Error(w, fmt.Sprintf("gateway schema at version %d, want %d: run helm-gateway migrate", version, admission.HeadVersion()), http.StatusServiceUnavailable)
+		case svc.CheckPolicy(ctx) != nil:
+			http.Error(w, "gateway policy differs from the active generation", http.StatusServiceUnavailable)
 		case jobs.Ready(ctx, db) != nil:
 			http.Error(w, "the job tables are not current: run helm-gateway migrate", http.StatusServiceUnavailable)
 		case activitytrail.Ready(ctx, db) != nil:
@@ -634,6 +662,17 @@ func admissionConfigFromEnv(getenv func(string) string) (admission.Config, error
 		return c, err
 	}
 	c.OwnerAssertionRequired = required
+	c.ProjectionDirectory = getenv("HELM_GATEWAY_PROJECTION_DIRECTORY")
+	if raw := strings.TrimSpace(getenv(envPolicyGeneration)); raw != "" {
+		c.PolicyGeneration, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || c.PolicyGeneration < 1 {
+			return c, fmt.Errorf("%s must be a positive integer", envPolicyGeneration)
+		}
+	}
+	c.DisclosureRules, err = disclosureRulesFromEnv(getenv)
+	if err != nil {
+		return c, err
+	}
 	if raw := strings.TrimSpace(getenv(envOwnerOrigins)); raw != "" {
 		for _, origin := range strings.Split(raw, ",") {
 			c.OwnerOrigins = append(c.OwnerOrigins, strings.TrimSpace(origin))
@@ -665,8 +704,27 @@ func effectsFromEnv(getenv func(string) string, c *admission.Config) error {
 	if err != nil {
 		return err
 	}
-	c.Adapters = []adapters.Adapter{github.New(github.WithBaseURL(apiURL))}
-	app, err := custody.GitHubAppFromEnv(getenv)
+	opts := []github.Option{github.WithBaseURL(apiURL)}
+	var githubTransport http.RoundTripper
+	const mode = "HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER"
+	switch raw := strings.TrimSpace(getenv(mode)); raw {
+	case "", "false", "0":
+	case "true", "1":
+		base, ok := http.DefaultTransport.(*http.Transport)
+		if !ok {
+			return fmt.Errorf("%s requires a configurable HTTP transport", mode)
+		}
+		// HTTP/1.1 does not send idle HTTP/2 control frames. Both token
+		// issuance and API calls use this pool and its configured proxy.
+		transport := github.WindowedTransport(base)
+		githubTransport = transport
+		opts = append(opts, github.WithWindowedPublisher(transport, slog.New(slog.NewJSONHandler(os.Stderr, nil))))
+		c.BoundGitHubPublishReadback = true
+	default:
+		return fmt.Errorf("%s must be true, 1, false or 0, not %q", mode, raw)
+	}
+	c.Adapters = []adapters.Adapter{github.New(opts...)}
+	app, err := custody.GitHubAppFromEnvWithTransport(getenv, githubTransport)
 	if err != nil {
 		return err
 	}

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"time"
@@ -376,10 +377,8 @@ func modelBudgetRemaining(ctx context.Context, tx *sql.Tx, tenant string, chainI
 		for i := range buckets {
 			buckets[i] = bucketStart(l.window, now, i)
 		}
-		var used, reserved int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sum(used), 0), COALESCE(sum(reserved), 0)
-			FROM authority_counters WHERE tenant_id = $1 AND limit_id = $2 AND bucket_start = ANY ($3::timestamptz[])`,
-			tenant, l.id, pq.Array(buckets)).Scan(&used, &reserved); err != nil {
+		used, reserved, err := budgetWindowTotals(ctx, tx, tenant, l.id, buckets, l.window != "none")
+		if err != nil {
 			return nil, err
 		}
 		available := int64(0)
@@ -497,6 +496,9 @@ const (
 // ModelCallOutcome is the settlement of one claimed call.
 type ModelCallOutcome struct {
 	Result ModelCallResult
+	// ServingProvider is the downstream named by the router response. Empty for
+	// direct providers and routes that do not require downstream attribution.
+	ServingProvider *ModelServingProvider
 	// Reason is why a NotSent call failed, or why a Cut one is unknown.
 	Reason contracts.ReasonCode
 	// ConfirmedMicros is the consumption the provider reported, priced by the
@@ -525,7 +527,33 @@ type ModelCallReplay struct {
 	ExpiresAt time.Time
 }
 
+// ModelServingProvider binds the OpenRouter request's single allowed provider
+// slug to the name the router returned in its response.
+type ModelServingProvider struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+var (
+	servingProviderSlug = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+	servingProviderName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?$`)
+)
+
+func (p ModelServingProvider) Valid() bool {
+	return servingProviderSlug.MatchString(p.Slug) && servingProviderName.MatchString(p.Name)
+}
+
+// ObservationSource names the origin in both the stored observation and its
+// signed outcome binding. Neither component can contain the path separator.
+func (p ModelServingProvider) ObservationSource() string {
+	return modelObservationSource + "/openrouter/" + p.Slug + "/" + p.Name
+}
+
 func (o ModelCallOutcome) validate() error {
+	if p := o.ServingProvider; p != nil && (!p.Valid() || len(o.EvidenceDigest) != 32 ||
+		(o.Result != ModelCallConfirmed && o.Result != ModelCallEstimated)) {
+		return errors.New("admission: serving provider requires bounded identifiers and a completed response digest")
+	}
 	switch o.Result {
 	case ModelCallConfirmed:
 		if o.ConfirmedMicros < 0 {
@@ -629,11 +657,15 @@ func (s *Service) settleModelCallTx(ctx context.Context, tx *sql.Tx, a lockedAtt
 	// which the outcome's receipt binds.
 	var observationID int64
 	observe := func(outcome adapters.Outcome, trust string) error {
+		source := modelObservationSource
+		if out.ServingProvider != nil {
+			source = out.ServingProvider.ObservationSource()
+		}
 		var inserted sql.NullInt64
 		err := tx.QueryRowContext(ctx, `INSERT INTO authority_observations (tenant_id, attempt_id, source, trust_class, outcome, evidence_digest)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (tenant_id, attempt_id, evidence_digest) WHERE evidence_digest IS NOT NULL
-			DO NOTHING RETURNING observation_id`, tenantID, attemptID, modelObservationSource, trust, string(outcome), evidence).Scan(&inserted)
+			DO NOTHING RETURNING observation_id`, tenantID, attemptID, source, trust, string(outcome), evidence).Scan(&inserted)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
@@ -768,7 +800,7 @@ func nullInt(v *int64) any {
 // Both credit the new amount to used. Rows retain their original window and
 // limit, in the same lock order as admission.
 func rebookModelExposure(ctx context.Context, tx *sql.Tx, tenantID, attemptID, from, kind string, micros int64, cause string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.unit, l.measure
+	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.unit, l.measure, l.window_kind
 		FROM authority_exposures e
 		JOIN authority_limits l ON l.tenant_id = e.tenant_id AND l.limit_id = e.limit_id
 		WHERE e.tenant_id = $1 AND e.attempt_id = $2 AND e.kind = $3
@@ -777,15 +809,15 @@ func rebookModelExposure(ctx context.Context, tx *sql.Tx, tenantID, attemptID, f
 		return err
 	}
 	type exposure struct {
-		limitID       string
-		start         time.Time
-		amount        int64
-		unit, measure string
+		limitID               string
+		start                 time.Time
+		amount                int64
+		unit, measure, window string
 	}
 	var exposures []exposure
 	for rows.Next() {
 		var e exposure
-		if err := rows.Scan(&e.limitID, &e.start, &e.amount, &e.unit, &e.measure); err != nil {
+		if err := rows.Scan(&e.limitID, &e.start, &e.amount, &e.unit, &e.measure, &e.window); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -797,6 +829,13 @@ func rebookModelExposure(ctx context.Context, tx *sql.Tx, tenantID, attemptID, f
 	}
 	if err := rows.Close(); err != nil {
 		return err
+	}
+	for _, e := range exposures {
+		if e.measure == "sum" && e.window != "none" {
+			if err := lockBudgetWindow(ctx, tx, tenantID, e.limitID); err != nil {
+				return err
+			}
+		}
 	}
 	for _, e := range exposures {
 		amount := e.amount
@@ -850,12 +889,13 @@ func (s *Service) ModelCallReplay(ctx context.Context, caller Caller, attemptID 
 		var r ModelCallReplay
 		var headers []byte
 		var live bool
-		err := tx.QueryRowContext(ctx, `SELECT r.status_code, r.headers, r.body, r.body_sha256, r.expires_at, r.expires_at > now()
+		a := Attempt{ID: attemptID, EffectType: effectargs.ModelInference}
+		err := tx.QueryRowContext(ctx, `SELECT r.status_code, r.headers, r.body, r.body_sha256, r.expires_at, r.expires_at > now(), a.target
 			FROM authority_model_replays r
 			JOIN authority_effect_attempts a ON a.tenant_id = r.tenant_id AND a.attempt_id = r.attempt_id
 			WHERE r.tenant_id = $1 AND r.attempt_id = $2 AND a.workspace_id = $3 AND r.body IS NOT NULL
 				AND ($4 = '' OR (a.episode_id = $4 AND a.requester_principal_id = $5))`,
-			caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&r.StatusCode, &headers, &r.Body, &r.BodySHA256, &r.ExpiresAt, &live)
+			caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&r.StatusCode, &headers, &r.Body, &r.BodySHA256, &r.ExpiresAt, &live, &a.Target)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && !live) {
 			return nil
 		}
@@ -866,6 +906,9 @@ func (s *Service) ModelCallReplay(ctx context.Context, caller Caller, attemptID 
 			return fmt.Errorf("stored replay headers: %w", err)
 		}
 		r.ExpiresAt = r.ExpiresAt.UTC()
+		if err := s.discloseAttempt(ctx, tx, caller, a, true); err != nil {
+			return err
+		}
 		replay = &r
 		return nil
 	})

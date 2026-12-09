@@ -121,6 +121,17 @@ func TestServeWiresTheGitHubAdapter(t *testing.T) {
 	}
 }
 
+func TestGitHubWindowedPublisherIsExplicit(t *testing.T) {
+	const key = "HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER"
+	for _, raw := range []string{"", "false", "true", "unexpected"} {
+		var config admission.Config
+		err := effectsFromEnv(env(map[string]string{key: raw}), &config)
+		if (err != nil) != (raw == "unexpected") || config.BoundGitHubPublishReadback != (raw == "true") {
+			t.Errorf("%s=%q: bounded=%v, error=%v", key, raw, config.BoundGitHubPublishReadback, err)
+		}
+	}
+}
+
 // handedOut holds every address freeAddress has returned in this test
 // binary. The kernel may hand a just-closed ephemeral port out again, so two
 // calls in one test could otherwise name the same port for two listeners.

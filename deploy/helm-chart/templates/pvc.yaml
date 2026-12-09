@@ -5,6 +5,11 @@ metadata:
   name: {{ include "helm-ai-kernel.pvcName" . }}
   labels:
     {{- include "helm-ai-kernel.labels" . | nindent 4 }}
+  # The claim holds the receipt store, authority state and policy replay
+  # watermarks. helm uninstall, or a GitOps prune that reaches it, must not
+  # delete them: an operator removes the claim on purpose, after a backup.
+  annotations:
+    helm.sh/resource-policy: keep
 spec:
   accessModes:
     {{- range .Values.persistence.accessModes }}

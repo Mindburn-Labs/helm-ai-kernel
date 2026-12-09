@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.helm.ai/evidence/s3_object_lock_witness.v1.json",
+  "title": "HELM S3 Object Lock witness v1",
+  "description": "Exact JSON bytes in a DSSE envelope with payloadType application/vnd.helm.s3-object-lock-witness.v1+json. The witness reads the specified version over authenticated HTTPS. The verifier pins the witness key, provider, bucket, prefix and minimum retention period independently.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["endpoint", "bucket", "key", "version_id", "archive_sha256", "merkle_root", "retention_mode", "retain_until", "observed_at"],
+  "properties": {
+    "endpoint": { "type": "string", "format": "uri", "pattern": "^https://" },
+    "bucket": { "type": "string", "minLength": 1 },
+    "key": { "type": "string", "minLength": 1 },
+    "version_id": { "type": "string", "minLength": 1, "not": { "const": "null" } },
+    "archive_sha256": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "merkle_root": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "retention_mode": { "const": "COMPLIANCE" },
+    "retain_until": { "type": "string", "format": "date-time" },
+    "observed_at": { "type": "string", "format": "date-time" }
+  }
+}

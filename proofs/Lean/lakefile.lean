@@ -9,3 +9,13 @@ package helmAiKernelProofs where
 lean_lib EffectPermitSoundness where
   srcDir := ".."
   roots := #[`EffectPermitSoundness]
+
+@[default_target]
+lean_lib LeastDisclosure where
+  srcDir := ".."
+  roots := #[`LeastDisclosure]
+
+@[default_target]
+lean_lib ScheduledDisclosure where
+  srcDir := ".."
+  roots := #[`ScheduledDisclosure]

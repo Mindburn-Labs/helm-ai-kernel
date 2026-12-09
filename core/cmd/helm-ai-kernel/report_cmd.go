@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -19,8 +18,6 @@ import (
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store"
-
-	_ "modernc.org/sqlite"
 )
 
 // ── Report Command ─────────────────────────────────────────────────────────
@@ -82,7 +79,7 @@ func runReportCmd(args []string, stdout, stderr io.Writer) int {
 
 	ctx := context.Background()
 
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openLiteSQLite(dbPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "Error: cannot open database %s: %v\n", dbPath, err)
 		return 2

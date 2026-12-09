@@ -155,6 +155,9 @@ func (s *Service) List(ctx context.Context, caller Caller, in ListInput) (ListRe
 	if err != nil {
 		return ListResult{}, err
 	}
+	if err := s.disclosePage(ctx, caller, page.Attempts); err != nil {
+		return ListResult{}, err
+	}
 	return page, nil
 }
 

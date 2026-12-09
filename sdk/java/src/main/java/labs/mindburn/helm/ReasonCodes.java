@@ -394,6 +394,10 @@ public final class ReasonCodes {
     /** assertion the request did not carry */
     public static final String STEP_UP_REQUIRED = "STEP_UP_REQUIRED";
 
+    /** DENY: A protected resource has no disclosure policy or a retained disclosure restriction
+    /** excludes the proposed destination */
+    public static final String INFORMATION_FLOW_DENIED = "INFORMATION_FLOW_DENIED";
+
     /** DENY: An authority row the permit was issued under changed before the dispatch claim; the
     /** permit is voided and the effect must be proposed again */
     public static final String AUTHORITY_CHANGED = "AUTHORITY_CHANGED";
@@ -539,6 +543,7 @@ public final class ReasonCodes {
             APPROVER_NOT_DISTINCT,
             APPROVAL_REJECTED,
             STEP_UP_REQUIRED,
+            INFORMATION_FLOW_DENIED,
             AUTHORITY_CHANGED,
             PERMIT_EXPIRED,
             STAGE_CEILING_EXCEEDED,

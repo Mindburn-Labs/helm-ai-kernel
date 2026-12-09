@@ -377,10 +377,8 @@ func modelBudgetRemaining(ctx context.Context, tx *sql.Tx, tenant string, chainI
 		for i := range buckets {
 			buckets[i] = bucketStart(l.window, now, i)
 		}
-		var used, reserved int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sum(used), 0), COALESCE(sum(reserved), 0)
-			FROM authority_counters WHERE tenant_id = $1 AND limit_id = $2 AND bucket_start = ANY ($3::timestamptz[])`,
-			tenant, l.id, pq.Array(buckets)).Scan(&used, &reserved); err != nil {
+		used, reserved, err := budgetWindowTotals(ctx, tx, tenant, l.id, buckets, l.window != "none")
+		if err != nil {
 			return nil, err
 		}
 		available := int64(0)
@@ -802,7 +800,7 @@ func nullInt(v *int64) any {
 // Both credit the new amount to used. Rows retain their original window and
 // limit, in the same lock order as admission.
 func rebookModelExposure(ctx context.Context, tx *sql.Tx, tenantID, attemptID, from, kind string, micros int64, cause string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.unit, l.measure
+	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.unit, l.measure, l.window_kind
 		FROM authority_exposures e
 		JOIN authority_limits l ON l.tenant_id = e.tenant_id AND l.limit_id = e.limit_id
 		WHERE e.tenant_id = $1 AND e.attempt_id = $2 AND e.kind = $3
@@ -811,15 +809,15 @@ func rebookModelExposure(ctx context.Context, tx *sql.Tx, tenantID, attemptID, f
 		return err
 	}
 	type exposure struct {
-		limitID       string
-		start         time.Time
-		amount        int64
-		unit, measure string
+		limitID               string
+		start                 time.Time
+		amount                int64
+		unit, measure, window string
 	}
 	var exposures []exposure
 	for rows.Next() {
 		var e exposure
-		if err := rows.Scan(&e.limitID, &e.start, &e.amount, &e.unit, &e.measure); err != nil {
+		if err := rows.Scan(&e.limitID, &e.start, &e.amount, &e.unit, &e.measure, &e.window); err != nil {
 			_ = rows.Close()
 			return err
 		}
@@ -831,6 +829,13 @@ func rebookModelExposure(ctx context.Context, tx *sql.Tx, tenantID, attemptID, f
 	}
 	if err := rows.Close(); err != nil {
 		return err
+	}
+	for _, e := range exposures {
+		if e.measure == "sum" && e.window != "none" {
+			if err := lockBudgetWindow(ctx, tx, tenantID, e.limitID); err != nil {
+				return err
+			}
+		}
 	}
 	for _, e := range exposures {
 		amount := e.amount
@@ -884,12 +889,13 @@ func (s *Service) ModelCallReplay(ctx context.Context, caller Caller, attemptID 
 		var r ModelCallReplay
 		var headers []byte
 		var live bool
-		err := tx.QueryRowContext(ctx, `SELECT r.status_code, r.headers, r.body, r.body_sha256, r.expires_at, r.expires_at > now()
+		a := Attempt{ID: attemptID, EffectType: effectargs.ModelInference}
+		err := tx.QueryRowContext(ctx, `SELECT r.status_code, r.headers, r.body, r.body_sha256, r.expires_at, r.expires_at > now(), a.target
 			FROM authority_model_replays r
 			JOIN authority_effect_attempts a ON a.tenant_id = r.tenant_id AND a.attempt_id = r.attempt_id
 			WHERE r.tenant_id = $1 AND r.attempt_id = $2 AND a.workspace_id = $3 AND r.body IS NOT NULL
 				AND ($4 = '' OR (a.episode_id = $4 AND a.requester_principal_id = $5))`,
-			caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&r.StatusCode, &headers, &r.Body, &r.BodySHA256, &r.ExpiresAt, &live)
+			caller.TenantID, attemptID, caller.WorkspaceID, episodeScope(caller), caller.PrincipalID).Scan(&r.StatusCode, &headers, &r.Body, &r.BodySHA256, &r.ExpiresAt, &live, &a.Target)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && !live) {
 			return nil
 		}
@@ -900,6 +906,9 @@ func (s *Service) ModelCallReplay(ctx context.Context, caller Caller, attemptID 
 			return fmt.Errorf("stored replay headers: %w", err)
 		}
 		r.ExpiresAt = r.ExpiresAt.UTC()
+		if err := s.discloseAttempt(ctx, tx, caller, a, true); err != nil {
+			return err
+		}
 		replay = &r
 		return nil
 	})

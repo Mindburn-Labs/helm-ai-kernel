@@ -918,8 +918,8 @@ removal_proofs:
       - "core/pkg/gateway/admission.TestClaimRefusal"
   - control: CTL-054
     file: core/pkg/gateway/admission/dispatch.go
-    find: "\tcase !sameVersions(in.Permitted, in.Current):\n"
-    replace: "\tcase false && !sameVersions(in.Permitted, in.Current):\n"
+    find: "case in.PolicyChanged || !sameVersions(in.Permitted, in.Current):"
+    replace: "case in.PolicyChanged || false && !sameVersions(in.Permitted, in.Current):"
     tests:
       - "core/pkg/gateway/admission.TestClaimRefusal"
   - control: CTL-054
@@ -1614,6 +1614,12 @@ removal_proofs:
     tests:
       - "core/cmd/receipt_verify.TestRequireBindingsFailsAGatewayReceiptWithoutOne"
   - control: CTL-062
+    file: core/pkg/gateway/adapters/sandbox/aggregate.go
+    find: 'o.name != "docker" || info.Runtime != aggregateImage'
+    replace: 'o.name != "docker"'
+    tests:
+      - "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesUnscopedOrExecutableInputs"
+  - control: CTL-062
     file: core/pkg/gateway/adapters/sandbox/sandbox.go
     find: "\tcase !o.hasScope || info.Labels[actuators.LabelTenant] != o.tenant:\n"
     replace: "\tcase !o.hasScope:\n"
@@ -2203,6 +2209,18 @@ removal_proofs:
       - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
   - control: CTL-066
     file: core/pkg/gateway/modelgw/openrouter.go
+    find: '"data_collection":"deny"'
+    replace: '"data_collection":"allow"'
+    tests:
+      - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+  - control: CTL-066
+    file: core/pkg/gateway/modelgw/openrouter.go
+    find: '`{"order":["` + pin.Slug + `"],"only":'
+    replace: '`{"order":[],"only":'
+    tests:
+      - "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+  - control: CTL-066
+    file: core/pkg/gateway/modelgw/openrouter.go
     find: 'json.Unmarshal(name, &actual) != nil || actual != pin.Name'
     replace: 'json.Unmarshal(name, &actual) != nil'
     tests:
@@ -2331,7 +2349,125 @@ removal_proofs:
     replace: "AnthropicToolSystemTokens = 0"
     tests:
       - "core/pkg/gateway/modelbound.TestFloorsArePinned"
+  - control: CTL-070
+    file: core/pkg/gateway/admission/decide.go
+    find: "\tif in.DisclosureDenied {\n"
+    replace: "\tif false && in.DisclosureDenied {\n"
+    tests:
+      - "core/pkg/gateway/admission.TestDisclosureRestrictionsNarrowAuthority"
+  - control: CTL-071
+    file: core/pkg/gateway/admission/policy_generation.go
+    find: "if !active.Valid || active.String != s.policyBinding {"
+    replace: "if !active.Valid {"
+    tests:
+      - "core/pkg/gateway/admission.TestPolicyWriterMustMatchInstalledGeneration"
+  - control: CTL-071
+    file: core/pkg/gateway/admission/dispatch.go
+    find: "case in.PolicyChanged || !sameVersions(in.Permitted, in.Current):"
+    replace: "case !sameVersions(in.Permitted, in.Current):"
+    tests:
+      - "core/pkg/gateway/admission.TestClaimRefusesSupersededPolicy"
+  - control: CTL-072
+    file: core/pkg/gateway/admission/projection.go
+    find: 'return declared != "" && declared == field'
+    replace: 'return field != ""'
+    tests:
+      - "core/pkg/gateway/admission.TestProjectionDestinationRequiresDeclaredTextField"
 controls:
+  - id: CTL-070
+    title: "Classified results restrict subsequent gateway destinations"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      An otherwise authorized free-text draft PR is denied before the provider
+      receives a request after the worker reads a classified TSV whose
+      destination set excludes that repository. The same admission check uses
+      gateway targets and stored disclosure restrictions for every effect.
+    status: enforced
+    entry_points:
+      - "core/pkg/gateway/admission.Decide"
+    config:
+      - "HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE supplies operator-controlled source and destination selectors."
+    protected_operations:
+      - "Classified sandbox.read_tsv result followed by a free-text draft PR through the authenticated MCP gateway."
+    bypass_assumptions:
+      - "The operator classifies protected sources and configures the same policy on all serving gateways."
+      - "Gateway targets identify the actual destination. Worker credentials, network and shared memory are isolated outside the gateway."
+    tests:
+      allowed:
+        - "core/pkg/gateway/mcpserver.TestPostgresClassifiedReadConstrainsFreeFormPullRequest"
+      forbidden:
+        - "core/pkg/gateway/mcpserver.TestPostgresClassifiedReadConstrainsFreeFormPullRequest"
+      removal:
+        - "core/pkg/gateway/admission.TestDisclosureRestrictionsNarrowAuthority"
+      bypass:
+        - "core/pkg/gateway/mcpserver.TestPostgresClassifiedReadConstrainsFreeFormPullRequest"
+
+  - id: CTL-071
+    title: "Permit issuance and consumption follow the active disclosure policy generation"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      A permit insert or consumption in the gateway ledger requires the active writer
+      protocol, policy digest and generation. Activation orders against the claim transaction.
+      Returning to a previous rule set consumes a new generation and keeps outstanding
+      permits from the original generation fenced.
+    status: enforced
+    entry_points:
+      - "core/pkg/gateway/admission.Service.Dispatch"
+      - "core/pkg/gateway/admission.Service.Propose"
+      - "core/pkg/gateway/admission.ActivatePolicy"
+    config:
+      - "Schema migration 19 installs the fence. Migration 23 raises the writer-protocol floor to 2. Replicas pin HELM_GATEWAY_POLICY_GENERATION and load HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE."
+    protected_operations:
+      - "Inserting or consuming an authority_permits row and returning a retained result through the current guarded reader."
+    bypass_assumptions:
+      - "Only trusted gateway binaries have runtime database credentials. Only the operator can change schema, triggers or active policy."
+      - "Drain old reader processes, streams and database sessions before classified traffic. A provider call with an already committed claim can finish."
+    tests:
+      allowed:
+        - "core/pkg/gateway/admission.TestPostgresPolicyFenceActivationAndRollback"
+      forbidden:
+        - "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom17"
+        - "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom18"
+        - "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom22"
+      removal:
+        - "core/pkg/gateway/admission.TestPolicyWriterMustMatchInstalledGeneration"
+        - "core/pkg/gateway/admission.TestClaimRefusesSupersededPolicy"
+      bypass:
+        - "core/pkg/gateway/admission.TestPostgresPolicyActivationWaitsForClaimCommit"
+        - "core/pkg/gateway/admission.TestPostgresPolicyClaimWaitsForActivation"
+
+  - id: CTL-072
+    title: "A signed projection binds the scheduler, computation and delivery field"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      The service scheduler can propose the reviewed descriptor only after an owner-approved
+      provision grants its exact digest. The gateway computes the threshold answer from the
+      bound snapshot, inserts it into the adapter's declared text field, retains the descriptor
+      and applies ordinary admission and single-use dispatch.
+    status: enforced
+    entry_points:
+      - "core/pkg/gateway/admission.Service.Propose"
+      - "core/pkg/gateway/disclosure.Select"
+    config:
+      - "HELM_GATEWAY_PROJECTION_DIRECTORY, immutable descriptor and snapshot, and an applied owner-asserted mandate for svc:release-scheduler."
+    protected_operations:
+      - "A single approved threshold question per tenant and dataset or snapshot, through the tested note and GitHub draft destinations."
+    bypass_assumptions:
+      - "The operator controls the mount, authenticated principals, adapter declarations and external recipients. The closed catalog contains the tested threshold question."
+      - "The separate Linux fixture covers its declared worker interfaces and receiver observations. Host compromise, timing and physical channels lie outside these checks."
+      - "The external GitHub draft used schema 20. The subsequent descriptor retention and destination-field checks have separate local test coverage."
+    tests:
+      allowed:
+        - "core/pkg/gateway/admission.TestPostgresOwnerProjectedEffect"
+        - "core/pkg/gateway/disclosure.TestThresholdRelease"
+      forbidden:
+        - "core/pkg/gateway/disclosure.TestEvaluateRejectsSnapshotMismatch"
+        - "core/pkg/gateway/disclosure.TestRefusesUnprovedTasks"
+      removal:
+        - "core/pkg/gateway/admission.TestProjectionDestinationRequiresDeclaredTextField"
+      bypass:
+        - "core/pkg/gateway/admission.TestPostgresOwnerProjectedEffect"
+        - "core/pkg/gateway/disclosure.TestTwoRunThresholdSentences"
 
   - id: INV-001
     title: "Every hashed structure is JCS-canonical first"
@@ -6150,7 +6286,12 @@ controls:
       labelled containers from an image pinned by digest, with no
       environment, no mounts, no network, all capabilities dropped, a
       read-only root and `sleep` as the only entrypoint, so the image's own
-      code never runs at create. With no provider configured the gateway has
+      code never runs at create. A Docker gateway also declares sandbox.aggregate_tsv.
+      The adapter checks the tenant and exact Alpine image before running its
+      fixed item/units transformation. Its only input is bounded TSV data. It
+      exclusively creates the output directory and checks both files against
+      the admitted source and expected sorted totals during attempt readback.
+      With no provider configured the gateway has
       no sandbox effect type.
     status: enforced
     entry_points:
@@ -6166,11 +6307,12 @@ controls:
       - "core/pkg/connectors/sandbox.DoJSON"
     config:
       - "HELM_GATEWAY_SANDBOX_CONFIG_FILE: a JSON file (core/pkg/gateway/adapters/sandbox.Config) that lists the enabled providers and, for each provider that takes a key, the path of its key file (an operator mounts the Secret into the gateway Pod only; the Helm chart has no values for it yet). Unset, no sandbox effect type exists. A field that does not belong to a provider, an unknown field and a provider listed twice stop the gateway."
-      - "A tenant registers sandbox.create, sandbox.exec and sandbox.terminate as effect types with the risk classes the catalog declares (medium, high, low), and a mandate grants them over targets; the gateway's adapter does not grant."
+      - "A tenant registers sandbox.create, sandbox.exec, sandbox.terminate and, when Docker is configured, sandbox.aggregate_tsv with their catalog risk classes (medium, high, low and medium respectively), and a mandate grants them over targets; the gateway's adapter does not grant."
     protected_operations:
-      - "Every sandbox.create, sandbox.exec and sandbox.terminate dispatch and read-back of helm.gateway.v1.EffectGatewayService and of the MCP tools on the worker and executor listeners, on helm-gateway serve."
+      - "Every sandbox.create, sandbox.exec, sandbox.terminate and sandbox.aggregate_tsv dispatch and read-back of helm.gateway.v1.EffectGatewayService and of the MCP tools on the worker and executor listeners, on helm-gateway serve."
       - "The provider key for a sandbox effect: custody.SandboxKeys.Token, reached only through the adapter's TokenSource."
     bypass_assumptions:
+      - "The aggregate readback has sandbox_reported trust. A separately authorized command can change sandbox files. The qualification runner reads the actual source and totals independently through Docker."
       - "The cloud providers' wire shapes (E2B, Daytona, OpenSandbox) follow each adapter's documented style and are proven only against fake provider servers; no provider account exists, so no live qualification has run. The Claude Managed Agents worker exec protocol v1 is defined by RemoteRunner and proven only against a fake worker; no worker in this tree implements it. Whether a worker binds a sandbox id to its first tenant, applies the egress policy and limits it is sent and ends a sandbox on terminate is the worker's promise: the gateway checks only that the worker echoes the tenant and says it applied the spec and terminated."
       - "Tenant isolation is the label the adapter puts on a sandbox it creates. The provider account is shared: anyone who holds the account's key outside the gateway, or a provider feature that edits a sandbox's labels, can defeat it. The tenant label is a digest of the tenant id, not a secret."
       - "sandbox.exec is declared high risk, but the effect type's risk class in a tenant's rows decides whether admission asks for approval and a step-up; a tenant that registers it lower runs commands without them."
@@ -6184,6 +6326,7 @@ controls:
       - "A sandbox with network access is refused on Docker (the default bridge links the containers of different tenants and the host), and a disk limit is refused there; E2B and Daytona refuse every create until their create call carries the limits and the egress policy. The OpenSandbox create sends them, on a wire shape no live server has confirmed."
     tests:
       allowed:
+        - "core/pkg/gateway/adapters/sandbox.TestAggregateTSVReadsTheFilesAndReconcilesWithoutRewriting"
         - "core/pkg/gateway/adapters/sandbox.TestCreateDispatchesOnceLabelsTheSandboxAndReadsItBack"
         - "core/pkg/gateway/adapters/sandbox.TestExecRunsTheCommandOnceAndReadsItsRecordBack"
         - "core/pkg/gateway/adapters/sandbox.TestExecRecordLargeOutputIsBoundedAndWorkdirIsUsed"
@@ -6205,6 +6348,7 @@ controls:
         - "core/pkg/gateway/custody.TestSandboxKeysServeTheTargetProvidersKeyOnly"
         - "core/pkg/gateway/admission.TestPostgresSandboxEffectsAdmitDispatchReconcileAndStayInTheirTenant"
       forbidden:
+        - "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesUnscopedOrExecutableInputs"
         - "core/pkg/gateway/adapters/sandbox.TestATenantReachesOnlyItsOwnSandboxes"
         - "core/pkg/gateway/adapters/sandbox.TestDispatchComparesTheArgumentDigestBeforeAnyProviderCall"
         - "core/pkg/gateway/adapters/sandbox.TestTargetsComeOnlyFromTheTarget"
@@ -6225,6 +6369,7 @@ controls:
         - "core/pkg/connectors/sandbox/claudemanaged.TestHostedRefusesLocalAndNilRunners"
         - "core/pkg/connectors/sandbox/claudemanaged.TestWorkerWorkDirNeverSendsAPathOnTheGatewayHost"
       removal:
+        - "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesUnscopedOrExecutableInputs"
         - "core/pkg/gateway/adapters/sandbox.TestATenantReachesOnlyItsOwnSandboxes"
         - "core/pkg/gateway/sandboxproviders.TestCloudProvidersRunTheWholeLifecycleAgainstFakeServers"
         - "core/pkg/gateway/adapters/sandbox.TestDispatchComparesTheArgumentDigestBeforeAnyProviderCall"
@@ -6238,6 +6383,7 @@ controls:
         - "core/pkg/gateway/effectargs.TestSandboxTargetsComeOnlyFromTheTarget"
         - "core/pkg/gateway/runtime.TestSandboxEffectsAreWiredFromTheConfigurationFile"
       bypass:
+        - "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesAnExistingOutputDirectory"
         - "core/pkg/gateway/adapters/sandbox.TestCreateReadBackStates"
         - "core/pkg/gateway/sandboxproviders.TestACreateDoesNotFollowARedirectWithTheKey"
         - "core/pkg/gateway/adapters/sandbox.TestExecReadBackWhileTheCommandRunsAndAfterItsTimeout"
@@ -6798,7 +6944,8 @@ controls:
       API only. It forwards a Responses request with store false unless it
       names it, and on a vendor route the standard service tier when the
       request names none or auto (helm-tracker#313). For a configured OpenRouter
-      upstream, the gateway sends a single allowed provider and disables fallback.
+      upstream, the gateway sends a single allowed provider, first in order, disables
+      fallback and denies data collection.
       It checks the provider reported by OpenRouter and binds that provider to the signed
       observation for a completed response.
     status: enforced

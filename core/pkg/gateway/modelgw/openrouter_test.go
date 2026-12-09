@@ -32,13 +32,18 @@ func TestOpenRouterRoutePinsTheForwardedRequest(t *testing.T) {
 	var sent struct {
 		Model    string `json:"model"`
 		Provider struct {
-			Only      []string `json:"only"`
-			Fallbacks *bool    `json:"allow_fallbacks"`
+			Order          []string `json:"order"`
+			Only           []string `json:"only"`
+			Fallbacks      *bool    `json:"allow_fallbacks"`
+			DataCollection string   `json:"data_collection"`
 		} `json:"provider"`
 	}
 	must(t, json.Unmarshal(call.Body, &sent))
 	if len(sent.Provider.Only) != 1 || sent.Provider.Only[0] != "example" || sent.Provider.Fallbacks == nil || *sent.Provider.Fallbacks || sent.Model != call.Route.Model {
 		t.Fatalf("forwarded request = %s", call.Body)
+	}
+	if len(sent.Provider.Order) != 1 || sent.Provider.Order[0] != "example" || sent.Provider.DataCollection != "deny" {
+		t.Fatalf("forwarded request does not pin the order and deny data collection: %s", call.Body)
 	}
 	req, _, err := newProviderRequest(t.Context(), cfg.Provider("openrouter"), call, "fixture", http.Header{}, "")
 	must(t, err)

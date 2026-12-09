@@ -5,14 +5,181 @@
     "quantum_posture: this map records which code paths hold existing signing, hashing and key-separation properties; it pins no algorithm and makes no post-quantum claim"
   ],
   "summary": {
-    "total": 94,
-    "enforced": 58,
+    "total": 97,
+    "enforced": 61,
     "observed_only": 20,
     "unmanaged": 16,
     "retired_invariants": 15,
     "build_plane": 1
   },
   "controls": [
+    {
+      "id": "CTL-070",
+      "title": "Classified results restrict subsequent gateway destinations",
+      "owner": "Mindburn Labs core team (kernel)",
+      "claim": "An otherwise authorized free-text draft PR is denied before the provider receives a request after the worker reads a classified TSV whose destination set excludes that repository. The same admission check uses gateway targets and stored disclosure restrictions for every effect.",
+      "status": "enforced",
+      "plane": "runtime",
+      "entry_points": [
+        {
+          "symbol": "core/pkg/gateway/admission.Decide",
+          "reachability": "reachable"
+        }
+      ],
+      "gates": [],
+      "config": [
+        "HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE supplies operator-controlled source and destination selectors."
+      ],
+      "protected_operations": [
+        "Classified sandbox.read_tsv result followed by a free-text draft PR through the authenticated MCP gateway."
+      ],
+      "bypass_assumptions": [
+        "The operator classifies protected sources and configures the same policy on all serving gateways.",
+        "Gateway targets identify the actual destination. Worker credentials, network and shared memory are isolated outside the gateway."
+      ],
+      "tests": {
+        "allowed": [
+          "core/pkg/gateway/mcpserver.TestPostgresClassifiedReadConstrainsFreeFormPullRequest"
+        ],
+        "forbidden": [
+          "core/pkg/gateway/mcpserver.TestPostgresClassifiedReadConstrainsFreeFormPullRequest"
+        ],
+        "removal": [
+          "core/pkg/gateway/admission.TestDisclosureRestrictionsNarrowAuthority"
+        ],
+        "bypass": [
+          "core/pkg/gateway/mcpserver.TestPostgresClassifiedReadConstrainsFreeFormPullRequest"
+        ]
+      },
+      "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/admission/decide.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestDisclosureRestrictionsNarrowAuthority"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CTL-071",
+      "title": "Permit issuance and consumption follow the active disclosure policy generation",
+      "owner": "Mindburn Labs core team (kernel)",
+      "claim": "A permit insert or consumption in the gateway ledger requires the active writer protocol, policy digest and generation. Activation orders against the claim transaction. Returning to a previous rule set consumes a new generation and keeps outstanding permits from the original generation fenced.",
+      "status": "enforced",
+      "plane": "runtime",
+      "entry_points": [
+        {
+          "symbol": "core/pkg/gateway/admission.Service.Dispatch",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/admission.Service.Propose",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/admission.ActivatePolicy",
+          "reachability": "reachable"
+        }
+      ],
+      "gates": [],
+      "config": [
+        "Schema migration 19 installs the fence. Migration 23 raises the writer-protocol floor to 2. Replicas pin HELM_GATEWAY_POLICY_GENERATION and load HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE."
+      ],
+      "protected_operations": [
+        "Inserting or consuming an authority_permits row and returning a retained result through the current guarded reader."
+      ],
+      "bypass_assumptions": [
+        "Only trusted gateway binaries have runtime database credentials. Only the operator can change schema, triggers or active policy.",
+        "Drain old reader processes, streams and database sessions before classified traffic. A provider call with an already committed claim can finish."
+      ],
+      "tests": {
+        "allowed": [
+          "core/pkg/gateway/admission.TestPostgresPolicyFenceActivationAndRollback"
+        ],
+        "forbidden": [
+          "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom17",
+          "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom18",
+          "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom22"
+        ],
+        "removal": [
+          "core/pkg/gateway/admission.TestPolicyWriterMustMatchInstalledGeneration",
+          "core/pkg/gateway/admission.TestClaimRefusesSupersededPolicy"
+        ],
+        "bypass": [
+          "core/pkg/gateway/admission.TestPostgresPolicyActivationWaitsForClaimCommit",
+          "core/pkg/gateway/admission.TestPostgresPolicyClaimWaitsForActivation"
+        ]
+      },
+      "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/admission/policy_generation.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestPolicyWriterMustMatchInstalledGeneration"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/dispatch.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestClaimRefusesSupersededPolicy"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CTL-072",
+      "title": "A signed projection binds the scheduler, computation and delivery field",
+      "owner": "Mindburn Labs core team (kernel)",
+      "claim": "The service scheduler can propose the reviewed descriptor only after an owner-approved provision grants its exact digest. The gateway computes the threshold answer from the bound snapshot, inserts it into the adapter's declared text field, retains the descriptor and applies ordinary admission and single-use dispatch.",
+      "status": "enforced",
+      "plane": "runtime",
+      "entry_points": [
+        {
+          "symbol": "core/pkg/gateway/admission.Service.Propose",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/disclosure.Select",
+          "reachability": "reachable"
+        }
+      ],
+      "gates": [],
+      "config": [
+        "HELM_GATEWAY_PROJECTION_DIRECTORY, immutable descriptor and snapshot, and an applied owner-asserted mandate for svc:release-scheduler."
+      ],
+      "protected_operations": [
+        "A single approved threshold question per tenant and dataset or snapshot, through the tested note and GitHub draft destinations."
+      ],
+      "bypass_assumptions": [
+        "The operator controls the mount, authenticated principals, adapter declarations and external recipients. The closed catalog contains the tested threshold question.",
+        "The separate Linux fixture covers its declared worker interfaces and receiver observations. Host compromise, timing and physical channels lie outside these checks.",
+        "The external GitHub draft used schema 20. The subsequent descriptor retention and destination-field checks have separate local test coverage."
+      ],
+      "tests": {
+        "allowed": [
+          "core/pkg/gateway/admission.TestPostgresOwnerProjectedEffect",
+          "core/pkg/gateway/disclosure.TestThresholdRelease"
+        ],
+        "forbidden": [
+          "core/pkg/gateway/disclosure.TestEvaluateRejectsSnapshotMismatch",
+          "core/pkg/gateway/disclosure.TestRefusesUnprovedTasks"
+        ],
+        "removal": [
+          "core/pkg/gateway/admission.TestProjectionDestinationRequiresDeclaredTextField"
+        ],
+        "bypass": [
+          "core/pkg/gateway/admission.TestPostgresOwnerProjectedEffect",
+          "core/pkg/gateway/disclosure.TestTwoRunThresholdSentences"
+        ]
+      },
+      "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/admission/projection.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestProjectionDestinationRequiresDeclaredTextField"
+          ]
+        }
+      ]
+    },
     {
       "id": "INV-001",
       "title": "Every hashed structure is JCS-canonical first",
@@ -5765,7 +5932,7 @@
       "id": "CTL-062",
       "title": "Gateway sandbox effects stay in their tenant and hold no provider key",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "When an operator configures a sandbox provider, helm-gateway performs sandbox.create, sandbox.exec and sandbox.terminate through it (helm-tracker#266, P17): Docker, E2B, Daytona, OpenSandbox and Claude Managed Agents, behind one adapter. The provider and the sandbox come only from the effect's target (sandbox/{provider}[/{sandbox_id}], checked at Propose by effectargs.SandboxTarget and again by the adapter), never from its arguments, whose closed schemas admission checks and which carry no environment and no secret. The adapter compares the permit's argument digest with the bytes it acts on before any provider call. A sandbox it creates carries a label with a digest of the creating tenant and one with the attempt; exec and terminate act only on a sandbox that carries the calling tenant's label, and a sandbox of another tenant, or one the gateway did not create, is refused as one that does not exist (NOT_SENT, PRECONDITION_FAILED), so a provider account shared by tenants does not share its sandboxes. Create looks for a sandbox carrying its attempt's label before it writes and never creates a second; exec records its start, output and exit status in the sandbox and does not start twice for one attempt. The provider key is asked for from the gateway's custody (custody.SandboxKeys, the key file the operator mounted into the gateway Pod only) on every operation, handed to the provider client for that operation, and appears in no request body, URL, command, label, stored attempt, observation or receipt; a keyless provider (Docker) is never asked. A dispatch is NOT_SENT only when the effect certainly did not happen (a refusal before any write, or a provider 4xx other than 408; for exec, a wrapper status of 125 to 127 only when the sandbox's record, read back, shows no start, since a provider may derive that status from stderr the command wrote); a transport failure, a 5xx, a timeout, an answer too large or an answer of the wrong shape after a write is INDEFINITE (ERR_CONNECTOR_CONTRACT_DRIFT or PROVIDER_RESPONSE_TOO_LARGE for the last two), and Observe reconciles it by reading the provider back: the sandbox inventory by label for create and terminate, and the record the command left in the sandbox for exec. A list answer that is not a list (null, {}, no items array) is ERR_CONNECTOR_CONTRACT_DRIFT, never an empty list, and a missing exec record is UNKNOWN, never FAILED: the command may have run and removed it. The command runs in a subshell, so a builtin (eval, exec, exit) cannot end the wrapper. An established result is a schema-checked artifact (admission.typedResult). Every provider answer is read through a size limit and no redirect is followed, so the key is never replayed to another host, and every provider URL must be an https URL (tls_required: false is refused), which stops the gateway at start, so no call, including the reads before a create, sends the key in clear. A create's limits and egress policy are applied by the provider or the create is refused (NOT_SENT): E2B and Daytona send none of them and refuse a create until they do. Claude Managed Agents commands run only on the customer's worker (a RemoteRunner over HTTPS with the custody's bearer token), never on the gateway's own host; its sandbox ids are random, every exec and terminate carries the tenant digest and the worker is to refuse another tenant's, an exec carries the egress policy and limits the worker is to apply, terminate calls the worker, and its egress changes are refused. Docker sandboxes are labelled containers from an image pinned by digest, with no environment, no mounts, no network, all capabilities dropped, a read-only root and `sleep` as the only entrypoint, so the image's own code never runs at create. With no provider configured the gateway has no sandbox effect type.",
+      "claim": "When an operator configures a sandbox provider, helm-gateway performs sandbox.create, sandbox.exec and sandbox.terminate through it (helm-tracker#266, P17): Docker, E2B, Daytona, OpenSandbox and Claude Managed Agents, behind one adapter. The provider and the sandbox come only from the effect's target (sandbox/{provider}[/{sandbox_id}], checked at Propose by effectargs.SandboxTarget and again by the adapter), never from its arguments, whose closed schemas admission checks and which carry no environment and no secret. The adapter compares the permit's argument digest with the bytes it acts on before any provider call. A sandbox it creates carries a label with a digest of the creating tenant and one with the attempt; exec and terminate act only on a sandbox that carries the calling tenant's label, and a sandbox of another tenant, or one the gateway did not create, is refused as one that does not exist (NOT_SENT, PRECONDITION_FAILED), so a provider account shared by tenants does not share its sandboxes. Create looks for a sandbox carrying its attempt's label before it writes and never creates a second; exec records its start, output and exit status in the sandbox and does not start twice for one attempt. The provider key is asked for from the gateway's custody (custody.SandboxKeys, the key file the operator mounted into the gateway Pod only) on every operation, handed to the provider client for that operation, and appears in no request body, URL, command, label, stored attempt, observation or receipt; a keyless provider (Docker) is never asked. A dispatch is NOT_SENT only when the effect certainly did not happen (a refusal before any write, or a provider 4xx other than 408; for exec, a wrapper status of 125 to 127 only when the sandbox's record, read back, shows no start, since a provider may derive that status from stderr the command wrote); a transport failure, a 5xx, a timeout, an answer too large or an answer of the wrong shape after a write is INDEFINITE (ERR_CONNECTOR_CONTRACT_DRIFT or PROVIDER_RESPONSE_TOO_LARGE for the last two), and Observe reconciles it by reading the provider back: the sandbox inventory by label for create and terminate, and the record the command left in the sandbox for exec. A list answer that is not a list (null, {}, no items array) is ERR_CONNECTOR_CONTRACT_DRIFT, never an empty list, and a missing exec record is UNKNOWN, never FAILED: the command may have run and removed it. The command runs in a subshell, so a builtin (eval, exec, exit) cannot end the wrapper. An established result is a schema-checked artifact (admission.typedResult). Every provider answer is read through a size limit and no redirect is followed, so the key is never replayed to another host, and every provider URL must be an https URL (tls_required: false is refused), which stops the gateway at start, so no call, including the reads before a create, sends the key in clear. A create's limits and egress policy are applied by the provider or the create is refused (NOT_SENT): E2B and Daytona send none of them and refuse a create until they do. Claude Managed Agents commands run only on the customer's worker (a RemoteRunner over HTTPS with the custody's bearer token), never on the gateway's own host; its sandbox ids are random, every exec and terminate carries the tenant digest and the worker is to refuse another tenant's, an exec carries the egress policy and limits the worker is to apply, terminate calls the worker, and its egress changes are refused. Docker sandboxes are labelled containers from an image pinned by digest, with no environment, no mounts, no network, all capabilities dropped, a read-only root and `sleep` as the only entrypoint, so the image's own code never runs at create. A Docker gateway also declares sandbox.aggregate_tsv. The adapter checks the tenant and exact Alpine image before running its fixed item/units transformation. Its only input is bounded TSV data. It exclusively creates the output directory and checks both files against the admitted source and expected sorted totals during attempt readback. With no provider configured the gateway has no sandbox effect type.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -5813,13 +5980,14 @@
       "gates": [],
       "config": [
         "HELM_GATEWAY_SANDBOX_CONFIG_FILE: a JSON file (core/pkg/gateway/adapters/sandbox.Config) that lists the enabled providers and, for each provider that takes a key, the path of its key file (an operator mounts the Secret into the gateway Pod only; the Helm chart has no values for it yet). Unset, no sandbox effect type exists. A field that does not belong to a provider, an unknown field and a provider listed twice stop the gateway.",
-        "A tenant registers sandbox.create, sandbox.exec and sandbox.terminate as effect types with the risk classes the catalog declares (medium, high, low), and a mandate grants them over targets; the gateway's adapter does not grant."
+        "A tenant registers sandbox.create, sandbox.exec, sandbox.terminate and, when Docker is configured, sandbox.aggregate_tsv with their catalog risk classes (medium, high, low and medium respectively), and a mandate grants them over targets; the gateway's adapter does not grant."
       ],
       "protected_operations": [
-        "Every sandbox.create, sandbox.exec and sandbox.terminate dispatch and read-back of helm.gateway.v1.EffectGatewayService and of the MCP tools on the worker and executor listeners, on helm-gateway serve.",
+        "Every sandbox.create, sandbox.exec, sandbox.terminate and sandbox.aggregate_tsv dispatch and read-back of helm.gateway.v1.EffectGatewayService and of the MCP tools on the worker and executor listeners, on helm-gateway serve.",
         "The provider key for a sandbox effect: custody.SandboxKeys.Token, reached only through the adapter's TokenSource."
       ],
       "bypass_assumptions": [
+        "The aggregate readback has sandbox_reported trust. A separately authorized command can change sandbox files. The qualification runner reads the actual source and totals independently through Docker.",
         "The cloud providers' wire shapes (E2B, Daytona, OpenSandbox) follow each adapter's documented style and are proven only against fake provider servers; no provider account exists, so no live qualification has run. The Claude Managed Agents worker exec protocol v1 is defined by RemoteRunner and proven only against a fake worker; no worker in this tree implements it. Whether a worker binds a sandbox id to its first tenant, applies the egress policy and limits it is sent and ends a sandbox on terminate is the worker's promise: the gateway checks only that the worker echoes the tenant and says it applied the spec and terminated.",
         "Tenant isolation is the label the adapter puts on a sandbox it creates. The provider account is shared: anyone who holds the account's key outside the gateway, or a provider feature that edits a sandbox's labels, can defeat it. The tenant label is a digest of the tenant id, not a secret.",
         "sandbox.exec is declared high risk, but the effect type's risk class in a tenant's rows decides whether admission asks for approval and a step-up; a tenant that registers it lower runs commands without them.",
@@ -5834,6 +6002,7 @@
       ],
       "tests": {
         "allowed": [
+          "core/pkg/gateway/adapters/sandbox.TestAggregateTSVReadsTheFilesAndReconcilesWithoutRewriting",
           "core/pkg/gateway/adapters/sandbox.TestCreateDispatchesOnceLabelsTheSandboxAndReadsItBack",
           "core/pkg/gateway/adapters/sandbox.TestExecRunsTheCommandOnceAndReadsItsRecordBack",
           "core/pkg/gateway/adapters/sandbox.TestExecRecordLargeOutputIsBoundedAndWorkdirIsUsed",
@@ -5856,6 +6025,7 @@
           "core/pkg/gateway/admission.TestPostgresSandboxEffectsAdmitDispatchReconcileAndStayInTheirTenant"
         ],
         "forbidden": [
+          "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesUnscopedOrExecutableInputs",
           "core/pkg/gateway/adapters/sandbox.TestATenantReachesOnlyItsOwnSandboxes",
           "core/pkg/gateway/adapters/sandbox.TestDispatchComparesTheArgumentDigestBeforeAnyProviderCall",
           "core/pkg/gateway/adapters/sandbox.TestTargetsComeOnlyFromTheTarget",
@@ -5877,6 +6047,7 @@
           "core/pkg/connectors/sandbox/claudemanaged.TestWorkerWorkDirNeverSendsAPathOnTheGatewayHost"
         ],
         "removal": [
+          "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesUnscopedOrExecutableInputs",
           "core/pkg/gateway/adapters/sandbox.TestATenantReachesOnlyItsOwnSandboxes",
           "core/pkg/gateway/sandboxproviders.TestCloudProvidersRunTheWholeLifecycleAgainstFakeServers",
           "core/pkg/gateway/adapters/sandbox.TestDispatchComparesTheArgumentDigestBeforeAnyProviderCall",
@@ -5891,6 +6062,7 @@
           "core/pkg/gateway/runtime.TestSandboxEffectsAreWiredFromTheConfigurationFile"
         ],
         "bypass": [
+          "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesAnExistingOutputDirectory",
           "core/pkg/gateway/adapters/sandbox.TestCreateReadBackStates",
           "core/pkg/gateway/sandboxproviders.TestACreateDoesNotFollowARedirectWithTheKey",
           "core/pkg/gateway/adapters/sandbox.TestExecReadBackWhileTheCommandRunsAndAfterItsTimeout",
@@ -5903,6 +6075,12 @@
         ]
       },
       "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/adapters/sandbox/aggregate.go",
+          "tests": [
+            "core/pkg/gateway/adapters/sandbox.TestAggregateTSVRefusesUnscopedOrExecutableInputs"
+          ]
+        },
         {
           "file": "core/pkg/gateway/adapters/sandbox/sandbox.go",
           "tests": [
@@ -7015,7 +7193,7 @@
       "id": "CTL-066",
       "title": "A model call's hold bounds what the provider can bill",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway's model gateway quotes a call at one token per request byte plus a token floor for each inline image and each tool definition the provider adds, and the clamped output maximum at the route's price, the input at the dearest cache-write price when the request may write a prompt cache (on an anthropic or openai-compatible route that names none, 1.25 and 2 times input), and refuses with 400, before any attempt exists, every request form whose bill that quote does not bound: a member of the request, of a message, of an input item, of a content part, of a block or block source, or of reasoning, text, thinking, output_config, output_format or context_management outside a closed list per API (core/pkg/gateway/modelbound), Responses instructions that are not a string, so a stored conversation, a stored prompt, store true, a reasoning item without its encrypted content, an item named by its id alone, remote or uploaded media, a data URL that is not an image, PDFs, cited documents, audio, predicted outputs, routing members, priority tiers, compaction and Anthropic's speed and inference_geo, and an anthropic-beta outside its allowlist, which it forwards on the Messages API only. It forwards a Responses request with store false unless it names it, and on a vendor route the standard service tier when the request names none or auto (helm-tracker#313). For a configured OpenRouter upstream, the gateway sends a single allowed provider and disables fallback. It checks the provider reported by OpenRouter and binds that provider to the signed observation for a completed response.",
+      "claim": "helm-gateway's model gateway quotes a call at one token per request byte plus a token floor for each inline image and each tool definition the provider adds, and the clamped output maximum at the route's price, the input at the dearest cache-write price when the request may write a prompt cache (on an anthropic or openai-compatible route that names none, 1.25 and 2 times input), and refuses with 400, before any attempt exists, every request form whose bill that quote does not bound: a member of the request, of a message, of an input item, of a content part, of a block or block source, or of reasoning, text, thinking, output_config, output_format or context_management outside a closed list per API (core/pkg/gateway/modelbound), Responses instructions that are not a string, so a stored conversation, a stored prompt, store true, a reasoning item without its encrypted content, an item named by its id alone, remote or uploaded media, a data URL that is not an image, PDFs, cited documents, audio, predicted outputs, routing members, priority tiers, compaction and Anthropic's speed and inference_geo, and an anthropic-beta outside its allowlist, which it forwards on the Messages API only. It forwards a Responses request with store false unless it names it, and on a vendor route the standard service tier when the request names none or auto (helm-tracker#313). For a configured OpenRouter upstream, the gateway sends a single allowed provider, first in order, disables fallback and denies data collection. It checks the provider reported by OpenRouter and binds that provider to the signed observation for a completed response.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -7124,6 +7302,18 @@
         "bypass": []
       },
       "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/modelgw/openrouter.go",
+          "tests": [
+            "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/modelgw/openrouter.go",
+          "tests": [
+            "core/pkg/gateway/modelgw.TestOpenRouterRoutePinsTheForwardedRequest"
+          ]
+        },
         {
           "file": "core/pkg/gateway/modelgw/openrouter.go",
           "tests": [

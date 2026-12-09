@@ -25,6 +25,7 @@ pkg/gateway/admission TestPostgresOutcomeReceiptSchemaUpgradesFrom15 1 race
 pkg/gateway/admission TestPostgresOutcomeReceiptsVerifyOfflineAsAChain 1 race
 pkg/gateway/admission TestPostgresFencesIgnoreALookAlikeReceiptTable 1 race
 pkg/gateway/mcpserver TestPostgresMCPToolOutcomesAreReceipted 1 race
+pkg/gateway/mcpserver TestPostgresClassifiedReadConstrainsFreeFormPullRequest 1 race
 pkg/gateway/admission TestPostgresRecoveryCoversExactCPLifecycleLineage 1 race
 pkg/gateway/admission TestPostgresRecoveryVersionLineageUpgradesLegacySingleton 1 race
 pkg/gateway/admission TestPostgresRecoveryScopeHoldsOriginalAuthorityAndKeepsNeighborsLive 1 race
@@ -45,6 +46,8 @@ pkg/gateway/admission TestPostgresModelCallLateUsageConcurrentDelivery 1 race
 pkg/gateway/admission TestPostgresModelCallLateUsageConfirmsEstimateOnce 1 race
 pkg/gateway/admission TestPostgresModelCallLateUsageScopeAndFinalStates 1 race
 pkg/gateway/modelgw TestPostgresModelGatewayLateUsageCorrectsAnEstimateWithoutRedispatch 1 race
+pkg/gateway/modelgw TestPostgresTwoWorkItemsKeepUnresolvedExposureAcrossWindows 1 race
+pkg/gateway/admission TestPostgresRollingAdmissionSerializesWithAnotherWindowWriter 3 race
 pkg/gateway/runtime TestPostgresGatewayMigrateAndReadiness 1 race
 pkg/gateway/runtime TestPostgresActivityRuntimePollAndSignedIngress 1 race
 pkg/boundary TestSQLSurfaceRegistryPersistsRecordsOnPostgres 1 race
@@ -63,6 +66,7 @@ pkg/gateway/adapters/provision TestPostgresProvisionRevokedNodePreservesFenceAnd
 pkg/gateway/adapters/provision TestPostgresProvisionRollbackAndRestrictedTenantIsolation 1 race
 pkg/gateway/admission TestPostgresADisabledPrincipalHasNoEffectTypes 1 race
 pkg/gateway/admission TestPostgresBudgetExhaustionReconcilesAndStepUpRaiseReadmits 1 race
+pkg/gateway/admission TestPostgresPortfolioReservesAcrossWorkAndRollingBuckets 1 race
 pkg/gateway/admission TestPostgresModelCallKeyLookupStaysWithinPrincipalAndEpisode 1 race
 pkg/gateway/admission TestPostgresAModelCallsStoredResponseIsReadOnlyByItsOwnEpisode 1 race
 pkg/gateway/admission TestPostgresAStoppedApproverCannotApprove 1 race
@@ -84,6 +88,8 @@ pkg/gateway/admission TestPostgresConcurrentStopsUnderOneKeyReplay 5 race
 pkg/gateway/admission TestPostgresContradictedReadBackConsumesTheReservation 1 race
 pkg/gateway/admission TestPostgresCrashAfterTheClaimIsReconciledNeverResent 1 race
 pkg/gateway/admission TestPostgresDecideAndStopTokensAreSingleUse 3 race
+pkg/gateway/admission TestPostgresDisclosureFencesPriorPermitsAndSurvivesRestart 1 race
+pkg/gateway/admission TestPostgresDisclosureOrdersConcurrentPermitClaims 1 race
 pkg/gateway/admission TestPostgresDeclaredResultCannotSettleWithAnUnexpectedShape 1 race
 pkg/gateway/admission TestPostgresDeclaredResultSurvivesReplayAndRestart 1 race
 pkg/gateway/admission TestPostgresDispatchClaimsThePermitOnce 10 race
@@ -123,6 +129,12 @@ pkg/gateway/admission TestPostgresObserveRecordsTheTypedResult 1 race
 pkg/gateway/admission TestPostgresOverwideBudgetPlanIsRefusedBeforeDelegation 1 race
 pkg/gateway/admission TestPostgresOnlyTheProposingWorkloadDispatches 1 race
 pkg/gateway/admission TestPostgresPermitIsConsumedOnce 1 race
+pkg/gateway/admission TestPostgresPolicyFenceUpgradeFrom17 1 race
+pkg/gateway/admission TestPostgresPolicyFenceUpgradeFrom18 1 race
+pkg/gateway/admission TestPostgresPolicyFenceUpgradeFrom22 1 race
+pkg/gateway/admission TestPostgresPolicyFenceActivationAndRollback 1 race
+pkg/gateway/admission TestPostgresPolicyActivationWaitsForClaimCommit 3 race
+pkg/gateway/admission TestPostgresPolicyClaimWaitsForActivation 3 race
 pkg/gateway/admission TestPostgresPlanOnAMovedBaseIsNotApplied 1 race
 pkg/gateway/admission TestPostgresPlanProposalsAreRefusedBeforeAnApproverIsAsked 1 race
 pkg/gateway/admission TestPostgresPlanRequesterMustBeARegisteredServicePrincipal 1 race
@@ -285,3 +297,6 @@ pkg/gateway/admission TestPostgresProvisionPlanEnrolsAHumansPasskey 1 race
 pkg/gateway/server TestPostgresGenesisEnrolsTheOwnersPasskeyOnTheWire 1 race
 pkg/gateway/server TestPostgresIssuerAloneWidensNothingOnTheWire 1 race
 pkg/gateway/server TestPostgresOwnerAssertionRefusalsOnTheWire 1 race
+pkg/gateway/admission TestPostgresOwnerProjectedEffect 3 race
+pkg/gateway/admission TestPostgresConditionalOwnerProjectedDraft 1 race
+pkg/gateway/admission TestPostgresProjectionRequiresTenantOwner 1 race

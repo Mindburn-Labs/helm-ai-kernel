@@ -197,6 +197,9 @@ does not configure its adapters or activate a native profile.
 | `gateway.github.appIdKey` / `privateKeyKey` | `app-id` / `private-key.pem` | Keys in `gateway.github.existingSecret`. |
 | `gateway.github.installationsFile` | empty | JSON, rendered into a ConfigMap and mounted at `/etc/helm-gateway/github/installations.json`. Shape below; any other field fails the render. |
 | `gateway.github.apiURL` | empty | `HELM_GATEWAY_GITHUB_API_URL`, a GitHub Enterprise Server API root (https); empty uses `https://api.github.com`. Needs the two values above. |
+| `gateway.policyGeneration` | `1` | Cluster policy generation pinned on serving pods. Use the schema owner's `helm-gateway activate-policy --expect-generation N` to install rule changes. |
+| `gateway.informationFlowPolicyFile` | empty | JSON resource disclosure policy. Mounted read-only into the gateway at `/etc/helm-gateway/information-flow/policy.json`. [Policy format and enforcement](../../docs/architecture/gateway-effect-api.md#resource-disclosure-policy). |
+| `gateway.projectionExistingClaim` | empty | Operator-managed claim of projection descriptors and snapshots. Mounted read-only into the gateway at `/var/run/helm-gateway-projection`. [Owner-authorized computed output](../../docs/architecture/gateway-effect-api.md#owner-authorized-computed-output). |
 | `gateway.activity.sourcesFile` | empty | JSON with `sources` entries containing `tenant_id`, `workspace_id`, canonical `repository`, and explicit `enabled`. Mounted into the gateway for provider polling. |
 | `gateway.activity.pollInterval` | `1m` | Poll interval, from `15s` to `1h`. |
 | `gateway.activity.webhookSecretKey` | empty | Optional key in the GitHub App Secret used to verify signed push deliveries at `/internal/github/activity`. |

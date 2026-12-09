@@ -253,7 +253,6 @@ G304 core/pkg/evidence/seal.go 8d2e21e4627d
 G304 core/pkg/evidence/seal_signer.go e002b30f196c
 G304 core/pkg/evidence/seal_trust_config.go dbfffc239169
 G304 core/pkg/evidence/storage.go 64f674508bdf
-G304 core/pkg/evidence/storage.go dbfffc239169
 G304 core/pkg/evidence/storage.go eab592a5a322
 G304 core/pkg/kms/kms.go a3710b880658
 G304 core/pkg/kms/kms.go d415d308cf18

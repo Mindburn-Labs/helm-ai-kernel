@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
@@ -36,6 +37,8 @@ type client struct {
 	a     *Adapter
 	token string
 	repo  repository
+	// publicHead identifies a request in the dedicated publisher's diagnostics.
+	publicHead string
 	// evidence collects every successful read-back body, for
 	// Observation.evidence_digest.
 	evidence [][]byte
@@ -47,6 +50,9 @@ func (a *Adapter) newClient(ctx context.Context, creds adapters.TokenSource, rep
 	}
 	token, err := creds.Token(ctx)
 	if err != nil || strings.TrimSpace(token) == "" {
+		if a.publisherLog != nil {
+			a.httpClient.CloseIdleConnections()
+		}
 		return nil, &providerError{Reason: contracts.ReasonProviderCredentialRejected, Detail: "the credential source returned no token"}
 	}
 	return &client{a: a, token: token, repo: repo}, nil
@@ -100,11 +106,29 @@ func (c *client) call(ctx context.Context, method, path string, query url.Values
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	status := 0
+	if c.a.publisherLog != nil && c.publicHead != "" {
+		start := time.Now().UnixNano()
+		operation := "head"
+		switch {
+		case method == http.MethodPost:
+			operation = "create_pull"
+		case query.Get("state") == "open":
+			operation = "open_pulls"
+		case query.Get("state") == "all":
+			operation = "observe_pulls"
+		}
+		defer func() {
+			c.a.publisherLog.Info("GitHub publisher request", "method", method, "operation", operation,
+				"status", status, "start_ns", start, "end_ns", time.Now().UnixNano(), "head", c.publicHead)
+		}()
+	}
 	resp, err := c.a.httpClient.Do(req)
 	if err != nil {
 		return &providerError{Reason: contracts.ReasonProviderError, Detail: fmt.Sprintf("%s %s: %v", method, path, err)}
 	}
 	defer resp.Body.Close()
+	status = resp.StatusCode
 	if resp.ContentLength > limit {
 		return tooLarge(method, path, resp.StatusCode, limit)
 	}

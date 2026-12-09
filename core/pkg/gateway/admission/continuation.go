@@ -145,9 +145,12 @@ func (s *Service) GetContinuation(ctx context.Context, caller Caller, attemptID 
 		if !continuationAllows(caller, a) {
 			return errNotFound
 		}
-		return nil
+		return s.discloseAttempt(ctx, tx, caller, a, a.LatestObservation != nil)
 	})
-	return a, err
+	if err != nil {
+		return Attempt{}, err
+	}
+	return a, nil
 }
 
 // GetContentContinuation recovers only the original arguments of one listed
@@ -179,9 +182,15 @@ func (s *Service) GetContentContinuation(ctx context.Context, caller Caller, att
 		if errors.Is(err, sql.ErrNoRows) {
 			return errNotFound
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return s.discloseAttempt(ctx, tx, caller, a, true)
 	})
-	return content, err
+	if err != nil {
+		return nil, err
+	}
+	return content, nil
 }
 
 func requireActiveContinuationAgent(ctx context.Context, tx *sql.Tx, caller Caller) error {

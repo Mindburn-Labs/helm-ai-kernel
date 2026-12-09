@@ -1,7 +1,7 @@
 // Package sandbox is the sandbox effect adapter of helm-gateway (P17): the
 // effects sandbox.create, sandbox.exec and sandbox.terminate, performed through
 // one of the configured sandbox providers (Docker, E2B, Daytona, OpenSandbox,
-// Claude Managed Agents).
+// Claude Managed Agents). Docker additionally supports sandbox.aggregate_tsv and sandbox.read_tsv.
 //
 // One adapter serves every provider. A provider is a Backend: a constructor of
 // a actuators.Provider (the provider's SandboxActuator plus its Inventory
@@ -11,6 +11,8 @@
 //	sandbox.create     sandbox/{provider}
 //	sandbox.exec       sandbox/{provider}/{sandbox_id}
 //	sandbox.terminate  sandbox/{provider}/{sandbox_id}
+//	sandbox.aggregate_tsv sandbox/docker/{sandbox_id}
+//	sandbox.read_tsv      sandbox/docker/{sandbox_id}
 //
 // What the adapter guarantees:
 //
@@ -69,9 +71,11 @@ const AdapterVersion = "1.0.0"
 
 // The effect types this adapter performs.
 const (
-	EffectCreate    = effectargs.SandboxCreate
-	EffectExec      = effectargs.SandboxExec
-	EffectTerminate = effectargs.SandboxTerminate
+	EffectCreate       = effectargs.SandboxCreate
+	EffectExec         = effectargs.SandboxExec
+	EffectAggregateTSV = effectargs.SandboxAggregateTSV
+	EffectReadTSV      = effectargs.SandboxReadTSV
+	EffectTerminate    = effectargs.SandboxTerminate
 )
 
 const (
@@ -168,7 +172,7 @@ func (a *Adapter) Providers() []string {
 func (a *Adapter) declarations() []adapters.Declaration {
 	providers := a.Providers()
 	configured := fmt.Sprintf("Providers configured on this gateway: %v.", providers)
-	return []adapters.Declaration{
+	decls := []adapters.Declaration{
 		{
 			EffectType: EffectCreate,
 			RiskClass:  adapters.RiskMedium, Idempotent: adapters.IdempotentConditional,
@@ -210,6 +214,10 @@ func (a *Adapter) declarations() []adapters.Declaration {
 				"UNKNOWN, since a provider may take time to stop it. " + configured,
 		},
 	}
+	if _, ok := a.backends["docker"]; ok {
+		decls = append(decls, aggregateDeclaration(), readTSVDeclaration())
+	}
+	return decls
 }
 
 // Declarations implements adapters.Adapter.
@@ -333,6 +341,14 @@ func (a *Adapter) Prepare(ctx context.Context, creds adapters.TokenSource, effec
 		if _, r := parseExec(effect.Arguments); r != nil {
 			return nil, r
 		}
+	case EffectAggregateTSV:
+		if _, r := parseAggregate(effect.Arguments); r != nil {
+			return nil, r
+		}
+	case EffectReadTSV:
+		if r := validateReadTSV(effect.Arguments); r != nil {
+			return nil, r
+		}
 	default:
 		if _, r := parseTerminate(effect.Arguments); r != nil {
 			return nil, r
@@ -350,7 +366,7 @@ func (a *Adapter) Prepare(ctx context.Context, creds adapters.TokenSource, effec
 			return nil, adapters.Refuse(contracts.ReasonPreconditionFailed, "%s", describe(err))
 		}
 	} else if o.hasScope {
-		if _, r := o.owned(); r != nil {
+		if _, r := o.ownedForEffect(effect.EffectType); r != nil {
 			return nil, r
 		}
 	}
@@ -383,7 +399,22 @@ func (a *Adapter) Dispatch(ctx context.Context, creds adapters.TokenSource, effe
 		if r != nil {
 			return notSent(r)
 		}
-		return o.dispatchExec(args)
+		return o.dispatchExec(effect.EffectType, args)
+	case EffectAggregateTSV:
+		args, r := parseAggregate(effect.Arguments)
+		if r != nil {
+			return notSent(r)
+		}
+		o, r := a.resolve(ctx, creds, effect, true)
+		if r != nil {
+			return notSent(r)
+		}
+		return o.dispatchExec(effect.EffectType, args.command())
+	case EffectReadTSV:
+		if _, r := a.readTSV(ctx, creds, effect); r != nil {
+			return notSent(r)
+		}
+		return sent("")
 	case EffectTerminate:
 		if _, r := parseTerminate(effect.Arguments); r != nil {
 			return notSent(r)
@@ -420,6 +451,18 @@ func (a *Adapter) Observe(ctx context.Context, creds adapters.TokenSource, effec
 			return unknown(r)
 		}
 		return o.observeExec(a, args)
+	case EffectAggregateTSV:
+		args, r := parseAggregate(effect.Arguments)
+		if r != nil {
+			return unknown(r)
+		}
+		o, r := a.resolve(ctx, creds, effect, true)
+		if r != nil {
+			return unknown(r)
+		}
+		return o.observeAggregate(a, args)
+	case EffectReadTSV:
+		return a.observeReadTSV(ctx, creds, effect)
 	case EffectTerminate:
 		if _, r := parseTerminate(effect.Arguments); r != nil {
 			return unknown(r)

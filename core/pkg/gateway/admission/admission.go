@@ -123,6 +123,7 @@ type Episode struct {
 
 // ProposeInput is a ProposeRequest.
 type ProposeInput struct {
+	projection        string // set only after resolving an owner-authorized computation
 	IdempotencyKey    string
 	MandateID         string
 	CommitmentID      string
@@ -147,6 +148,8 @@ const MaxTransaction = 2 * time.Minute
 
 // Config tunes admission. Zero values take the defaults.
 type Config struct {
+	// ProjectionDirectory is a read-only mount for signed descriptors and immutable snapshots.
+	ProjectionDirectory string
 	// PermitTTL is how long an issued permit stays claimable. Default 10m.
 	PermitTTL time.Duration
 	// ApprovalWindow bounds how long an escalation stays pending; a
@@ -156,6 +159,9 @@ type Config struct {
 	// fence (dispatch_deadline) is the claim time plus this plus a minute.
 	// Default 2m.
 	DispatchTimeout time.Duration
+	// BoundGitHubPublishReadback keeps synchronous pull-request dispatch and
+	// automatic provider observation within the same network time budget.
+	BoundGitHubPublishReadback bool
 	// DispatchGrace is added to DispatchTimeout for the fence: a provider can
 	// still apply a write shortly after the gateway stopped waiting for it.
 	// Default 1m.
@@ -189,6 +195,10 @@ type Config struct {
 	// OwnerOrigins is the operator's exact WebAuthn origin allowlist. Empty
 	// accepts only https://<credential rp_id>. Never populated from a request.
 	OwnerOrigins []string
+	// DisclosureRules are trusted operator policy, indexed by resource.
+	DisclosureRules []DisclosureRule
+	// PolicyGeneration pins this replica to an operator-installed generation. Zero selects the initial generation.
+	PolicyGeneration int64
 }
 
 // Service runs admission over one database. It holds no tenant data: the
@@ -205,7 +215,9 @@ type Service struct {
 	argumentSchemas map[string]*adapters.ArgumentSchema
 	resultSchemas   map[string]*adapters.ResultSchema
 
-	conditions sync.Map // [32]byte -> *authority.Snapshot
+	policyBinding   string
+	disclosureRules []disclosureRecord
+	conditions      sync.Map // [32]byte -> *authority.Snapshot
 }
 
 // New returns a Service over db, whose schema Migrate has created.
@@ -281,7 +293,15 @@ func New(db *sql.DB, cfg Config) (*Service, error) {
 			binder.BindCatalog(catalog)
 		}
 	}
-	return &Service{db: db, cfg: cfg, adapters: byType, catalog: catalog, fixedQuotes: fixedQuotes, argumentSchemas: argumentSchemas, resultSchemas: resultSchemas}, nil
+	disclosureRules, err := compileDisclosureRules(cfg.DisclosureRules)
+	if err != nil {
+		return nil, err
+	}
+	binding, err := policyBinding(cfg.PolicyGeneration, disclosureRules)
+	if err != nil {
+		return nil, err
+	}
+	return &Service{db: db, cfg: cfg, policyBinding: binding, disclosureRules: disclosureRules, adapters: byType, catalog: catalog, fixedQuotes: fixedQuotes, argumentSchemas: argumentSchemas, resultSchemas: resultSchemas}, nil
 }
 
 // inTenant runs fn in one READ COMMITTED transaction bound to tenantID, and
@@ -304,7 +324,7 @@ func (s *Service) inTenantWith(ctx context.Context, tenantID string, opts *sql.T
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant', $1, true)`, tenantID); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant', $1, true), set_config('helm_gateway.policy_binding', $2, true)`, tenantID, s.policyBinding); err != nil {
 		return err
 	}
 	if err := fn(tx); err != nil {
@@ -318,6 +338,12 @@ func (s *Service) inTenantWith(ctx context.Context, tenantID string, opts *sql.T
 func (s *Service) Propose(ctx context.Context, caller Caller, in ProposeInput) (Attempt, bool, error) {
 	if err := checkCaller(caller); err != nil {
 		return Attempt{}, false, err
+	}
+	if s.cfg.ProjectionDirectory != "" && caller.PrincipalID == projectionPrincipal {
+		if !strings.HasPrefix(in.IdempotencyKey, projectionPrefix) {
+			return Attempt{}, false, projectionRefusal()
+		}
+		return s.proposeProjection(ctx, caller, in)
 	}
 	if in.EffectType == effectargs.AuthorityLift {
 		return Attempt{}, false, refuse(CodeInvalidArgument, contracts.ReasonSchemaViolation,
@@ -363,6 +389,9 @@ func (s *Service) Propose(ctx context.Context, caller Caller, in ProposeInput) (
 		}
 		if !workAttemptIsOwn(caller, workAttempt) && !continuationAllows(caller, workAttempt) {
 			return errNotFound
+		}
+		if existing {
+			return s.discloseAttempt(ctx, tx, caller, workAttempt, workAttempt.LatestObservation != nil)
 		}
 		return nil
 	})
@@ -613,6 +642,11 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 		return err
 	}
 
+	disclosureDenied, err := s.disclosureDecision(ctx, tx, caller, attemptID, in.EffectType, in.Target, false)
+	if err != nil {
+		return err
+	}
+
 	// 5. Counters, FOR UPDATE in (limit_id, bucket_start) order.
 	// Authority changes spend no resource: no limit counts them, so a Lift,
 	// which carries no quote, is never refused by a sum limit (L5).
@@ -626,7 +660,9 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 	}
 
 	decideInput := Input{
-		Now: now, PrincipalID: caller.PrincipalID, PrincipalFound: auth.principalFound, PrincipalActive: auth.principalActive,
+		DisclosureDenied: disclosureDenied,
+		Projection:       in.projection,
+		Now:              now, PrincipalID: caller.PrincipalID, PrincipalFound: auth.principalFound, PrincipalActive: auth.principalActive,
 		EffectType: in.EffectType, EffectTypeFound: auth.effectTypeFound, RiskClass: auth.riskClass,
 		Target: in.Target, Args: args, Quote: in.Quote, ActiveStops: stops, Counters: counters.states,
 		Approval: approval, LiftsStop: liftedStop(in.EffectType, in.Target),
@@ -994,13 +1030,34 @@ type distinctEntry struct {
 // lockCounters creates every bucket the limits need and locks them FOR
 // UPDATE in key order.
 func lockCounters(ctx context.Context, tx *sql.Tx, tenantID string, limits []limitRow, now time.Time, in ProposeInput) (counted, error) {
+	// lockAuthority supplies limits in ID order. Take one stable lock per
+	// rolling sum before choosing its buckets or locking any counters.
+	var rolling bool
+	for _, l := range limits {
+		if l.measure == "sum" && l.window != "none" {
+			if err := lockBudgetWindow(ctx, tx, tenantID, l.id); err != nil {
+				return counted{}, err
+			}
+			rolling = true
+		}
+	}
+	sumTime := now
+	if rolling {
+		if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&sumTime); err != nil {
+			return counted{}, err
+		}
+	}
 	var keys []bucketKey
 	for i := range limits {
 		l := &limits[i]
-		l.current = bucketStart(l.window, now, 0)
+		bucketTime := now
+		if l.measure == "sum" {
+			bucketTime = sumTime
+		}
+		l.current = bucketStart(l.window, bucketTime, 0)
 		l.buckets = l.buckets[:0]
 		for back := 0; back < l.span; back++ {
-			b := bucketStart(l.window, now, back)
+			b := bucketStart(l.window, bucketTime, back)
 			l.buckets = append(l.buckets, b)
 			keys = append(keys, bucketKey{l.id, b})
 		}
@@ -1066,13 +1123,16 @@ func lockCounters(ctx context.Context, tx *sql.Tx, tenantID string, limits []lim
 				out.distinct = append(out.distinct, distinctEntry{bucketKey{l.id, l.current}, value})
 			}
 		}
-		var used, reserved int64
-		for _, b := range l.buckets {
-			c := locked[bucketKey{l.id, b}]
-			used, _ = add3(used, c.used, 0)
-			reserved, _ = add3(reserved, c.reserved, 0)
-		}
 		cur := locked[bucketKey{l.id, l.current}]
+		used, reserved := cur.used, cur.reserved
+		carry := l.measure == "sum" && l.window != "none"
+		if carry || len(l.buckets) > 1 {
+			var err error
+			used, reserved, err = budgetWindowTotals(ctx, tx, tenantID, l.id, l.buckets, carry)
+			if err != nil {
+				return counted{}, err
+			}
+		}
 		out.states = append(out.states, CounterState{LimitID: l.id, Limit: l.value, Used: used, Reserved: reserved, Delta: delta})
 		if delta > 0 {
 			out.holds = append(out.holds, holdEntry{bucketKey{l.id, l.current}, delta})

@@ -35,7 +35,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/modelbound"
 )
 
 // EnvRoutesFile names the routes file: providers, routes and prices
@@ -116,11 +118,12 @@ type Provider struct {
 // Route is a priced model on a provider. Its ID is what a mandate's targets
 // name; a request's model may be the ID or the provider's model id.
 type Route struct {
-	ID       string   `json:"id"`
-	Provider string   `json:"provider"`
-	Model    string   `json:"model"`
-	APIs     []string `json:"apis"`
-	Price    Price    `json:"price"`
+	ID                 string              `json:"id"`
+	Provider           string              `json:"provider"`
+	Model              string              `json:"model"`
+	APIs               []string            `json:"apis"`
+	Price              Price               `json:"price"`
+	OpenRouterUpstream *OpenRouterUpstream `json:"openrouter_upstream,omitempty"`
 	// DefaultMaxOutputTokens is injected when a request names none;
 	// MaxOutputTokens is the clamp.
 	DefaultMaxOutputTokens int64 `json:"default_max_output_tokens"`
@@ -191,6 +194,9 @@ func LoadConfig(path string) (*Config, error) {
 // ParseConfig validates a routes file. It reads no key file: the custody does,
 // and refuses a missing one when the gateway starts.
 func ParseConfig(raw []byte) (*Config, error) {
+	if err := modelbound.CheckNoDuplicateKeys(raw); err != nil {
+		return nil, fmt.Errorf("model routes: %w", err)
+	}
 	var f File
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
@@ -329,6 +335,17 @@ func (p *Provider) validate() error {
 }
 
 func (r *Route) validate(p *Provider) error {
+	if pin := r.OpenRouterUpstream; pin != nil {
+		if p.Kind != KindOpenAICompatible || (p.BaseURL != "https://openrouter.ai/api/v1" && p.BaseURL != "https://eu.openrouter.ai/api/v1") {
+			return errors.New("openrouter_upstream requires the OpenRouter API on an openai-compatible provider")
+		}
+		if !admission.ModelServingProvider(*pin).Valid() {
+			return errors.New("openrouter_upstream needs a provider slug and its reported provider name")
+		}
+		if !openRouterModelPattern.MatchString(r.Model) || strings.HasPrefix(r.Model, "openrouter/") {
+			return errors.New("openrouter_upstream requires a vendor/model identifier without a routing modifier or preset")
+		}
+	}
 	if !routeIDPattern.MatchString(r.ID) {
 		return errors.New("id must be 1 to 128 characters of letters, digits and . _ : / @ + -")
 	}

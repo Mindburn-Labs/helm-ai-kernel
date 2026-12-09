@@ -77,7 +77,7 @@ func signedRows(t *testing.T, seqs ...int64) (*sqlmock.Rows, []SignedReceipt) {
 func expectExport(mock sqlmock.Sqlmock, head int64, from, to int64, rows *sqlmock.Rows) {
 	chain := receiptChainID(tenantA, workspace)
 	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT set_config\('app.current_tenant'`).WithArgs(tenantA).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`SELECT set_config\('app.current_tenant'`).WithArgs(tenantA, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`SELECT seq FROM authority_receipt_chains WHERE tenant_id = \$1 AND chain_id = \$2`).
 		WithArgs(tenantA, chain).WillReturnRows(sqlmock.NewRows([]string{"seq"}).AddRow(head))
 	if rows != nil {
@@ -145,7 +145,7 @@ func TestAttemptReceiptsAreReadOnlyForAVisibleAttempt(t *testing.T) {
 	svc, mock := mockedService(t)
 	worker := Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "agent-a", Episode: &Episode{EpisodeID: "ep-1", WorkItemID: "work-1"}}
 	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT set_config\('app.current_tenant'`).WithArgs(tenantA).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`SELECT set_config\('app.current_tenant'`).WithArgs(tenantA, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`SELECT true FROM authority_effect_attempts\s+WHERE tenant_id = \$1 AND attempt_id = \$2 AND workspace_id = \$3\s+AND \(\$4 = '' OR \(episode_id = \$4 AND requester_principal_id = \$5\)\)`).
 		WithArgs(tenantA, sampleAttempt, workspace, "ep-1", "agent-a").WillReturnRows(sqlmock.NewRows([]string{"bool"}))
 	mock.ExpectRollback()
@@ -154,7 +154,7 @@ func TestAttemptReceiptsAreReadOnlyForAVisibleAttempt(t *testing.T) {
 
 	rows, stored := signedRows(t, 1)
 	mock.ExpectBegin()
-	mock.ExpectExec(`SELECT set_config\('app.current_tenant'`).WithArgs(tenantA).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`SELECT set_config\('app.current_tenant'`).WithArgs(tenantA, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(`SELECT true FROM authority_effect_attempts`).
 		WithArgs(tenantA, sampleAttempt, workspace, "", "human-a").WillReturnRows(sqlmock.NewRows([]string{"bool"}).AddRow(true))
 	mock.ExpectQuery(`FROM authority_receipts\s+WHERE tenant_id = \$1 AND attempt_id = \$2 AND workspace_id = \$3 ORDER BY attempt_version, seq`).

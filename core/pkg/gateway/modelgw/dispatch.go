@@ -1,6 +1,7 @@
 package modelgw
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -122,6 +123,12 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.Resp
 		out, abort := h.outcome(p, rr)
 		settle(out)
 		if abort {
+			if !rr.streamStarted {
+				e := refuse(http.StatusBadGateway, kindAPI, "upstream_unverified", errUpstreamAttribution.Error())
+				e.AttemptID = claim.AttemptID
+				writeAPIError(w, api, e)
+				return
+			}
 			// The stream broke after the client was answered part of the way:
 			// sever the connection, so the client sees an error and retries
 			// instead of taking a truncated stream for a finished one.
@@ -135,6 +142,9 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.Resp
 	if !rr.completed && !rr.clientGone {
 		// Nothing has been written yet: say the response did not arrive whole.
 		e := refuse(http.StatusBadGateway, kindAPI, "provider_response_failed", "the provider's response did not arrive whole")
+		if rr.upstreamInvalid {
+			e = refuse(http.StatusBadGateway, kindAPI, "upstream_unverified", errUpstreamAttribution.Error())
+		}
 		if rr.tooLarge {
 			e = refuse(http.StatusBadGateway, kindAPI, "provider_response_too_large", "the provider's response is more than the gateway buffers")
 		}
@@ -184,7 +194,10 @@ type relayResult struct {
 	// cut: the response did not complete; clientGone and idle say why.
 	clientGone bool
 	// tooLarge: the provider's response was more than the gateway buffers.
-	tooLarge bool
+	tooLarge        bool
+	upstreamInvalid bool
+	servingProvider string
+	streamStarted   bool
 	// tee is the response as delivered, nil once it outgrew the replay bound.
 	tee      []byte
 	teeFull  bool
@@ -238,26 +251,60 @@ func (h *handler) relayStream(w http.ResponseWriter, rc *http.ResponseController
 	cancel context.CancelCauseFunc, p *pending, head func()) *relayResult {
 	cfg := h.g.Config
 	rr := newRelayResult(resp)
-	head()
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Accel-Buffering", "no")
-	w.WriteHeader(http.StatusOK)
-	_ = rc.Flush()
+	start := func() {
+		head()
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		_ = rc.Flush()
+		rr.streamStarted = true
+	}
+	if p.route.OpenRouterUpstream == nil {
+		start()
+	}
 
 	idle := time.AfterFunc(cfg.IdleTimeout, func() { cancel(errIdle) })
 	defer idle.Stop()
 	events := newSSEReader(&idleReader{r: resp.Body, timer: idle, d: cfg.IdleTimeout}, maxEventBytes)
 	tracker := newStreamTracker(p.call.API)
+	var unattributed bytes.Buffer
 	for {
 		ev, err := events.Next()
 		if err != nil {
-			rr.completed = tracker.done && errors.Is(err, io.EOF)
+			rr.completed = tracker.done && errors.Is(err, io.EOF) && (p.route.OpenRouterUpstream == nil || rr.servingProvider != "")
 			rr.clientGone = context.Cause(ctx) == context.Canceled
 			break
+		}
+		if pin := p.route.OpenRouterUpstream; pin != nil {
+			actual, err := pin.reportedProvider(ev.Data, true)
+			if err != nil {
+				rr.upstreamInvalid = true
+				break
+			}
+			if actual != "" {
+				rr.servingProvider = actual
+			}
 		}
 		tracker.observe(ev)
 		if p.call.DropChatUsage && p.call.API == effectargs.APIOpenAIChat && isChatUsageOnly(ev.Data) {
 			continue
+		}
+		if p.route.OpenRouterUpstream != nil && rr.servingProvider == "" {
+			// Some protocols report the provider after their opening event.
+			// Withhold content until the router has identified the upstream.
+			if tracker.done || unattributed.Len()+len(ev.Raw) > maxResponseBytes {
+				rr.upstreamInvalid = true
+				break
+			}
+			unattributed.Write(ev.Raw)
+			continue
+		}
+		if unattributed.Len() != 0 {
+			ev.Raw = append(unattributed.Bytes(), ev.Raw...)
+			unattributed = bytes.Buffer{}
+		}
+		if !rr.streamStarted {
+			start()
 		}
 		if _, err := w.Write(ev.Raw); err != nil {
 			rr.clientGone = true
@@ -297,6 +344,14 @@ func (h *handler) relayBody(w http.ResponseWriter, resp *http.Response, ctx cont
 		rr.tooLarge = true
 		return rr
 	}
+	if pin := p.route.OpenRouterUpstream; pin != nil {
+		actual, err := pin.reportedProvider(body, false)
+		if err != nil || actual == "" {
+			rr.upstreamInvalid = true
+			return rr
+		}
+		rr.servingProvider = actual
+	}
 	rr.completed = true
 	rr.usage = parseBodyUsage(p.call.API, body)
 	head()
@@ -318,6 +373,9 @@ func (h *handler) outcome(p *pending, rr *relayResult) (out admission.ModelCallO
 		return admission.ModelCallOutcome{Result: admission.ModelCallCut, Reason: contracts.ReasonProviderError}, !rr.clientGone
 	}
 	out = admission.ModelCallOutcome{Result: admission.ModelCallEstimated, EvidenceDigest: digest}
+	if rr.servingProvider != "" {
+		out.ServingProvider = &admission.ModelServingProvider{Slug: p.route.OpenRouterUpstream.Slug, Name: rr.servingProvider}
+	}
 	if rr.usage != nil {
 		if cost, err := p.route.Cost(rr.usage.Usage); err == nil {
 			out.Result, out.ConfirmedMicros, out.Usage = admission.ModelCallConfirmed, cost, rr.usage.Raw

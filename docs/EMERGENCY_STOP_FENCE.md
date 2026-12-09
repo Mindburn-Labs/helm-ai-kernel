@@ -84,6 +84,17 @@ into its receipt hash and signature. A consumer must resolve that identity
 through a deployment-pinned Kernel keyring and compare the returned key before
 accepting the signature; an acknowledgement never establishes its own trust.
 
+The route answers `201` for a new fence and `200` for an exact replay. A
+`409` means a real conflict: a stale or equal epoch for the scope, the same
+command ID with a different payload or acknowledgement identity, or a command
+ID already bound to another scope. A `503` with `Retry-After` means the fence
+store was locked or briefly unreachable, for example a SQLite write lock held
+past `busy_timeout` by a migration, or a Postgres lock, serialization or
+statement timeout. A lost commit acknowledgement can also return `503` after
+the write has committed. The caller resends the identical signed command to
+confirm the original write or persist it on retry. Any other storage error is a
+`500`.
+
 The active-state table is not an immutable command/audit ledger. The Control
 Plane must persist the signed command, retry the same command through a
 leased outbox, verify the Kernel acknowledgement against a pinned Kernel key,
@@ -113,6 +124,11 @@ persisted state is rejected fail-closed rather than repackaged under a new key.
   Ext-authz binds the configured scope in both modes. See
   [Tenant and Workspace Binding](reference/http-api.md#tenant-and-workspace-binding).
   No route trusts a workspace supplied in JSON.
+- A Guardian evaluation that cannot read the fence store denies with a signed
+  `EMERGENCY_STOP_UNVERIFIED` decision. A read waiting on a lock ends at the
+  caller's context deadline with that denial instead of waiting out the SQLite
+  `busy_timeout`. `proxy` evaluates without a deadline, so there the read can
+  wait the full busy timeout before it denies.
 - The intended fence coverage is new governed dispatches only. Current proven
   coverage is limited to the Kernel-owned gates listed here; connector-boundary
   coverage still depends on the Data Plane integration below.

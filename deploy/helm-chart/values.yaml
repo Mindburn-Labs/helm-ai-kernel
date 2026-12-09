@@ -414,6 +414,10 @@ gateway:
     maxTTLSeconds: 900
   models:
     # Existing route configuration only; never put provider keys in values.
+    # With routes set, the main listener serves the model endpoints to the
+    # Control Plane's workload (mTLS, its token profile); the worker and
+    # executor listeners are optional and add episode callers. Every call is
+    # still admitted against the caller's model.inference mandate and limits.
     routesConfigMap: ""
     routesKey: routes.json
     # Provider key_file paths use this gateway-only Secret mount:

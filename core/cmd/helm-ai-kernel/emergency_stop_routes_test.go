@@ -276,6 +276,9 @@ func TestEmergencyStopFenceRouteRetriesLockedWriteUntilPersisted(t *testing.T) {
 	if locked.Code != http.StatusServiceUnavailable {
 		t.Fatalf("locked fence status = %d body=%s, want 503", locked.Code, locked.Body.String())
 	}
+	if !strings.Contains(locked.Body.String(), "could not confirm persistence") {
+		t.Fatalf("503 must report that the write is unconfirmed: %s", locked.Body.String())
+	}
 	if locked.Header().Get("Retry-After") != emergencyStopFenceRetryAfter {
 		t.Fatalf("locked fence Retry-After = %q, want %q", locked.Header().Get("Retry-After"), emergencyStopFenceRetryAfter)
 	}

@@ -171,6 +171,7 @@ pkg/gateway/jobs TestPostgresReconcileHandsAnUnresolvableAttemptToAHuman 1 race
 pkg/gateway/jobs TestPostgresReconcilePollsUnknownToAnOutcome 1 race
 pkg/gateway/jobs TestPostgresReconcileSettlesBothPendingAttemptsAtFullTeamBudget 1 race
 pkg/gateway/jobs TestPostgresReconcileWaitsForTheDispatchFence 1 race
+pkg/gateway/jobs TestPostgresRiverAndManualObserveRaceSettlesOnce 1 race
 pkg/gateway/mcpserver TestPostgresADeniedCallIsAToolErrorWithItsReasonCode 1 race
 pkg/gateway/mcpserver TestPostgresAReplayedCallIsTheSameAttempt 1 race
 pkg/gateway/mcpserver TestPostgresATokenOfAnotherTenantReachesNothingOfThisOne 1 race

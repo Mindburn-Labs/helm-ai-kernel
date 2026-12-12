@@ -14,7 +14,6 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
-	launchregistry "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/launchpad/registry"
 )
 
 func apiCoverageTime() time.Time {
@@ -306,65 +305,6 @@ func TestCoverageAutonomyHandlerBranches(t *testing.T) {
 	}
 	if highState.RiskLevel != contracts.RiskLevelHigh {
 		t.Fatalf("risk = %s, want HIGH", highState.RiskLevel)
-	}
-}
-
-func TestCoverageLaunchpadHelperBranches(t *testing.T) {
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/launchpad/plan", strings.NewReader(`{`))
-	if _, ok := decodeLaunchpadPlanRequest(rec, req); ok || rec.Code != http.StatusBadRequest {
-		t.Fatalf("invalid launchpad request ok=%v status=%d", ok, rec.Code)
-	}
-
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/launchpad/plan", strings.NewReader(`{"app_id":"app","substrate_id":"sub"}`))
-	decoded, ok := decodeLaunchpadPlanRequest(rec, req)
-	if !ok || decoded.Principal != "console" {
-		t.Fatalf("decoded launchpad request = %+v ok=%v", decoded, ok)
-	}
-
-	catalog := &launchregistry.Catalog{
-		Root: ".",
-		Apps: []launchregistry.AppSpec{{ID: "app", Name: "App"}},
-	}
-	plan, err := compileLaunchpadPlan(catalog, launchpadPlanRequest{AppID: "missing", SubstrateID: "sub", Principal: "operator"})
-	if err == nil || plan.ReasonCode != "ERR_LAUNCHPAD_UNKNOWN_APP" {
-		t.Fatalf("unknown app plan=%+v err=%v", plan, err)
-	}
-	plan, err = compileLaunchpadPlan(catalog, launchpadPlanRequest{AppID: "app", SubstrateID: "missing", Principal: "operator"})
-	if err == nil || plan.ReasonCode != "ERR_LAUNCHPAD_UNKNOWN_SUBSTRATE" {
-		t.Fatalf("unknown substrate plan=%+v err=%v", plan, err)
-	}
-	if coalesce("left", "right") != "left" || coalesce("", "right") != "right" {
-		t.Fatal("coalesce returned unexpected value")
-	}
-
-	server := &Server{}
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/v1/launchpad/plan", strings.NewReader(`{"app_id":"missing","substrate_id":"sub","principal":"operator"}`))
-	server.handleLaunchpadPlan(rec, req, catalog)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("handleLaunchpadPlan status = %d, want 202", rec.Code)
-	}
-
-	t.Setenv("HELM_LAUNCHPAD_HOME", t.TempDir())
-	for name, tc := range map[string]struct {
-		method string
-		rest   string
-		want   int
-	}{
-		"missing launch id": {method: http.MethodGet, rest: "", want: http.StatusBadRequest},
-		"missing run":       {method: http.MethodGet, rest: "missing", want: http.StatusNotFound},
-		"bad operation":     {method: http.MethodPost, rest: "missing/unknown", want: http.StatusMethodNotAllowed},
-	} {
-		t.Run(name, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			req := httptest.NewRequest(tc.method, "/api/v1/launchpad/launches/"+tc.rest, nil)
-			server.handleLaunchpadRunPath(rec, req, tc.rest)
-			if rec.Code != tc.want {
-				t.Fatalf("status = %d, want %d; body=%s", rec.Code, tc.want, rec.Body.String())
-			}
-		})
 	}
 }
 

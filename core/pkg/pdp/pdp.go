@@ -14,7 +14,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"time"
 
@@ -28,11 +27,6 @@ type Backend string
 const (
 	BackendHELM Backend = "helm"
 )
-
-// ErrPDPHashFailure marks infrastructure failures while binding a policy
-// response to its deterministic receipt hash. Callers must fail closed when
-// this error is returned, even when a deny response is also present.
-var ErrPDPHashFailure = errors.New("pdp: decision hash failure")
 
 // DecisionRequest is the canonical structured input to a policy evaluation.
 type DecisionRequest struct {
@@ -98,33 +92,6 @@ func ComputeDecisionHash(resp *DecisionResponse) (string, error) {
 
 	sum := sha256.Sum256(canonical)
 	return "sha256:" + hex.EncodeToString(sum[:]), nil
-}
-
-var computeDecisionHash = ComputeDecisionHash
-
-func attachDecisionHash(resp *DecisionResponse) error {
-	hash, err := computeDecisionHash(resp)
-	if err != nil {
-		if errors.Is(err, ErrPDPHashFailure) {
-			return err
-		}
-		return fmt.Errorf("%w: %v", ErrPDPHashFailure, err)
-	}
-	resp.DecisionHash = hash
-	return nil
-}
-
-func denyForHashFailure(policyRef string, err error) (*DecisionResponse, error) {
-	if err == nil {
-		err = ErrPDPHashFailure
-	} else if !errors.Is(err, ErrPDPHashFailure) {
-		err = fmt.Errorf("%w: %v", ErrPDPHashFailure, err)
-	}
-	return &DecisionResponse{
-		Allow:      false,
-		ReasonCode: string(contracts.ReasonPDPError),
-		PolicyRef:  policyRef,
-	}, err
 }
 
 func normalizeDecisionReasonCode(allow bool, candidate string) string {

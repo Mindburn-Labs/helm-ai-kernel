@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -146,5 +147,19 @@ func TestManagedPolicyLayerHashesAreCanonical(t *testing.T) {
 	p0b, p1b, p2b := second.LayerHashes()
 	if p0a != p0b || p1a != p1b || p2a[0] != p2b[0] {
 		t.Fatalf("layer hashes changed with JSON whitespace")
+	}
+}
+
+func TestManagedPolicyDeniesOnHashFailure(t *testing.T) {
+	policy, err := NewManagedPolicyPDP(managedTestBundle(t, nil), []string{managedTestSourceHash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := computeDecisionHash
+	t.Cleanup(func() { computeDecisionHash = original })
+	computeDecisionHash = func(*DecisionResponse) (string, error) { return "", errors.New("binding unavailable") }
+	resp, err := policy.Evaluate(t.Context(), &DecisionRequest{Action: "READ", Context: map[string]any{"effect_class": "E0"}})
+	if !errors.Is(err, ErrPDPHashFailure) || resp == nil || resp.Allow || resp.DecisionHash != "" || resp.ReasonCode != string(contracts.ReasonPDPError) {
+		t.Fatalf("unbound allow must fail closed, got %+v and %v", resp, err)
 	}
 }

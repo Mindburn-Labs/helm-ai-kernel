@@ -121,7 +121,7 @@ func openMCPReceiptStore(ctx context.Context, dataDir string) (_ *sql.DB, _ stor
 		}
 		return db, store.NewPostgresReceiptStore(db), nil
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "helm.db"))
+	db, err := openLiteSQLite(filepath.Join(dataDir, "helm.db"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("open local MCP receipt database: %w", err)
 	}
@@ -133,10 +133,6 @@ func openMCPReceiptStore(ctx context.Context, dataDir string) (_ *sql.DB, _ stor
 	receipts, err := store.NewSQLiteReceiptStore(db)
 	if err != nil {
 		return nil, nil, fmt.Errorf("initialize local MCP receipts: %w", err)
-	}
-	// SQLiteReceiptStore selects one connection; FULL synchronizes WAL commits.
-	if _, err = db.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
-		return nil, nil, fmt.Errorf("configure durable local MCP receipts: %w", err)
 	}
 	return db, receipts, nil
 }

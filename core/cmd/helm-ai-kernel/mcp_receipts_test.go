@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -66,7 +65,7 @@ func readMCPTestReceipt(t *testing.T, dataDir, receiptID, tenant, verdict string
 	require.True(t, result.Valid, "%+v", result)
 	// Reopen a separate durable connection: the response ID must resolve to the
 	// canonical stored envelope, not merely the exported JSON or catalog audit.
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "helm.db"))
+	db, err := openLiteSQLite(filepath.Join(dataDir, "helm.db"))
 	require.NoError(t, err)
 	defer db.Close()
 	receipts, err := store.NewSQLiteReceiptStore(db)

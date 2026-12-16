@@ -27,7 +27,8 @@ decision receipt.
 runtime-role, migration and tenant-isolation checks. Run the separate migration
 command before serving; MCP refuses migration credentials and never falls back
 to SQLite if the configured ledger fails. Without `DATABASE_URL`, Lite Mode
-uses `<data-dir>/helm.db` with synchronized commits.
+uses `<data-dir>/helm.db` in SQLite WAL mode (`synchronous=NORMAL`) with
+persistent WAL sidecars.
 
 `--data-dir` selects the persistent signing key (`root.key`), public trust anchor
 (`root.pub`), and portable receipt exports in either mode.

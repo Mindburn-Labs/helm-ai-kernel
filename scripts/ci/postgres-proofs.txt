@@ -304,3 +304,4 @@ pkg/gateway/server TestPostgresOwnerAssertionRefusalsOnTheWire 1 race
 pkg/gateway/admission TestPostgresOwnerProjectedEffect 3 race
 pkg/gateway/admission TestPostgresConditionalOwnerProjectedDraft 1 race
 pkg/gateway/admission TestPostgresProjectionRequiresTenantOwner 1 race
+cmd/helm-ai-kernel TestMCPPostgresReceiptsSurviveRestartAndFailClosed 1 race

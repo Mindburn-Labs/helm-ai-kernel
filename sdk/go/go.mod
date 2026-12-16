@@ -1,6 +1,6 @@
 module github.com/Mindburn-Labs/helm-ai-kernel/sdk/go
 
-go 1.26.11
+go 1.26.12
 
 require (
 	connectrpc.com/connect v1.21.1
@@ -9,8 +9,8 @@ require (
 )
 
 require (
-	golang.org/x/net v0.61.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect
 )

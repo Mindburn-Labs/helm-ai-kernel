@@ -2,7 +2,7 @@
 
 # Local HTTP first use
 
-From the current source checkout, use Go 1.26.11 and Python 3.10 or newer:
+From the current source checkout, use Go 1.26.12 and Python 3.10 or newer:
 
 ```bash
 make first-use

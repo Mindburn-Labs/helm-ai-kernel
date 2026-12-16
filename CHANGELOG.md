@@ -28,6 +28,16 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+### Security
+
+- The Go toolchain is 1.26.12 in `mise.toml`, `go.work`, every `go.mod`, the
+  build images and the workflows, and `golang.org/x/net` is bumped to `v0.64.0`
+  (with `golang.org/x/sys` `v0.50.0` and `golang.org/x/text` `v0.44.0`). Go
+  1.26.11 carries GO-2026-7049 and `net/http` + `golang.org/x/net` v0.61.0
+  carry GO-2026-7051 and GO-2026-7052, which `govulncheck` reports as
+  reachable. Every module now declares `go 1.26.12`, so consumers need Go
+  1.26.12 or newer.
+
 - The Helm chart serves model routes on the gateway's main mTLS listener without a worker or executor listener. `gateway.models.routesConfigMap` no longer requires an episode listener; provider keys still mount only in the gateway Pod, and every call is admitted against the caller's `model.inference` mandate and limits.
 
 ## [0.13.1]

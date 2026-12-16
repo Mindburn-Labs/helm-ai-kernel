@@ -1,6 +1,6 @@
 module github.com/Mindburn-Labs/helm-ai-kernel/tests/skills
 
-go 1.26.11
+go 1.26.12
 
 require github.com/Mindburn-Labs/helm-ai-kernel/core v0.0.0
 
@@ -14,8 +14,8 @@ require (
 	go.opentelemetry.io/otel/log v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 replace github.com/Mindburn-Labs/helm-ai-kernel/core => ../../core

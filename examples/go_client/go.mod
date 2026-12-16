@@ -1,6 +1,6 @@
 module github.com/Mindburn-Labs/helm-ai-kernel/examples/go_client
 
-go 1.26.11
+go 1.26.12
 
 require github.com/Mindburn-Labs/helm-ai-kernel/sdk/go v0.0.0
 

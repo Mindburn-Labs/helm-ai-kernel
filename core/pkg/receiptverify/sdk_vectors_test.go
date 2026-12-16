@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,6 +70,9 @@ func TestSDKReceiptMemberNamesMatchOwningParser(t *testing.T) {
 	} {
 		source, err := os.ReadFile(filepath.Join(sdkVectorRoot(), language.path))
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && isMirroredKernelCheckout(sdkVectorRoot()) {
+				t.Skipf("%s is omitted in mirrored enterprise checkout", language.path)
+			}
 			t.Fatal(err)
 		}
 		needle := string(expected)
@@ -112,4 +116,12 @@ func sdkVectorRoot() string {
 		return root
 	}
 	return "../../.."
+}
+
+func isMirroredKernelCheckout(root string) bool {
+	if os.Getenv("HELM_SDK_VECTOR_ROOT") != "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(root, "tools/helm-ai-kernel.lock"))
+	return err == nil
 }

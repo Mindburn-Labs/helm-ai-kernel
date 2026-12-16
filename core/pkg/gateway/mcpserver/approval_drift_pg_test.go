@@ -3,9 +3,14 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,15 +50,19 @@ func TestPostgresApprovedPullWritesFailClosedOnHeadAndArgumentDrift(t *testing.T
 				t.Fatalf("unapproved write has a permit or no approval digest: %+v", a1)
 			}
 
+			stepUp := func(key string) *admission.StepUp {
+				if tc.effectType != effectargs.GitHubPullRequestMerge {
+					return nil
+				}
+				return &admission.StepUp{Token: admission.Token{
+					Issuer: "https://control-plane.test", ID: "stepup-" + key,
+					Scope: "helm.gateway.stepup", ExpiresAt: time.Now().Add(time.Minute),
+				}, Method: "webauthn", Raw: "verified-stepup-" + key}
+			}
 			approve := func(a admission.Attempt, key string) {
 				t.Helper()
 				input := admission.DecideInput{AttemptID: a.ID, ApprovalDigest: a.ApprovalDigest, Reason: "approved exact request"}
-				if tc.effectType == effectargs.GitHubPullRequestMerge {
-					input.StepUp = &admission.StepUp{Token: admission.Token{
-						Issuer: "https://control-plane.test", ID: "stepup-" + key,
-						Scope: "helm.gateway.stepup", ExpiresAt: time.Now().Add(time.Minute),
-					}, Method: "webauthn", Raw: "verified-stepup-" + key}
-				}
+				input.StepUp = stepUp(key)
 				got, existing, err := e.svc.Approve(context.Background(), admission.Caller{
 					TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: cpActor,
 				}, admission.Token{Issuer: "https://control-plane.test", ID: "decide-" + key,
@@ -62,6 +71,27 @@ func TestPostgresApprovedPullWritesFailClosedOnHeadAndArgumentDrift(t *testing.T
 				if existing || got.State != "ADMITTED" || got.Permit == nil || !bytes.Equal(got.Permit.ArgumentDigest, a.ArgumentDigest) {
 					t.Fatalf("approval did not bind the exact request: %+v existing=%t", got, existing)
 				}
+			}
+			// Use a well-formed wrong digest and, for merge, otherwise-valid
+			// verified step-up. A failed precondition must be about the digest,
+			// not an unrelated missing proof, and must leave the ledger intact.
+			wrongDigest := sha256.Sum256([]byte("other reviewed request"))
+			if bytes.Equal(wrongDigest[:], a1.ApprovalDigest) {
+				t.Fatal("negative control unexpectedly matches the approval digest")
+			}
+			beforeStale := reassignmentLedgerSnapshot(t, e)
+			_, _, err := e.svc.Approve(context.Background(), admission.Caller{
+				TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: cpActor,
+			}, admission.Token{Issuer: "https://control-plane.test", ID: "decide-wrong-original-" + tc.name,
+				Scope: "helm.gateway.decide", ExpiresAt: time.Now().Add(time.Minute)}, admission.DecideInput{
+				AttemptID: a1.ID, ApprovalDigest: wrongDigest[:], Reason: "wrong pending digest",
+				StepUp: stepUp(tc.name + "-wrong-original"),
+			})
+			var wrongOriginal *admission.Error
+			if !errors.As(err, &wrongOriginal) || wrongOriginal.Code != admission.CodeFailedPrecondition ||
+				!strings.Contains(wrongOriginal.Message, "approval_digest") ||
+				!reflect.DeepEqual(beforeStale, reassignmentLedgerSnapshot(t, e)) || s.writeCount() != s.baseline {
+				t.Fatalf("wrong pending digest did not fail without mutation: %v", err)
 			}
 			approve(a1, tc.name+"-a1")
 			_, heldApproved := counterTotals(t, e)
@@ -106,24 +136,39 @@ func TestPostgresApprovedPullWritesFailClosedOnHeadAndArgumentDrift(t *testing.T
 			if a2.ID == a1.ID || bytes.Equal(a2.ArgumentDigest, a1.ArgumentDigest) || bytes.Equal(a2.ApprovalDigest, a1.ApprovalDigest) {
 				t.Fatal("changed arguments reused the approved attempt or either digest")
 			}
-			wrong := admission.DecideInput{AttemptID: a2.ID, ApprovalDigest: a1.ApprovalDigest, Reason: "stale decision"}
+			beforeStale = reassignmentLedgerSnapshot(t, e)
+			wrong := admission.DecideInput{AttemptID: a2.ID, ApprovalDigest: a1.ApprovalDigest, Reason: "stale decision",
+				StepUp: stepUp(tc.name + "-stale")}
 			_, _, err = e.svc.Approve(context.Background(), admission.Caller{
 				TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: cpActor,
 			}, admission.Token{Issuer: "https://control-plane.test", ID: "decide-stale-" + tc.name,
 				Scope: "helm.gateway.decide", ExpiresAt: time.Now().Add(time.Minute)}, wrong)
 			var refusal *admission.Error
-			if !errors.As(err, &refusal) || refusal.Code != admission.CodeFailedPrecondition || e.attempt(tenantA, a2.ID).State != "ESCALATED" {
+			if !errors.As(err, &refusal) || refusal.Code != admission.CodeFailedPrecondition ||
+				!strings.Contains(refusal.Message, "approval_digest") || e.attempt(tenantA, a2.ID).State != "ESCALATED" ||
+				!reflect.DeepEqual(beforeStale, reassignmentLedgerSnapshot(t, e)) {
 				t.Fatalf("stale approval changed the new attempt: refusal=%v attempt=%+v", err, e.attempt(tenantA, a2.ID))
 			}
 
 			effectArgs, err := json.Marshal(s.args["arguments"])
 			must(t, err)
-			adapter := githubadapter.New(githubadapter.WithBaseURL(fake.URL()))
+			// Count every HTTP request, including a read or a failed write.
+			// Applied-write counters alone cannot prove a permit mismatch
+			// stopped before provider I/O.
+			var providerCalls atomic.Int32
+			trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				providerCalls.Add(1)
+				http.Error(w, "unexpected provider call", http.StatusInternalServerError)
+			}))
+			t.Cleanup(trap.Close)
+			adapter := githubadapter.New(githubadapter.WithBaseURL(trap.URL))
+			wrongPermit := sha256.Sum256([]byte("different argument bytes"))
 			badPermit := adapter.Dispatch(context.Background(), approvalDriftToken(fake.Token()), adapters.Effect{
 				EffectType: tc.effectType, Target: repoA, Arguments: effectArgs,
-			}, []byte("not the argument digest"))
-			if badPermit.Status != adapters.DispatchNotSent || badPermit.Reason != contracts.ReasonPermitArgumentMismatch || s.writeCount() != s.baseline {
-				t.Fatalf("wrong permit reached provider or was not refused: %+v writes=%d", badPermit, s.writeCount())
+			}, wrongPermit[:])
+			if badPermit.Status != adapters.DispatchNotSent || badPermit.Reason != contracts.ReasonPermitArgumentMismatch ||
+				providerCalls.Load() != 0 || s.writeCount() != s.baseline {
+				t.Fatalf("wrong permit reached provider or was not refused: %+v calls=%d writes=%d", badPermit, providerCalls.Load(), s.writeCount())
 			}
 			approve(a2, tc.name+"-a2")
 			if s.writeCount() != s.baseline {

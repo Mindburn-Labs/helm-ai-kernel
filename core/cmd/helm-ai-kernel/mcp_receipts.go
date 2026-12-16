@@ -12,18 +12,21 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	helmauth "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	helmcrypto "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/crypto"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/executor"
 	mcppkg "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/mcp"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/pgdsn"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/postgresmigration"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/prg"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store"
 )
 
-// localMCPRuntime owns only the standalone listener's local receipt database
-// and stop-fence handle. It does not implement the Postgres gateway ledger.
+// localMCPRuntime owns the standalone listener's configured receipt database
+// and stop-fence handle. DATABASE_URL selects the same ledger as serve.
 type localMCPRuntime struct {
 	catalog   *mcppkg.ToolCatalog
 	executor  mcppkg.GovernedExecutor
@@ -39,6 +42,9 @@ func (r *localMCPRuntime) Close() error {
 }
 
 func openLocalMCPRuntime(dataDir string, graph *prg.Graph) (_ *localMCPRuntime, err error) {
+	if strings.TrimSpace(os.Getenv("HELM_MIGRATION_DATABASE_URL")) != "" {
+		return nil, errors.New("HELM_MIGRATION_DATABASE_URL must not be present in the MCP serving process; run `helm-ai-kernel migrate` with that credential")
+	}
 	dataDir = normalizedDataDir(dataDir)
 	if err := preflightMCPReceiptKeyFiles(dataDir); err != nil {
 		return nil, err
@@ -54,9 +60,9 @@ func openLocalMCPRuntime(dataDir string, graph *prg.Graph) (_ *localMCPRuntime, 
 	if err != nil {
 		return nil, err
 	}
-	db, err := sql.Open("sqlite", filepath.Join(dataDir, "helm.db"))
+	db, receipts, err := openMCPReceiptStore(context.Background(), dataDir)
 	if err != nil {
-		return nil, fmt.Errorf("open local MCP receipt database: %w", err)
+		return nil, err
 	}
 	runtime := &localMCPRuntime{db: db}
 	defer func() {
@@ -64,15 +70,6 @@ func openLocalMCPRuntime(dataDir string, graph *prg.Graph) (_ *localMCPRuntime, 
 			_ = runtime.Close()
 		}
 	}()
-	receipts, err := store.NewSQLiteReceiptStore(db)
-	if err != nil {
-		return nil, fmt.Errorf("initialize local MCP receipts: %w", err)
-	}
-	// Admission must reach stable local storage before the tool handler runs.
-	// SQLiteReceiptStore selects one connection; FULL synchronizes WAL commits.
-	if _, err = db.Exec("PRAGMA synchronous=FULL"); err != nil {
-		return nil, fmt.Errorf("configure durable local MCP receipts: %w", err)
-	}
 	runtime.fence, err = openStandaloneEmergencyStopFence(context.Background(), dataDir)
 	if err != nil {
 		return nil, err
@@ -93,6 +90,55 @@ func openLocalMCPRuntime(dataDir string, graph *prg.Graph) (_ *localMCPRuntime, 
 		return nil, err
 	}
 	return runtime, nil
+}
+
+// The configured Postgres ledger is authoritative. A connection, schema or
+// runtime-role failure must stop startup, never select local storage instead.
+// The migration command owns DDL; serving only validates the existing schema.
+func openMCPReceiptStore(ctx context.Context, dataDir string) (_ *sql.DB, _ store.ReceiptStore, err error) {
+	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
+		if err := validateRuntimePostgresURL(dbURL); err != nil {
+			return nil, nil, fmt.Errorf("invalid postgres DATABASE_URL: %w", err)
+		}
+		utcURL, err := pgdsn.WithUTCTimeZone(dbURL)
+		if err != nil {
+			return nil, nil, fmt.Errorf("invalid postgres DATABASE_URL: %w", err)
+		}
+		db, err := sql.Open("postgres", utcURL)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open MCP receipt database: %w", err)
+		}
+		configurePostgresPool(db)
+		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			_ = db.Close()
+			return nil, nil, fmt.Errorf("reach MCP receipt database: %w", err)
+		}
+		if err := postgresmigration.ValidateRuntime(ctx, db, postgresmigration.RuntimeOptions{EmergencyStops: emergencyStopFenceEnabled()}); err != nil {
+			_ = db.Close()
+			return nil, nil, fmt.Errorf("validate MCP postgres runtime schema: %w", err)
+		}
+		return db, store.NewPostgresReceiptStore(db), nil
+	}
+	db, err := sql.Open("sqlite", filepath.Join(dataDir, "helm.db"))
+	if err != nil {
+		return nil, nil, fmt.Errorf("open local MCP receipt database: %w", err)
+	}
+	defer func() {
+		if err != nil {
+			_ = db.Close()
+		}
+	}()
+	receipts, err := store.NewSQLiteReceiptStore(db)
+	if err != nil {
+		return nil, nil, fmt.Errorf("initialize local MCP receipts: %w", err)
+	}
+	// SQLiteReceiptStore selects one connection; FULL synchronizes WAL commits.
+	if _, err = db.ExecContext(ctx, "PRAGMA synchronous=FULL"); err != nil {
+		return nil, nil, fmt.Errorf("configure durable local MCP receipts: %w", err)
+	}
+	return db, receipts, nil
 }
 
 // Inspect before invoking the shared generator: it writes a new public key

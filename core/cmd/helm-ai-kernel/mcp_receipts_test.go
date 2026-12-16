@@ -172,6 +172,33 @@ func TestMCPReceiptPersistenceFailurePreventsDispatch(t *testing.T) {
 	}
 }
 
+func TestMCPConfiguredPostgresNeverFallsBackToSQLite(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://unused@127.0.0.1/unused?sslmode=disable")
+	t.Setenv(kernelPostgresInsecureEnv, "")
+	t.Setenv(emergencyStopFenceEnabledEnv, "0")
+	dataDir := t.TempDir()
+	runtime, err := openLocalMCPRuntime(dataDir, mcpReceiptTestPolicy(t, "file_write"))
+	if runtime != nil {
+		defer runtime.Close()
+	}
+	require.ErrorContains(t, err, "insecure sslmode")
+	_, err = os.Stat(filepath.Join(dataDir, "helm.db"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
+func TestMCPRejectsMigrationCredentials(t *testing.T) {
+	t.Setenv("HELM_MIGRATION_DATABASE_URL", "postgres://owner@127.0.0.1/unused?sslmode=require")
+	dataDir := t.TempDir()
+	runtime, err := openLocalMCPRuntime(dataDir, mcpReceiptTestPolicy(t, "file_read"))
+	if runtime != nil {
+		defer runtime.Close()
+	}
+	require.ErrorContains(t, err, "must not be present")
+	entries, err := os.ReadDir(dataDir)
+	require.NoError(t, err)
+	require.Empty(t, entries)
+}
+
 func TestMCPHTTPReceiptsPreserveCredentialTenantAuthority(t *testing.T) {
 	t.Setenv(runtimeTenantIDEnv, "http-receipt-tenant")
 	t.Setenv("MINDBURN_HELM_API_KEY", "receipt-test-key")

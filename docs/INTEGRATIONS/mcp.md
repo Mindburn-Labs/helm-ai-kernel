@@ -23,8 +23,14 @@ store, or export the receipt blocks dispatch. Protocol, authentication, and
 argument-validation errors that occur before a policy decision do not issue a
 decision receipt.
 
-`--data-dir` selects the local SQLite database (`helm.db`), persistent signing
-key (`root.key`), public trust anchor (`root.pub`), and portable receipt exports.
+`DATABASE_URL` selects the same Postgres ledger used by `serve`, including its
+runtime-role, migration and tenant-isolation checks. Run the separate migration
+command before serving; MCP refuses migration credentials and never falls back
+to SQLite if the configured ledger fails. Without `DATABASE_URL`, Lite Mode
+uses `<data-dir>/helm.db` with synchronized commits.
+
+`--data-dir` selects the persistent signing key (`root.key`), public trust anchor
+(`root.pub`), and portable receipt exports in either mode.
 Each governed response's `receipt_id` identifies its persisted decision receipt.
 The corresponding JSON is at
 `<data-dir>/receipts/evaluate/<receipt_id>/<receipt_id>.json`.
@@ -45,9 +51,9 @@ Stdio takes this scope from trusted process configuration. HTTP binds validated
 credentials to this configured tenant and rejects a conflicting tenant header
 or signed OAuth tenant claim. Client arguments cannot select receipt scope.
 
-This is bounded local storage. Postgres ledger integration, isolated signing-key
-custody, and an upstream MCP proxy remain separate requirements. Back up the
-SQLite database and retain the public trust anchor with the evidence you need.
+Back up the selected database and retain the public trust anchor with the
+evidence you need. Isolated signing-key custody, an upstream MCP proxy and
+transactional external-effect reconciliation remain separate requirements.
 
 ## Generate A Wrapper Profile
 

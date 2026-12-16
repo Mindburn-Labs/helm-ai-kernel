@@ -79,7 +79,7 @@ func TestPostgresMergeApprovalDispatchInterleavings(t *testing.T) {
 	fake := githubfake.NewFakeGitHubFor(t, "Mindburn-Labs", "example")
 	fake.SetMergeMode("merged")
 	adapter := githubadapter.New(githubadapter.WithBaseURL(fake.URL()))
-	svc, err := New(f.runtime, Config{Adapters: []adapters.Adapter{adapter}, Credentials: mergeRaceCredential(fake.Token())})
+	svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, Adapters: []adapters.Adapter{adapter}, Credentials: mergeRaceCredential(fake.Token())})
 	must(t, err)
 	ctx := context.Background()
 

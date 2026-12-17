@@ -333,8 +333,14 @@ func TestPostgresSignedPushDeliveryDedupAndEventsEnrichment(t *testing.T) {
 	if newCount != 1 || f.count("gateway_activity_observations") != 1 || f.count("gateway_activity_evidence") != 1 {
 		t.Fatalf("parallel delivery new=%d", newCount)
 	}
+	// The same signed notification arriving again after the parallel batch
+	// must not create another fact or evidence row.
+	_, was, err := f.svc.IngestSignedPush(ctx, f.scope, "push", "delivery-one", signature, raw, secret)
+	if err != nil || !was || f.count("gateway_activity_observations") != 1 || f.count("gateway_activity_evidence") != 1 {
+		t.Fatalf("sequential delivery replay: existing=%v, err=%v", was, err)
+	}
 	badRaw, badSig := signedPush(shaB, shaC, "delivery-one")
-	_, _, err := f.svc.IngestSignedPush(ctx, f.scope, "push", "delivery-one", badSig, badRaw, secret)
+	_, _, err = f.svc.IngestSignedPush(ctx, f.scope, "push", "delivery-one", badSig, badRaw, secret)
 	if !errors.Is(err, ErrDeliveryConflict) {
 		t.Fatalf("reused delivery with changed fact: %v", err)
 	}
@@ -369,7 +375,7 @@ func TestPostgresSignedPushDeliveryDedupAndEventsEnrichment(t *testing.T) {
 		t.Fatalf("repeat event: %d, %v", matched, err)
 	}
 	raw2, sig2 := signedPush(shaB, shaC, "delivery-two")
-	_, was, err := f.svc.IngestSignedPush(ctx, f.scope, "push", "delivery-two", sig2, raw2, secret)
+	_, was, err = f.svc.IngestSignedPush(ctx, f.scope, "push", "delivery-two", sig2, raw2, secret)
 	if err != nil || was {
 		t.Fatalf("distinct fact: existing=%v, err=%v", was, err)
 	}

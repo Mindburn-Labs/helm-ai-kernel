@@ -42,8 +42,10 @@ helm-ai-kernel#859, and not self-attested EvidencePack verification.
 
 Evaluate persist writes a copyable JSON file under
 `<data-dir>/receipts/evaluate/<receipt_id>/` plus `expected-ed25519.pub`.
-Exit 0 only when integrity and signer trust both hold against the
-caller-supplied key:
+Exit 0 only when the signature verifies under the caller-supplied key and
+does not contradict a key the file carries. The command also takes a chain, as
+a JSON array or a `{"receipts": [...]}` bundle, and then checks that the
+receipts link without a gap:
 
 ```bash
 helm-ai-kernel verify receipt \
@@ -51,10 +53,10 @@ helm-ai-kernel verify receipt \
   --trusted-public-key-file <expected-ed25519.pub>
 ```
 
-A public key embedded in the receipt is not enough. Integrity is the
-signature over the receipt's 13 signed members: the report names them as
-`signed_members` and the file's other members as `unsigned_members`, which no
-signature covers.
+A public key embedded in the receipt is not enough, and a receipt without one
+is not altered for that reason. Integrity is the signature over the receipt's
+13 signed members: the report names them as `signed_members` and the file's
+other members as `unsigned_members`, which no signature covers.
 `workstation verify-decision` is the hook `wpd_` path. Do not use
 `--allow-self-attested` as this path. Hop fixtures are labeled DENY / no
 permit.

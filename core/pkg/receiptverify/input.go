@@ -70,7 +70,7 @@ func (input rawReceiptInput) bundle(anyProfile bool) (Bundle, error) {
 // ParseReceipt parses a document that must be exactly one receipt object,
 // under the rules ParseBundle applies to each receipt. It is the parser for a
 // caller that holds one receipt per document (a file of an evidence bundle, a
-// request body, verify receipt) and decodes it into contracts.Receipt: one
+// request body) and decodes it into contracts.Receipt: one
 // rule then decides what a receipt document is, whichever verifier reads it.
 //
 // An array, a bundle (an object with a "receipts" member) and an object with

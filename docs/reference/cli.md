@@ -123,11 +123,42 @@ Workstation verification exits successfully only when receipt integrity and
 the signer trust anchor both verify. A signature that validates against the
 key embedded in a receipt is not, by itself, proof of an expected signer.
 
-`verify receipt` is Foundation/offline verify for a Kernel `receipt.v5`
-evaluate file. Exit 0 only when integrity and the caller-supplied
-`--trusted-public-key-file` both hold. It is not AI OS live, not
-helm-ai-kernel#859, not `--allow-self-attested`, and not
-`workstation verify-decision`. Hop fixtures are DENY / no permit.
+`verify receipt` is Foundation/offline verify for Kernel `receipt.v5` files.
+`--receipt` takes one receipt, a JSON array of receipts in causal order, or a
+`{"receipts": [...]}` bundle. It is not AI OS live, not helm-ai-kernel#859,
+not `--allow-self-attested`, and not `workstation verify-decision`. Hop
+fixtures are DENY / no permit.
+
+The first line of the text output, and `outcome` with `--json`, is one of:
+
+| Outcome | Exit | Meaning |
+| --- | --- | --- |
+| `ADMISSIBLE` | 0 | Every signature verifies under `--trusted-public-key-file` and no other check failed. For two or more receipts that includes closure: each signed `prev_hash` matches the receipt before it. |
+| `UNVERIFIED` | 1 | A signature does not verify under the supplied key, and nothing in the file shows a change. A permit or gateway binding that fails its check is also reported here. |
+| `TAMPERED` | 1 | A signature does not match the key the file itself carries. |
+| `BROKEN_CHAIN` | 1 | Every signature verifies under the supplied key, but a receipt is missing, repeated, out of order or altered outside its signed members. The text output prints `BROKEN CHAIN`. |
+
+A file that cannot be read or parsed, that holds no receipts, or that holds a
+receipt without `signature_version` exits 1 with an error and no report. Bad
+or missing flags exit 2.
+
+The key the file carries is the receipt's `public_key_set`, or else the
+`public_key_hex` of the bundle around it. It is never a trust root. It only
+tells an altered file from one signed by another key: a file that carries no
+key and fails under yours is `UNVERIFIED`, whether it was altered or not.
+
+With `--json`, `integrity_valid` is the signature checked under the key the
+file carries. It is also `false` when the file carries no key, so read
+`integrity_status` with it: `valid`, `invalid` or `not_checked`.
+`signer_trusted` is the same signature under your key. `checks` lists every
+check with its status and detail, closure included. A chain report lists its
+receipts under `receipts` and has no `receipt_id`, `decision_id`, `verdict` or
+`reason_code` of its own.
+
+Closure covers the receipts in the file. It does not show whether receipts
+before the first or after the last were left out. For more than one trusted
+key, binding documents in separate files or legacy receipts, use
+[`receipt_verify`](../VERIFICATION.md#verify-a-receipt-chain-offline).
 
 ## EvidencePack Verification And Tape Replay
 

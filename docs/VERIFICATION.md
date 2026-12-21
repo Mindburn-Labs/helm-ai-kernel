@@ -37,8 +37,9 @@ helm-ai-kernel receipts status --format json
 helm-ai-kernel receipts list --format json
 ```
 
-For a Kernel evaluate `receipt.v5` file copied off-box (Foundation/offline
-verify, not AI OS live, not #859, not self-attested EvidencePack):
+For a Kernel evaluate `receipt.v5` file copied off-box, or a chain of them as
+a JSON array or a `{"receipts": [...]}` bundle (Foundation/offline verify, not
+AI OS live, not #859, not self-attested EvidencePack):
 
 ```bash
 helm-ai-kernel verify receipt \
@@ -46,14 +47,20 @@ helm-ai-kernel verify receipt \
   --trusted-public-key-file <expected-ed25519.pub>
 ```
 
-Exit 0 only when integrity and signer trust both hold against the
-caller-supplied key. Hop fixtures are labeled DENY / no permit.
+Exit 0 means `ADMISSIBLE`: every signature verifies under the caller-supplied
+key, none contradicts the key the file carries, and the receipts of a chain
+link without a gap. A receipt need not carry a key of its own. If it does not
+and its signature fails under your key, the answer is `UNVERIFIED`;
+`TAMPERED` needs a key in the file that its signature does not match. The
+[CLI reference](reference/cli.md#receipts) lists every outcome. Hop fixtures
+are labeled DENY / no permit.
 
 Integrity here is the `receipt.v5` signature over its 13 signed members, not
 the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
-`unsigned_members`: no signature covers them, and rewriting them changes
-neither `integrity_valid` nor the exit status. The file is read by the parser
+`unsigned_members`: no signature covers them, and rewriting them in a single
+receipt changes neither `integrity_valid` nor the exit status. In a chain, the
+next receipt's signed `prev_hash` pins most of them. The file is read by the parser
 `receipt_verify` uses, so the rules under
 [Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
 

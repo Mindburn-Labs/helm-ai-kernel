@@ -118,26 +118,26 @@ type HarnessTraceRef struct {
 // EUAIActEvidenceProfile captures the evidence refs needed to verify EU AI Act
 // posture without making legal conclusions inside the pack.
 type EUAIActEvidenceProfile struct {
-	ProfileID                           string            `json:"profile_id,omitempty"`
-	RoleMap                             EUAIActRoleMap    `json:"role_map,omitempty"`
-	RiskCategory                        string            `json:"risk_category,omitempty"`
-	RelevantArticles                    []string          `json:"relevant_articles,omitempty"`
-	HighRiskReasons                     []string          `json:"high_risk_reasons,omitempty"`
-	ProviderOrDeployerRole              string            `json:"provider_or_deployer_role,omitempty"`
-	TechnicalDocumentationRefs          []string          `json:"technical_documentation_refs,omitempty"`
-	RiskManagementRefs                  []string          `json:"risk_management_refs,omitempty"`
-	DataGovernanceRefs                  []string          `json:"data_governance_refs,omitempty"`
-	LogRecordRefs                       []string          `json:"log_record_refs,omitempty"`
-	TransparencyNoticeRefs              []string          `json:"transparency_notice_refs,omitempty"`
-	HumanOversightRefs                  []string          `json:"human_oversight_refs,omitempty"`
-	AccuracyRobustnessCybersecurityRefs []string          `json:"accuracy_robustness_cybersecurity_refs,omitempty"`
-	FRIARefs                            []string          `json:"fria_refs,omitempty"`
-	AffectedPersonNoticeRefs            []string          `json:"affected_person_notice_refs,omitempty"`
-	RegistrationRefs                    []string          `json:"registration_refs,omitempty"`
-	IncidentRefs                        []string          `json:"incident_refs,omitempty"`
-	CorrectiveActionRefs                []string          `json:"corrective_action_refs,omitempty"`
-	RedactionProfile                    string            `json:"redaction_profile,omitempty"`
-	RetentionProfile                    string            `json:"retention_profile,omitempty"`
+	ProfileID                           string                        `json:"profile_id,omitempty"`
+	RoleMap                             EUAIActRoleMap                `json:"role_map,omitempty"`
+	RiskCategory                        string                        `json:"risk_category,omitempty"`
+	RelevantArticles                    []string                      `json:"relevant_articles,omitempty"`
+	HighRiskReasons                     []string                      `json:"high_risk_reasons,omitempty"`
+	ProviderOrDeployerRole              string                        `json:"provider_or_deployer_role,omitempty"`
+	TechnicalDocumentationRefs          []string                      `json:"technical_documentation_refs,omitempty"`
+	RiskManagementRefs                  []string                      `json:"risk_management_refs,omitempty"`
+	DataGovernanceRefs                  []string                      `json:"data_governance_refs,omitempty"`
+	LogRecordRefs                       []string                      `json:"log_record_refs,omitempty"`
+	TransparencyNoticeRefs              []string                      `json:"transparency_notice_refs,omitempty"`
+	HumanOversightRefs                  []string                      `json:"human_oversight_refs,omitempty"`
+	AccuracyRobustnessCybersecurityRefs []string                      `json:"accuracy_robustness_cybersecurity_refs,omitempty"`
+	FRIARefs                            []string                      `json:"fria_refs,omitempty"`
+	AffectedPersonNoticeRefs            []string                      `json:"affected_person_notice_refs,omitempty"`
+	RegistrationRefs                    []string                      `json:"registration_refs,omitempty"`
+	IncidentRefs                        []string                      `json:"incident_refs,omitempty"`
+	CorrectiveActionRefs                []string                      `json:"corrective_action_refs,omitempty"`
+	RedactionProfile                    string                        `json:"redaction_profile,omitempty"`
+	RetentionProfile                    string                        `json:"retention_profile,omitempty"`
 	TimelineStatus                      string                        `json:"timeline_status,omitempty"`
 	RedactionMetadata                   map[string]string             `json:"redaction_metadata,omitempty"`
 	RecordKeeping                       *EUAIActRecordKeepingEvidence `json:"record_keeping,omitempty"`

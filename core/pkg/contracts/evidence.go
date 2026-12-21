@@ -138,8 +138,32 @@ type EUAIActEvidenceProfile struct {
 	CorrectiveActionRefs                []string          `json:"corrective_action_refs,omitempty"`
 	RedactionProfile                    string            `json:"redaction_profile,omitempty"`
 	RetentionProfile                    string            `json:"retention_profile,omitempty"`
-	TimelineStatus                      string            `json:"timeline_status,omitempty"`
-	RedactionMetadata                   map[string]string `json:"redaction_metadata,omitempty"`
+	TimelineStatus                      string                        `json:"timeline_status,omitempty"`
+	RedactionMetadata                   map[string]string             `json:"redaction_metadata,omitempty"`
+	RecordKeeping                       *EUAIActRecordKeepingEvidence `json:"record_keeping,omitempty"`
+	DeployerGuardrails                  *EUAIActDeployerGuardrails    `json:"deployer_guardrails,omitempty"`
+}
+
+// EUAIActRecordKeepingEvidence captures Article 12 automatic, tamper-evident
+// record-keeping metadata for offline verification.
+type EUAIActRecordKeepingEvidence struct {
+	AutomaticLoggingEnabled bool     `json:"automatic_logging_enabled"`
+	TamperEvidentChainRef   string   `json:"tamper_evident_chain_ref,omitempty"`
+	RetentionPeriod         string   `json:"retention_period,omitempty"`
+	EventCoverage           []string `json:"event_coverage,omitempty"`
+}
+
+// EUAIActDeployerGuardrails captures Article 26 deployer runtime safeguard
+// posture: observation-bound external checks (NOCA pattern), destructive-command
+// guardrails (gstack pattern), and spend/token budget caps (TokenEconomizer pattern).
+type EUAIActDeployerGuardrails struct {
+	ObservationBoundChecks         bool     `json:"observation_bound_checks"`
+	ObservationBindingRefs         []string `json:"observation_binding_refs,omitempty"`
+	DestructiveCommandGuardEnabled bool     `json:"destructive_command_guard_enabled"`
+	DestructiveCommandPolicyRefs   []string `json:"destructive_command_policy_refs,omitempty"`
+	SpendCapCents                  int64    `json:"spend_cap_cents,omitempty"`
+	TokenBudgetLimit               int64    `json:"token_budget_limit,omitempty"`
+	BudgetPolicyRefs               []string `json:"budget_policy_refs,omitempty"`
 }
 
 // EUAIActRoleMap records who acts in each regulatory role for this pack.

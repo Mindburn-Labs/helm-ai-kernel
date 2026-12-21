@@ -174,10 +174,12 @@ func TestCanonicalEUAIActMappingPackContract(t *testing.T) {
 	if len(pack.Programs) == 0 {
 		t.Fatal("v2 mapping must contain at least one program")
 	}
+	seenPrograms := make(map[string]bool, len(pack.Programs))
 	for _, program := range pack.Programs {
 		if strings.TrimSpace(program.ProgramID) == "" || len(program.Controls) == 0 || len(program.CandidatePolicyMappings) == 0 {
 			t.Fatalf("program must contain identity, controls, and candidate mappings: %+v", program)
 		}
+		seenPrograms[program.ProgramID] = true
 		if len(program.PolicyRules) != 0 {
 			t.Fatalf("program %q must not misrepresent candidate mappings as policy_rules", program.ProgramID)
 		}
@@ -190,6 +192,11 @@ func TestCanonicalEUAIActMappingPackContract(t *testing.T) {
 			if mapping.CandidateOutcome == "" || mapping.CandidateCondition == "" || mapping.Rationale == "" {
 				t.Fatalf("program %q has an empty candidate mapping: %+v", program.ProgramID, mapping)
 			}
+		}
+	}
+	for _, wantProgram := range []string{"prog-record-keeping", "prog-deployer-oversight-guardrails"} {
+		if !seenPrograms[wantProgram] {
+			t.Fatalf("v2 mapping must include program %q", wantProgram)
 		}
 	}
 

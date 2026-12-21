@@ -63,6 +63,38 @@
       "candidate_policy_mappings": [
         { "candidate_outcome": "DENY", "candidate_condition": "aibom_missing == true", "rationale": "Possible technical-documentation mapping; not compiled or enforced by this pack." }
       ]
+    },
+    {
+      "program_id": "prog-record-keeping",
+      "label": "Automatic Record-Keeping & Tamper-Evident Logging (Art. 12)",
+      "status": "active",
+      "controls": [
+        { "control_id": "Art.12(1)", "description": "Automatic recording of events (logs) over the lifetime of the high-risk AI system", "mapping_status": "MAPPED" },
+        { "control_id": "Art.12(2)", "description": "Logging capabilities enabling traceability of functioning, risk situations, and substantial modifications", "mapping_status": "MAPPED" },
+        { "control_id": "Art.12(3)", "description": "Tamper-evident recording of operation periods, reference databases, input data, and human verification identities", "mapping_status": "MAPPED" }
+      ],
+      "candidate_policy_mappings": [
+        { "candidate_outcome": "AUDIT", "candidate_condition": "tamper_evident_log_sink_ready == true AND receipt_chain_linked == true", "rationale": "Possible record-keeping mapping for Article 12 automatic tamper-evident event logging; not compiled or enforced by this pack." },
+        { "candidate_outcome": "DENY", "candidate_condition": "tamper_evident_log_sink_ready == false", "rationale": "Possible fail-closed mapping when tamper-evident logging is unavailable; not compiled or enforced by this pack." }
+      ]
+    },
+    {
+      "program_id": "prog-deployer-oversight-guardrails",
+      "label": "Deployer Oversight & Runtime Guardrails (Art. 26)",
+      "status": "active",
+      "controls": [
+        { "control_id": "Art.26(1)", "description": "Use high-risk AI systems in accordance with instructions for use and declared runtime boundaries", "mapping_status": "MAPPED" },
+        { "control_id": "Art.26(2)", "description": "Assign human oversight to natural persons with competence, training, and authority to intervene", "mapping_status": "MAPPED" },
+        { "control_id": "Art.26(4)", "description": "Ensure input data relevance and enforce observation-bound action checks before external effects", "mapping_status": "MAPPED" },
+        { "control_id": "Art.26(5)", "description": "Monitor operation, block destructive commands without approval, enforce spend and token budget caps, and suspend use on risk", "mapping_status": "MAPPED" },
+        { "control_id": "Art.26(6)", "description": "Retain automatically generated logs under deployer control for the applicable retention period", "mapping_status": "MAPPED" }
+      ],
+      "candidate_policy_mappings": [
+        { "candidate_outcome": "DENY", "candidate_condition": "observation_binding_verified == false AND effect_scope == EXTERNAL", "rationale": "Possible observation-bound external safeguard mapping (NOCA pattern) for Article 26(4); not compiled or enforced by this pack." },
+        { "candidate_outcome": "DENY", "candidate_condition": "destructive_command_detected == true AND approval_grant_valid == false", "rationale": "Possible destructive-command guardrail mapping (gstack pattern) for Article 26(5); not compiled or enforced by this pack." },
+        { "candidate_outcome": "DENY", "candidate_condition": "session_spend_cents > budget_cap_cents OR token_budget_exceeded == true", "rationale": "Possible spend and token budget-cap guardrail mapping (TokenEconomizer pattern) for Article 26(5); not compiled or enforced by this pack." },
+        { "candidate_outcome": "ESCALATE", "candidate_condition": "deployer_oversight_assigned == false OR log_retention_verified == false", "rationale": "Possible deployer oversight and log-retention escalation mapping for Article 26(2) and 26(6); not compiled or enforced by this pack." }
+      ]
     }
   ],
   "applicability_dates": {
@@ -94,6 +126,10 @@
     "proofgraph_reference": "MAPPED",
     "evidence_pack": "MAPPED",
     "audit_chain": "MAPPED",
+    "tamper_evident_log_record": "MAPPED",
+    "observation_binding_record": "MAPPED",
+    "destructive_command_guard_record": "MAPPED",
+    "spend_budget_cap_record": "MAPPED",
     "ai_bom": "MAPPED",
     "oauth_resource_binding": "MAPPED",
     "tool_scope_record": "MAPPED",

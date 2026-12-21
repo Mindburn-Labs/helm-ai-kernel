@@ -24,11 +24,11 @@ import (
 // bundle.
 //
 // Exit 0 only when every signature verifies under the caller-supplied Ed25519
-// public key, no signature contradicts the key the file carries, and no other
-// check fails: for two or more receipts that includes closure, the signed
-// prev_hash links between them. A key carried inside the file is not a trust
-// root, and a file that carries none is not altered for that reason; see
-// decideReceiptOutcome.
+// public key, no signature contradicts the key the file carries for that
+// receipt, and no other check fails: for two or more receipts that includes
+// closure, the signed prev_hash links between them. A key carried inside the
+// file is not a trust root, and a file that carries none is not altered for
+// that reason; see decideReceiptOutcome.
 //
 // The signature covers 13 members, not the file. The report echoes only
 // members inside that envelope, lists them as signed_members, and lists the
@@ -56,12 +56,20 @@ func runVerifyReceiptCmd(args []string, stdout, stderr io.Writer) int {
 	if jsonOutput {
 		errFormat = cliui.FormatJSON
 	}
-	if receiptPath == "" && cmd.NArg() == 1 {
-		receiptPath = cmd.Arg(0)
+	extra := cmd.Args()
+	if receiptPath == "" && len(extra) == 1 {
+		receiptPath, extra = extra[0], nil
 	}
 	if strings.TrimSpace(receiptPath) == "" || strings.TrimSpace(trustedPublicKeyFile) == "" {
 		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("verify receipt", "--receipt and --trusted-public-key-file are required").
 			WithHint("this is Foundation/offline receipt.v5 verify, not EvidencePack and not workstation verify-decision"), errFormat)
+	}
+
+	// "--receipt dir/*.json" expands to one receipt file and leftover paths.
+	// Checking the first and ignoring the others would read as a pass for all.
+	if len(extra) > 0 {
+		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("verify receipt", "unexpected argument %q", extra[0]).
+			WithHint("--receipt takes one file; put several receipts in one JSON array, in causal order"), errFormat)
 	}
 
 	raw, err := os.ReadFile(receiptPath)
@@ -74,11 +82,11 @@ func runVerifyReceiptCmd(args []string, stdout, stderr io.Writer) int {
 	// skipped the receipt.v5 member checks and was still decoded as receipt.v5.
 	bundle, err := receiptverify.ParseBundle(raw)
 	if err != nil {
-		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "verify receipt", "parse receipt"), errFormat)
+		return refuseReceiptFile(stderr, err, errFormat)
 	}
 	file, err := readReceiptFileMembers(raw, len(bundle.Receipts))
 	if err != nil {
-		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "verify receipt", "parse receipt"), errFormat)
+		return refuseReceiptFile(stderr, err, errFormat)
 	}
 	for i, receipt := range bundle.Receipts {
 		if receipt.SignatureVersion == contracts.ReceiptSignatureV5 {
@@ -112,6 +120,16 @@ func runVerifyReceiptCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+// refuseReceiptFile reports a file that did not parse. The parser's reason can
+// quote the file, member names included, so the text form is escaped: a raw
+// one could clear the terminal and print an ADMISSIBLE line of its own.
+func refuseReceiptFile(stderr io.Writer, err error, format cliui.Format) int {
+	if !format.IsJSON() {
+		err = errors.New(textSafe(err.Error()))
+	}
+	return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "verify receipt", "parse receipt"), format)
+}
+
 // receiptFileMembers names the members of a receipt file that no signature
 // covers, beside the shape of the file.
 type receiptFileMembers struct {
@@ -132,8 +150,11 @@ type receiptFileMembers struct {
 // other receipts than the ones checked.
 func readReceiptFileMembers(raw []byte, want int) (receiptFileMembers, error) {
 	file := receiptFileMembers{chain: true, unsignedOuter: []string{}}
+	// ParseBundle trims with the same call, which takes more than JSON's own
+	// whitespace.
+	raw = bytes.TrimSpace(raw)
 	var documents []json.RawMessage
-	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("[")) {
+	if bytes.HasPrefix(raw, []byte("[")) {
 		if err := json.Unmarshal(raw, &documents); err != nil {
 			return receiptFileMembers{}, err
 		}

@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,13 +54,18 @@ type verifyReceiptRun struct {
 }
 
 // verifyReceiptDocument runs the command on document in both output forms and
-// requires them to agree on the exit code and the outcome.
+// requires them to agree on the exit code.
 func verifyReceiptDocument(t *testing.T, document any, keyHex string) verifyReceiptRun {
 	t.Helper()
 	raw, err := json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return verifyReceiptBytes(t, raw, keyHex)
+}
+
+func verifyReceiptBytes(t *testing.T, raw []byte, keyHex string) verifyReceiptRun {
+	t.Helper()
 	dir := t.TempDir()
 	receiptPath, keyPath := filepath.Join(dir, "receipt.json"), filepath.Join(dir, "key.pub")
 	if err := os.WriteFile(receiptPath, raw, 0o600); err != nil {
@@ -199,7 +205,7 @@ func TestVerifyReceiptCLIOwnKeyMismatchIsTampered(t *testing.T) {
 			if replaced.report["integrity_status"] != "invalid" || replaced.report["signer_trusted"] != true {
 				t.Fatalf("json report = %#v", replaced.report)
 			}
-			if !strings.Contains(replaced.text, "does verify under the supplied key") {
+			if !strings.Contains(replaced.text, "does verify under the supplied key") || strings.Contains(replaced.text, "does not match its own signature") || strings.Contains(replaced.text, "(unverified") {
 				t.Fatalf("the report must say the key in the file is the part that is wrong:\n%s", replaced.text)
 			}
 		})
@@ -224,6 +230,11 @@ func TestVerifyReceiptCLIAcceptsAChain(t *testing.T) {
 			run.requireOutcome(t, 0, "ADMISSIBLE")
 			if run.checks["closure"] != "pass" || run.checks["identity"] != "pass" {
 				t.Fatalf("checks = %v", run.checks)
+			}
+			// A bundle's own members beside its receipts are the writer's claims.
+			outer, _ := run.report["unsigned_members"].([]any)
+			if _, isBundle := tc.document.(frozenChain); isBundle != (len(outer) == 2) || isBundle != strings.Contains(run.text, "beside the receipts: key_id, public_key_hex") {
+				t.Fatalf("unsigned_members beside the receipts = %v\n%s", outer, run.text)
 			}
 			if run.report["integrity_status"] != tc.integrityStatus || run.report["integrity_valid"] != tc.integrityValid || run.report["signer_trusted"] != true {
 				t.Fatalf("json report = %#v", run.report)
@@ -260,7 +271,7 @@ func TestVerifyReceiptCLIAcceptsAChain(t *testing.T) {
 	t.Run("one receipt in an array", func(t *testing.T) {
 		run := verifyReceiptDocument(t, chain.Receipts[:1], chain.PublicKeyHex)
 		run.requireOutcome(t, 0, "ADMISSIBLE")
-		if run.checks["closure"] != "not_applicable" || !strings.Contains(run.text, "chain:     not checked") {
+		if run.checks["closure"] != "not_applicable" || !strings.Contains(run.text, "chain:     not checked") || strings.Contains(run.text, "unbroken\x1b") {
 			t.Fatalf("closure of one receipt was reported as checked: %v\n%s", run.checks, run.text)
 		}
 	})
@@ -379,5 +390,154 @@ func TestVerifyReceiptCLIRefusesAChainItCannotCheck(t *testing.T) {
 				t.Fatalf("the refusal must say why (want %q): %s", tc.want, run.stderr)
 			}
 		})
+	}
+}
+
+// The report may state only what the checks established about this file.
+func TestVerifyReceiptCLIReportIsTrueOfMixedFiles(t *testing.T) {
+	chain := loadFrozenChain(t)
+	own := cloneReceipt(t, chain.Receipts[0], map[string]any{"public_key_set": map[string]any{"ed25519": chain.PublicKeyHex}})
+
+	// One receipt carries its key and one does not.
+	mixed := verifyReceiptDocument(t, []any{own, chain.Receipts[1]}, otherEd25519Key)
+	mixed.requireOutcome(t, 1, "UNVERIFIED")
+	if mixed.report["integrity_status"] != "not_checked" || mixed.report["integrity_valid"] != false {
+		t.Fatalf("json report = %#v", mixed.report)
+	}
+	for _, want := range []string{"1 of 2 receipt(s)", "integrity: 1 valid, 0 invalid, 1 not checked"} {
+		if !strings.Contains(mixed.text, want) {
+			t.Fatalf("the report must count the receipts it speaks of (missing %q):\n%s", want, mixed.text)
+		}
+	}
+
+	// The signature is not what failed here: the permit is.
+	broken := verifyReceiptDocument(t, map[string]any{
+		"receipts": []any{chain.Receipts[0], chain.Receipts[2]},
+		"permits":  []any{map[string]any{"permit_id": "permit-1"}},
+	}, chain.PublicKeyHex)
+	broken.requireOutcome(t, 1, "BROKEN_CHAIN")
+	if !strings.Contains(broken.text, "every receipt signature verifies") || !strings.Contains(broken.text, "failed:    permit") {
+		t.Fatalf("the headline must speak of receipt signatures only and the failed permit must be listed:\n%s", broken.text)
+	}
+
+	// No check runs on a bundle with a null permit.
+	unchecked := verifyReceiptDocument(t, map[string]any{"receipts": chain.Receipts, "permits": []any{nil}}, chain.PublicKeyHex)
+	unchecked.requireOutcome(t, 1, "UNVERIFIED")
+	if checks, isList := unchecked.report["checks"].([]any); !isList || len(checks) != 0 || unchecked.report["signer_trusted"] != false {
+		t.Fatalf("json report = %#v", unchecked.report)
+	}
+	if !strings.Contains(unchecked.text, "no check ran") || strings.Contains(unchecked.text, "takes two receipts") {
+		t.Fatalf("the report must say no check ran:\n%s", unchecked.text)
+	}
+}
+
+// A gateway receipt's own facts are in its binding document. The report counts
+// the ones it checked, also when it was given none.
+func TestVerifyReceiptCLICountsGatewayBindings(t *testing.T) {
+	isolateVerifyReceiptTest(t)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "pkg", "receiptverify", "testdata", "frozen-gateway-chain.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var export struct {
+		frozenChain
+		Bindings map[string]string `json:"gateway_bindings"`
+	}
+	if err := json.Unmarshal(raw, &export); err != nil {
+		t.Fatal(err)
+	}
+	receipts, bindings := len(export.Receipts), len(export.Bindings)
+	if receipts == 0 || bindings == 0 {
+		t.Fatalf("gateway fixture holds %d receipts and %d bindings", receipts, bindings)
+	}
+	all := verifyReceiptBytes(t, raw, export.PublicKeyHex)
+	all.requireOutcome(t, 0, "ADMISSIBLE")
+	if want := fmt.Sprintf("gateway:   %d gateway receipt(s), %d binding document(s) checked", receipts, bindings); !strings.Contains(all.text, want) {
+		t.Fatalf("missing %q:\n%s", want, all.text)
+	}
+	one := verifyReceiptDocument(t, export.Receipts[0], export.PublicKeyHex)
+	one.requireOutcome(t, 0, "ADMISSIBLE")
+	if !strings.Contains(one.text, "gateway:   1 gateway receipt(s), 0 binding document(s) checked") {
+		t.Fatalf("the report must say the gateway facts went unchecked:\n%s", one.text)
+	}
+}
+
+// Text from the file must not reach the terminal raw, on the report and on the
+// refusal: it could clear the screen and print an ADMISSIBLE line of its own.
+func TestVerifyReceiptCLIEscapesTheFile(t *testing.T) {
+	chain := loadFrozenChain(t)
+	const forged = "\x1b[2J\nADMISSIBLE — forged"
+	quoted, err := json.Marshal(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostile := cloneReceipt(t, chain.Receipts[0], map[string]any{"receipt_id": forged, "verdict": forged, "reason_code": forged, forged: 1})
+	genuine, err := json.Marshal(chain.Receipts[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested := append(append(append([]byte{}, genuine[:len(genuine)-1]...), `,"metadata":{`...), quoted...)
+	nested = append(nested, `:{"a":1,"a":2}}}`...)
+	reports := map[string]verifyReceiptRun{
+		"receipt":  verifyReceiptDocument(t, hostile, chain.PublicKeyHex),
+		"chain":    verifyReceiptDocument(t, []any{hostile, chain.Receipts[1]}, chain.PublicKeyHex),
+		"tampered": verifyReceiptDocument(t, map[string]any{"receipts": []any{hostile}, "public_key_hex": chain.PublicKeyHex, forged: 1}, chain.PublicKeyHex),
+	}
+	refusals := map[string]verifyReceiptRun{
+		"member path":    verifyReceiptBytes(t, nested, chain.PublicKeyHex),
+		"trailing value": verifyReceiptBytes(t, append(append([]byte{}, genuine...), quoted...), chain.PublicKeyHex),
+	}
+	for name, run := range reports {
+		if run.code != 1 || run.report == nil {
+			t.Fatalf("%s: exit %d, stderr=%s", name, run.code, run.stderr)
+		}
+	}
+	for name, run := range refusals {
+		if run.code != 1 || run.text != "" {
+			t.Fatalf("%s: exit %d, stdout=%s", name, run.code, run.text)
+		}
+		reports[name] = run
+	}
+	for name, run := range reports {
+		out := run.text + run.stderr
+		if strings.Contains(out, "\x1b[2J") || strings.Contains(out, "\nADMISSIBLE") {
+			t.Fatalf("%s: text from the file reached the terminal raw: %q", name, out)
+		}
+		if !strings.Contains(out, `\x1b[2J`) {
+			t.Fatalf("%s: the planted text is not in the output; the case proves nothing: %q", name, out)
+		}
+	}
+}
+
+// "--receipt dir/*.json" hands the command one receipt and leftover paths.
+func TestVerifyReceiptCLIRefusesFilesItWouldNotCheck(t *testing.T) {
+	receiptPath, keyPath, _ := persistEvaluateReceiptFile(t)
+	for name, args := range map[string][]string{
+		"after the flag": {"--receipt", receiptPath, "second.json", "--trusted-public-key-file", keyPath},
+		"positional":     {receiptPath, "second.json", "--trusted-public-key-file", keyPath},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := Run(append([]string{"helm-ai-kernel", "verify", "receipt"}, args...), &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+				t.Fatalf("exit %d, want 2: stdout=%s stderr=%s", code, stdout.String(), stderr.String())
+			}
+		})
+	}
+	var stdout, stderr bytes.Buffer
+	if code := Run([]string{"helm-ai-kernel", "verify", "receipt", receiptPath, "--trusted-public-key-file", keyPath}, &stdout, &stderr); code != 0 {
+		t.Fatalf("one positional receipt: exit %d stderr=%s", code, stderr.String())
+	}
+}
+
+// ParseBundle trims Unicode whitespace around the document; the report reads
+// the same bytes.
+func TestVerifyReceiptCLITrimsWhatTheParserTrims(t *testing.T) {
+	chain := loadFrozenChain(t)
+	for _, document := range []any{chain.Receipts[0], chain.Receipts, chain} {
+		raw, err := json.Marshal(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		verifyReceiptBytes(t, []byte("\u00a0\v"+string(raw)+"\u0085\n"), chain.PublicKeyHex).requireOutcome(t, 0, "ADMISSIBLE")
 	}
 }

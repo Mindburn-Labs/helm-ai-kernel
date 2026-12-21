@@ -19,8 +19,8 @@ type receiptIntegrity string
 const (
 	receiptIntegrityValid   receiptIntegrity = "valid"
 	receiptIntegrityInvalid receiptIntegrity = "invalid"
-	// receiptIntegrityNotChecked means the file carries no Ed25519 key. That is
-	// not a mismatch: nothing in the file was compared with its signature.
+	// receiptIntegrityNotChecked means the file carries no Ed25519 key for the
+	// receipt. That is not a mismatch: nothing was compared with the signature.
 	receiptIntegrityNotChecked receiptIntegrity = "not_checked"
 )
 
@@ -36,13 +36,15 @@ const (
 
 // verifyReceiptIntegrityScope travels with integrity_valid in the JSON report,
 // because "integrity" alone reads as "the file is as it was signed".
-const verifyReceiptIntegrityScope = "integrity_valid is the receipt.v5 signature checked over signed_members under the key the file carries. " +
-	"It is also false when the file carries no key: integrity_status is then not_checked, which shows no change to the file; " +
+const verifyReceiptIntegrityScope = "integrity_valid is the receipt.v5 signature checked over signed_members under the key the file carries for the receipt: " +
+	"its public_key_set.ed25519, or else the public_key_hex of the bundle. " +
+	"It is also false when the file has neither: integrity_status is then not_checked, which shows no change to the file; " +
 	"signer_trusted is the same signature under the caller's key. Neither covers unsigned_members, which can be rewritten without changing either"
 
 // embeddedReceiptIntegrity checks a receipt's signature under the Ed25519 key
 // the file carries for it: the receipt's own public_key_set, or else the
-// public_key_hex of the bundle around it.
+// public_key_hex of the bundle around it. The receipt's own key comes first
+// because a bundle can hold receipts of several signers and names one key.
 func embeddedReceiptIntegrity(receipt *contracts.Receipt, bundleKeyHex string) receiptIntegrity {
 	key := strings.TrimSpace(receipt.PublicKeySet[helmcrypto.SigPrefixEd25519])
 	if key == "" {
@@ -136,6 +138,10 @@ func (r receiptReport) failures() []string {
 // document is the JSON report. One receipt keeps its members at the top level.
 // A chain has no single verdict, so its receipts are listed under "receipts".
 func (r receiptReport) document() map[string]any {
+	checks := r.verification.Checks
+	if checks == nil {
+		checks = []receiptverify.Check{}
+	}
 	document := map[string]any{
 		"receipt":           r.path,
 		"receipt_count":     len(r.receipts),
@@ -147,7 +153,7 @@ func (r receiptReport) document() map[string]any {
 		"signed_members":    receiptverify.ReceiptV5SignedMembers(),
 		"signer_trusted":    r.signerTrusted,
 		"trust_anchor":      r.anchor,
-		"checks":            r.verification.Checks,
+		"checks":            checks,
 	}
 	if len(r.verification.Errors) > 0 {
 		document["errors"] = r.verification.Errors
@@ -182,10 +188,10 @@ func (r receiptReport) writeText(w io.Writer) {
 	}
 	_, _ = fmt.Fprintf(w, "%sKernel receipt.v5 offline verification%s\n", ColorBold, ColorReset)
 	writeText(w, "  receipt:   %s\n", r.path)
-	// The signed members are established by a signature under the caller's key
-	// that the file does not contradict. Closure is about the sequence.
+	// A signature under the caller's key establishes the signed members. A wrong
+	// key in the file and a broken chain do not change that.
 	claimed := ""
-	if !r.signerTrusted || r.integrity == receiptIntegrityInvalid {
+	if !r.signerTrusted {
 		claimed = " (unverified — claimed by the receipt, not established)"
 	}
 	if r.file.chain {
@@ -202,13 +208,12 @@ func (r receiptReport) writeText(w io.Writer) {
 	}
 	writeText(w, "  version:   %s\n", contracts.ReceiptSignatureV5)
 	signed := receiptverify.ReceiptV5SignedMembers()
-	if r.integrity == receiptIntegrityNotChecked {
-		writeText(w, "  integrity: not checked (the file carries no key of its own; the signature over the %d signed members was tried under the supplied key only)\n", len(signed))
-	} else {
-		writeText(w, "  integrity: %v (the signature over the %d signed members, under the key the file carries)\n", r.integrity == receiptIntegrityValid, len(signed))
-	}
+	r.writeIntegrity(w, len(signed))
 	writeText(w, "  trusted:   %v\n", r.signerTrusted)
 	writeText(w, "  anchor:    %s\n", r.anchor)
+	if r.verification.GatewayReceipts > 0 {
+		writeText(w, "  gateway:   %d gateway receipt(s), %d binding document(s) checked\n", r.verification.GatewayReceipts, r.verification.BindingsChecked)
+	}
 	if r.file.chain {
 		r.writeChain(w)
 	}
@@ -216,38 +221,75 @@ func (r receiptReport) writeText(w io.Writer) {
 	r.writeUnsigned(w)
 }
 
+// countIntegrity is the number of receipts in one integrity state.
+func (r receiptReport) countIntegrity(state receiptIntegrity) int {
+	count := 0
+	for _, integrity := range r.integrities {
+		if integrity == state {
+			count++
+		}
+	}
+	return count
+}
+
+func (r receiptReport) writeIntegrity(w io.Writer, signed int) {
+	valid, invalid, notChecked := r.countIntegrity(receiptIntegrityValid), r.countIntegrity(receiptIntegrityInvalid), r.countIntegrity(receiptIntegrityNotChecked)
+	switch {
+	case notChecked == len(r.receipts):
+		writeText(w, "  integrity: not checked (the file has no key under public_key_set.ed25519 or a bundle public_key_hex to check the signature against)\n")
+	case notChecked > 0:
+		writeText(w, "  integrity: %d valid, %d invalid, %d not checked (the signature over the %d signed members, under the key the file carries for each receipt, where it carries one)\n", valid, invalid, notChecked, signed)
+	default:
+		writeText(w, "  integrity: %v (the signature over the %d signed members, under the key the file carries)\n", invalid == 0, signed)
+	}
+}
+
+// writeHeadline prints the outcome and what it does and does not establish.
+// Each line has to be true of every file that reaches it: the exact reason of
+// a failed check is on the "failed:" line, in the words of the check.
 func (r receiptReport) writeHeadline(w io.Writer) {
 	headline := func(color, text string) { _, _ = fmt.Fprintf(w, "%s%s%s\n", color, text, ColorReset) }
-	switch {
-	case r.outcome == receiptAdmissible && len(r.receipts) > 1:
-		headline(ColorGreen, fmt.Sprintf("ADMISSIBLE — all %d receipt.v5 signatures verify under the caller-supplied key and the chain is unbroken", len(r.receipts)))
-	case r.outcome == receiptAdmissible:
-		headline(ColorGreen, "ADMISSIBLE — receipt.v5 signature verifies under the caller-supplied key")
-	case r.outcome == receiptTampered:
-		headline(ColorRed, "TAMPERED — this receipt.v5 file does not match its own signature")
-		for i, integrity := range r.integrities {
-			if r.file.chain && integrity == receiptIntegrityInvalid {
-				writeText(w, "  receipt[%d] %s does not match the key the file carries.\n", i, r.receipts[i].ReceiptID)
-			}
+	switch r.outcome {
+	case receiptAdmissible:
+		if len(r.receipts) > 1 {
+			headline(ColorGreen, fmt.Sprintf("ADMISSIBLE — all %d receipt.v5 signatures verify under the caller-supplied key and the chain is unbroken", len(r.receipts)))
+			return
 		}
+		headline(ColorGreen, "ADMISSIBLE — receipt.v5 signature verifies under the caller-supplied key")
+	case receiptTampered:
 		if r.signerTrusted {
+			headline(ColorRed, "TAMPERED — the key this file carries does not match its signature")
 			_, _ = fmt.Fprintf(w, "  The signature does verify under the supplied key, so the key the file carries is the part that is wrong. Do not use that key.\n")
 		} else {
-			_, _ = fmt.Fprintf(w, "  A signed member, the signature or the key in the file was altered after signing. Do not act on anything below.\n")
+			headline(ColorRed, "TAMPERED — this receipt.v5 file does not match its own signature")
+			_, _ = fmt.Fprintf(w, "  The signed members, the signature and the key in the file do not belong together. Do not act on anything below.\n")
 		}
-	case r.outcome == receiptBrokenChain:
-		headline(ColorRed, "BROKEN CHAIN — every signature verifies under the supplied key, but the receipts are not an unbroken sequence")
+		for i, integrity := range r.integrities {
+			if r.file.chain && integrity == receiptIntegrityInvalid {
+				writeText(w, "  receipt[%d] %s does not match the key the file carries for it.\n", i, r.receipts[i].ReceiptID)
+			}
+		}
+	case receiptBrokenChain:
+		headline(ColorRed, "BROKEN CHAIN — every receipt signature verifies under the supplied key, but the receipts are not an unbroken sequence")
 		_, _ = fmt.Fprintf(w, "  A receipt is missing, repeated, out of order or altered outside its signed members. Do not read the file as the whole record.\n")
-	case r.signerTrusted:
-		headline(ColorRed, "UNVERIFIED — every receipt signature verifies under the supplied key, but another check on this file failed")
-	case receiptCheckStatus(r.verification, receiptverify.CheckIdentity) != receiptverify.StatusFail:
-		headline(ColorRed, "UNVERIFIED — this file could not be checked")
-	case r.integrity == receiptIntegrityValid:
-		headline(ColorRed, "UNVERIFIED — signature is intact but the signer is not the supplied trust anchor")
-		_, _ = fmt.Fprintf(w, "  A key that arrives inside the receipt is not a trust root. Pass --trusted-public-key-file.\n")
 	default:
-		headline(ColorRed, "UNVERIFIED — the signature does not verify under the supplied key, and the file carries no key of its own to check it against")
-		_, _ = fmt.Fprintf(w, "  Either another key signed it or a signed member was altered: this file cannot show which. Do not act on anything below.\n")
+		r.writeUnverifiedHeadline(w, headline)
+	}
+}
+
+func (r receiptReport) writeUnverifiedHeadline(w io.Writer, headline func(color, text string)) {
+	switch receiptCheckStatus(r.verification, receiptverify.CheckIdentity) {
+	case receiptverify.StatusPass:
+		headline(ColorRed, "UNVERIFIED — every receipt signature verifies under the supplied key, but another check on this file failed")
+	case receiptverify.StatusFail:
+		headline(ColorRed, "UNVERIFIED — the supplied key does not establish this file")
+		if keyless := r.countIntegrity(receiptIntegrityNotChecked); keyless > 0 {
+			writeText(w, "  The file has no key under public_key_set.ed25519 or a bundle public_key_hex for %d of %d receipt(s), so it cannot show whether they were altered.\n", keyless, len(r.receipts))
+		} else {
+			writeText(w, "  Each signature matches the key the file carries, but a key that arrives inside the file is not a trust root.\n")
+		}
+	default:
+		headline(ColorRed, "UNVERIFIED — no check ran on this file")
 	}
 }
 
@@ -260,8 +302,10 @@ func (r receiptReport) writeChain(w io.Writer) {
 		writeText(w, "  chain:     unbroken from the first receipt in the file to the last; receipts before or after them are not visible here\n")
 	case receiptverify.StatusFail:
 		writeText(w, "  chain:     broken\n")
-	default:
+	case receiptverify.StatusNotApplicable:
 		writeText(w, "  chain:     not checked (it takes two receipts to check a link)\n")
+	default:
+		writeText(w, "  chain:     not checked\n")
 	}
 	for _, check := range r.verification.Checks {
 		writeText(w, "  check:     %s %s — %s\n", string(check.Name), string(check.Status), check.Detail)
@@ -284,5 +328,6 @@ func (r receiptReport) writeUnsigned(w io.Writer) {
 	if len(r.file.unsignedOuter) > 0 {
 		writeText(w, "  unsigned:  beside the receipts: %s\n", strings.Join(r.file.unsignedOuter, ", "))
 	}
-	writeText(w, "             no signature on the same receipt covers these members; the integrity check above says what the next receipt pins\n")
+	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins the ones the\n")
+	writeText(w, "             receipt format defines, except transparency, log_id and leaf_index; nothing pins any other name or the last receipt's\n")
 }

@@ -1858,7 +1858,8 @@
         "removal": [
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict",
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature",
-          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
         ],
         "bypass": [
           "core/pkg/receiptverify.TestSelfAttestedKeyIsRefusedByDefault",
@@ -1872,7 +1873,8 @@
           "file": "core/cmd/helm-ai-kernel/verify_receipt_report.go",
           "tests": [
             "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict",
-            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
+            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature",
+            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
           ]
         },
         {

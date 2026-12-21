@@ -43,7 +43,7 @@ helm-ai-kernel#859, and not self-attested EvidencePack verification.
 Evaluate persist writes a copyable JSON file under
 `<data-dir>/receipts/evaluate/<receipt_id>/` plus `expected-ed25519.pub`.
 Exit 0 only when the signature verifies under the caller-supplied key and
-does not contradict a key the file carries. The command also takes a chain, as
+does not contradict the key the file carries for the receipt. The command also takes a chain, as
 a JSON array or a `{"receipts": [...]}` bundle, and then checks that the
 receipts link without a gap:
 

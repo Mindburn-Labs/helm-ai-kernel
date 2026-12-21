@@ -448,6 +448,7 @@ removal_proofs:
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict"
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
+      - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
   - control: CTL-012
     file: core/cmd/helm-ai-kernel/verify_receipt_report.go
     find: "\tcase receiptCheckStatus(verification, receiptverify.CheckClosure) == receiptverify.StatusFail:\n\t\treturn receiptBrokenChain\n\tcase !verification.Valid:\n\t\treturn receiptUnverified\n"
@@ -3822,6 +3823,7 @@ controls:
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict"
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
       bypass:
         - "core/pkg/receiptverify.TestSelfAttestedKeyIsRefusedByDefault"
         - "core/cmd/helm-ai-kernel.TestPersistDecisionReceiptBlocksWhenTransparencyAppendFailsFailClosed"

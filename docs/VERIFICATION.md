@@ -48,8 +48,8 @@ helm-ai-kernel verify receipt \
 ```
 
 Exit 0 means `ADMISSIBLE`: every signature verifies under the caller-supplied
-key, none contradicts the key the file carries, and the receipts of a chain
-link without a gap. A receipt need not carry a key of its own. If it does not
+key, none contradicts the key the file carries for that receipt, and the
+receipts of a chain link without a gap. A receipt need not carry a key of its own. If it does not
 and its signature fails under your key, the answer is `UNVERIFIED`;
 `TAMPERED` needs a key in the file that its signature does not match. The
 [CLI reference](reference/cli.md#receipts) lists every outcome. Hop fixtures
@@ -60,7 +60,9 @@ the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
 `unsigned_members`: no signature covers them, and rewriting them in a single
 receipt changes neither `integrity_valid` nor the exit status. In a chain, the
-next receipt's signed `prev_hash` pins most of them. The file is read by the parser
+next receipt's signed `prev_hash` pins the members the receipt format defines,
+except `transparency`, `log_id` and `leaf_index`. Nothing pins a member with
+any other name, or those of the last receipt. The file is read by the parser
 `receipt_verify` uses, so the rules under
 [Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
 

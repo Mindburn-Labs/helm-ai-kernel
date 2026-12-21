@@ -134,18 +134,20 @@ The first line of the text output, and `outcome` with `--json`, is one of:
 | Outcome | Exit | Meaning |
 | --- | --- | --- |
 | `ADMISSIBLE` | 0 | Every signature verifies under `--trusted-public-key-file` and no other check failed. For two or more receipts that includes closure: each signed `prev_hash` matches the receipt before it. |
-| `UNVERIFIED` | 1 | A signature does not verify under the supplied key, and nothing in the file shows a change. A permit or gateway binding that fails its check is also reported here. |
-| `TAMPERED` | 1 | A signature does not match the key the file itself carries. |
-| `BROKEN_CHAIN` | 1 | Every signature verifies under the supplied key, but a receipt is missing, repeated, out of order or altered outside its signed members. The text output prints `BROKEN CHAIN`. |
+| `UNVERIFIED` | 1 | A receipt is not accepted under the supplied key, and no key in the file shows a change. A permit or gateway binding that fails its check is also reported here. |
+| `TAMPERED` | 1 | A signature does not match the key the file itself carries for that receipt. |
+| `BROKEN_CHAIN` | 1 | Every receipt signature verifies under the supplied key, but a receipt is missing, repeated, out of order or altered outside its signed members. The text output prints `BROKEN CHAIN`. |
 
 A file that cannot be read or parsed, that holds no receipts, or that holds a
 receipt without `signature_version` exits 1 with an error and no report. Bad
-or missing flags exit 2.
+or missing flags, and arguments after the one file, exit 2.
 
-The key the file carries is the receipt's `public_key_set`, or else the
-`public_key_hex` of the bundle around it. It is never a trust root. It only
-tells an altered file from one signed by another key: a file that carries no
-key and fails under yours is `UNVERIFIED`, whether it was altered or not.
+The key the file carries for a receipt is its `public_key_set.ed25519`, or
+else the `public_key_hex` of the bundle around it; a bundle key is not
+compared with receipts that carry their own. Neither is a trust root. A file
+that carries no key and fails under yours is `UNVERIFIED`, whether it was
+altered or not. A file whose key does not match a signature that verifies
+under yours is still `TAMPERED`, and the report says the key is the wrong part.
 
 With `--json`, `integrity_valid` is the signature checked under the key the
 file carries. It is also `false` when the file carries no key, so read

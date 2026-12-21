@@ -60,6 +60,9 @@ func ValidateEUAIActEvidenceProfile(profile *EUAIActEvidenceProfile) []string {
 		issues = append(issues, "eu_ai_act_profile.corrective_action_refs is required when incident_refs are present")
 	}
 
+	validateEUAIActRecordKeeping(&issues, profile)
+	validateEUAIActDeployerGuardrails(&issues, profile)
+
 	for key, value := range profile.RedactionMetadata {
 		if looksLikeRawSecret(key) {
 			issues = append(issues, "eu_ai_act_profile.redaction_metadata must not include raw secret-bearing keys")
@@ -72,6 +75,56 @@ func ValidateEUAIActEvidenceProfile(profile *EUAIActEvidenceProfile) []string {
 	}
 
 	return issues
+}
+
+func validateEUAIActRecordKeeping(issues *[]string, profile *EUAIActEvidenceProfile) {
+	rk := profile.RecordKeeping
+	if rk == nil {
+		return
+	}
+	if !rk.AutomaticLoggingEnabled {
+		*issues = append(*issues, "eu_ai_act_profile.record_keeping.automatic_logging_enabled must be true")
+	}
+	requireString(issues, rk.TamperEvidentChainRef, "eu_ai_act_profile.record_keeping.tamper_evident_chain_ref is required")
+	requireString(issues, rk.RetentionPeriod, "eu_ai_act_profile.record_keeping.retention_period is required")
+	requireStrings(issues, rk.EventCoverage, "eu_ai_act_profile.record_keeping.event_coverage is required")
+	if !euAIActProfileIsHighRisk(profile) {
+		requireStrings(issues, profile.LogRecordRefs, "eu_ai_act_profile.log_record_refs is required when record_keeping is declared")
+	}
+}
+
+func validateEUAIActDeployerGuardrails(issues *[]string, profile *EUAIActEvidenceProfile) {
+	dg := profile.DeployerGuardrails
+	if dg == nil {
+		return
+	}
+	highRiskDeployer := euAIActProfileIsDeployer(profile) && euAIActProfileIsHighRisk(profile)
+
+	if dg.ObservationBoundChecks {
+		requireStrings(issues, dg.ObservationBindingRefs, "eu_ai_act_profile.deployer_guardrails.observation_binding_refs is required when observation_bound_checks is enabled")
+	} else if highRiskDeployer {
+		*issues = append(*issues, "eu_ai_act_profile.deployer_guardrails.observation_bound_checks must be enabled for high-risk deployers")
+	}
+
+	if dg.DestructiveCommandGuardEnabled {
+		requireStrings(issues, dg.DestructiveCommandPolicyRefs, "eu_ai_act_profile.deployer_guardrails.destructive_command_policy_refs is required when destructive_command_guard_enabled is enabled")
+	} else if highRiskDeployer {
+		*issues = append(*issues, "eu_ai_act_profile.deployer_guardrails.destructive_command_guard_enabled must be enabled for high-risk deployers")
+	}
+
+	if dg.SpendCapCents < 0 {
+		*issues = append(*issues, "eu_ai_act_profile.deployer_guardrails.spend_cap_cents must not be negative")
+	}
+	if dg.TokenBudgetLimit < 0 {
+		*issues = append(*issues, "eu_ai_act_profile.deployer_guardrails.token_budget_limit must not be negative")
+	}
+
+	hasPositiveCap := dg.SpendCapCents > 0 || dg.TokenBudgetLimit > 0
+	if hasPositiveCap {
+		requireStrings(issues, dg.BudgetPolicyRefs, "eu_ai_act_profile.deployer_guardrails.budget_policy_refs is required when budget caps are configured")
+	} else if highRiskDeployer && dg.SpendCapCents == 0 && dg.TokenBudgetLimit == 0 {
+		*issues = append(*issues, "eu_ai_act_profile.deployer_guardrails must define a positive spend_cap_cents or token_budget_limit for high-risk deployers")
+	}
 }
 
 func requireString(issues *[]string, value, message string) {

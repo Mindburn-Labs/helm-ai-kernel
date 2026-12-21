@@ -118,28 +118,52 @@ type HarnessTraceRef struct {
 // EUAIActEvidenceProfile captures the evidence refs needed to verify EU AI Act
 // posture without making legal conclusions inside the pack.
 type EUAIActEvidenceProfile struct {
-	ProfileID                           string            `json:"profile_id,omitempty"`
-	RoleMap                             EUAIActRoleMap    `json:"role_map,omitempty"`
-	RiskCategory                        string            `json:"risk_category,omitempty"`
-	RelevantArticles                    []string          `json:"relevant_articles,omitempty"`
-	HighRiskReasons                     []string          `json:"high_risk_reasons,omitempty"`
-	ProviderOrDeployerRole              string            `json:"provider_or_deployer_role,omitempty"`
-	TechnicalDocumentationRefs          []string          `json:"technical_documentation_refs,omitempty"`
-	RiskManagementRefs                  []string          `json:"risk_management_refs,omitempty"`
-	DataGovernanceRefs                  []string          `json:"data_governance_refs,omitempty"`
-	LogRecordRefs                       []string          `json:"log_record_refs,omitempty"`
-	TransparencyNoticeRefs              []string          `json:"transparency_notice_refs,omitempty"`
-	HumanOversightRefs                  []string          `json:"human_oversight_refs,omitempty"`
-	AccuracyRobustnessCybersecurityRefs []string          `json:"accuracy_robustness_cybersecurity_refs,omitempty"`
-	FRIARefs                            []string          `json:"fria_refs,omitempty"`
-	AffectedPersonNoticeRefs            []string          `json:"affected_person_notice_refs,omitempty"`
-	RegistrationRefs                    []string          `json:"registration_refs,omitempty"`
-	IncidentRefs                        []string          `json:"incident_refs,omitempty"`
-	CorrectiveActionRefs                []string          `json:"corrective_action_refs,omitempty"`
-	RedactionProfile                    string            `json:"redaction_profile,omitempty"`
-	RetentionProfile                    string            `json:"retention_profile,omitempty"`
-	TimelineStatus                      string            `json:"timeline_status,omitempty"`
-	RedactionMetadata                   map[string]string `json:"redaction_metadata,omitempty"`
+	ProfileID                           string                        `json:"profile_id,omitempty"`
+	RoleMap                             EUAIActRoleMap                `json:"role_map,omitempty"`
+	RiskCategory                        string                        `json:"risk_category,omitempty"`
+	RelevantArticles                    []string                      `json:"relevant_articles,omitempty"`
+	HighRiskReasons                     []string                      `json:"high_risk_reasons,omitempty"`
+	ProviderOrDeployerRole              string                        `json:"provider_or_deployer_role,omitempty"`
+	TechnicalDocumentationRefs          []string                      `json:"technical_documentation_refs,omitempty"`
+	RiskManagementRefs                  []string                      `json:"risk_management_refs,omitempty"`
+	DataGovernanceRefs                  []string                      `json:"data_governance_refs,omitempty"`
+	LogRecordRefs                       []string                      `json:"log_record_refs,omitempty"`
+	TransparencyNoticeRefs              []string                      `json:"transparency_notice_refs,omitempty"`
+	HumanOversightRefs                  []string                      `json:"human_oversight_refs,omitempty"`
+	AccuracyRobustnessCybersecurityRefs []string                      `json:"accuracy_robustness_cybersecurity_refs,omitempty"`
+	FRIARefs                            []string                      `json:"fria_refs,omitempty"`
+	AffectedPersonNoticeRefs            []string                      `json:"affected_person_notice_refs,omitempty"`
+	RegistrationRefs                    []string                      `json:"registration_refs,omitempty"`
+	IncidentRefs                        []string                      `json:"incident_refs,omitempty"`
+	CorrectiveActionRefs                []string                      `json:"corrective_action_refs,omitempty"`
+	RedactionProfile                    string                        `json:"redaction_profile,omitempty"`
+	RetentionProfile                    string                        `json:"retention_profile,omitempty"`
+	TimelineStatus                      string                        `json:"timeline_status,omitempty"`
+	RedactionMetadata                   map[string]string             `json:"redaction_metadata,omitempty"`
+	RecordKeeping                       *EUAIActRecordKeepingEvidence `json:"record_keeping,omitempty"`
+	DeployerGuardrails                  *EUAIActDeployerGuardrails    `json:"deployer_guardrails,omitempty"`
+}
+
+// EUAIActRecordKeepingEvidence captures Article 12 automatic, tamper-evident
+// record-keeping metadata for offline verification.
+type EUAIActRecordKeepingEvidence struct {
+	AutomaticLoggingEnabled bool     `json:"automatic_logging_enabled"`
+	TamperEvidentChainRef   string   `json:"tamper_evident_chain_ref,omitempty"`
+	RetentionPeriod         string   `json:"retention_period,omitempty"`
+	EventCoverage           []string `json:"event_coverage,omitempty"`
+}
+
+// EUAIActDeployerGuardrails captures Article 26 deployer runtime safeguard
+// posture: observation-bound external checks (NOCA pattern), destructive-command
+// guardrails (gstack pattern), and spend/token budget caps (TokenEconomizer pattern).
+type EUAIActDeployerGuardrails struct {
+	ObservationBoundChecks         bool     `json:"observation_bound_checks"`
+	ObservationBindingRefs         []string `json:"observation_binding_refs,omitempty"`
+	DestructiveCommandGuardEnabled bool     `json:"destructive_command_guard_enabled"`
+	DestructiveCommandPolicyRefs   []string `json:"destructive_command_policy_refs,omitempty"`
+	SpendCapCents                  int64    `json:"spend_cap_cents,omitempty"`
+	TokenBudgetLimit               int64    `json:"token_budget_limit,omitempty"`
+	BudgetPolicyRefs               []string `json:"budget_policy_refs,omitempty"`
 }
 
 // EUAIActRoleMap records who acts in each regulatory role for this pack.

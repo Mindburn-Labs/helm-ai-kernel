@@ -28,6 +28,17 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+### Removed
+
+- The five files in `schemas/effects/` are gone: `create_calendar_event`,
+  `request_purchase`, `screen_candidate`, `send_chat_message` and `send_email`.
+  Files with the same names in `protocols/json-schemas/effects/` describe
+  different fields, and those are the ones the effect catalog names and tests.
+  Upgrade note: read the files in `protocols/json-schemas/effects/`. They require
+  `effect_id` and refuse unknown fields, so a document written for a removed file
+  fails there. `request_purchase` has `amount`, a number with no stated unit,
+  where the removed file had `amount_cents`.
+
 ### Security
 
 - `helm-ai-kernel verify` reads every receipt file of a pack. It reads

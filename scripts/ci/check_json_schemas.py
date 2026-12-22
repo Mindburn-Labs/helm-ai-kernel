@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,12 @@ SCHEMA_ROOTS = (
     ROOT / "protocols" / "json-schemas",
     ROOT / "protocols" / "specs",
 )
+
+
+def contract_name(path: Path) -> str:
+    """Name a schema apart from its suffix; `x/v1.json` is named by its folder."""
+    name = path.name.removesuffix(".json").removesuffix(".schema")
+    return f"{path.parent.name}/{name}" if re.fullmatch(r"v\d+", name) else name
 
 
 def load_json(path: Path) -> Any:
@@ -56,6 +63,7 @@ def main() -> int:
     schema_count = 0
     compiled_count = 0
     ids: dict[str, Path] = {}
+    homes: dict[str, tuple[Path, Path]] = {}
 
     for root in SCHEMA_ROOTS:
         if not root.exists():
@@ -63,6 +71,13 @@ def main() -> int:
             continue
         for path in sorted(root.rglob("*.json")):
             schema_count += 1
+            # Two roots holding one schema name drift apart unnoticed, and a
+            # reader cannot tell which copy is the contract.
+            home, first = homes.setdefault(contract_name(path), (root, path))
+            if home != root:
+                failures.append(
+                    f"same schema name in two roots: {first.relative_to(ROOT)} and {path.relative_to(ROOT)}; keep one copy"
+                )
             try:
                 payload = load_json(path)
                 if not isinstance(payload, dict):

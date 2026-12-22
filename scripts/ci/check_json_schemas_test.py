@@ -169,5 +169,44 @@ class GatewayConformanceScenariosTest(unittest.TestCase):
                 self.assertFalse(validator.is_valid(mutated(edit)), "a malformed scenario must be rejected")
 
 
+class OneHomePerSchemaTest(unittest.TestCase):
+    """One schema name must not live in two roots: the copies in
+    schemas/effects drifted from the published ones and no gate noticed."""
+
+    def check(self, *files: str) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            checker = root / "scripts" / "ci" / CHECKER.name
+            checker.parent.mkdir(parents=True)
+            checker.write_text(CHECKER.read_text())
+            for name in ("schemas", "protocols/json-schemas", "protocols/specs"):
+                (root / name).mkdir(parents=True)
+            for index, name in enumerate(files):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{"$id": "urn:test:%d", "type": "object"}' % index)
+            return subprocess.run([sys.executable, str(checker)], capture_output=True, text=True)
+
+    def test_same_name_in_two_roots_fails(self) -> None:
+        for first, second in (
+            ("schemas/effects/a.v1.json", "protocols/json-schemas/effects/a.v1.json"),
+            ("schemas/a.v1.schema.json", "protocols/json-schemas/effects/a.v1.json"),
+            ("schemas/a/v1.json", "protocols/json-schemas/a/v1.schema.json"),
+        ):
+            with self.subTest(first=first, second=second):
+                result = self.check(first, second)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn(f"same schema name in two roots: {first} and {second}", result.stdout)
+
+    def test_different_schemas_pass(self) -> None:
+        for first, second in (
+            ("protocols/json-schemas/x/a.v1.json", "protocols/json-schemas/y/a.v1.json"),
+            ("schemas/a/v1.json", "protocols/json-schemas/b/v1.json"),
+        ):
+            with self.subTest(first=first, second=second):
+                result = self.check(first, second)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

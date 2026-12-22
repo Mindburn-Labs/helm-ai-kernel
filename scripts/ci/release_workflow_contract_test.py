@@ -42,6 +42,7 @@ STAGE_RELEASE_ASSETS = ROOT / "scripts" / "release" / "stage_release_assets.sh"
 RELEASE_SMOKE = ROOT / "scripts" / "ci" / "release_smoke.sh"
 DEADCODE_ROOTS = ROOT / "scripts" / "ci" / "deadcode-roots.txt"
 RECEIPT_VERIFY_CHECKER = ROOT / "scripts" / "release" / "check_receipt_verify_assets.py"
+MAVEN_RETRY = ROOT / "scripts" / "ci" / "maven_retry.sh"
 
 
 def receipt_verify_assets() -> tuple[str, ...]:
@@ -842,6 +843,42 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             self.assertNotIn("app-helm-console", source)
             self.assertNotIn("gh workflow run", source)
             self.assertNotIn("/dispatches", source)
+
+    def run_maven_retry(self, failures: int, message: str) -> tuple[int, int]:
+        """Run the wrapper with an mvn that fails first; return exit code and calls."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = root / "calls"
+            calls.touch()
+            mvn = root / "mvn"
+            mvn.write_text(
+                f'#!/bin/sh\necho "$*" >> "{calls}"\n'
+                f'test "$(wc -l < "{calls}")" -gt {failures} || {{ echo "{message}"; exit 1; }}\n',
+                encoding="utf-8",
+            )
+            mvn.chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "MAVEN_RETRY_WAITS": "0 0"}
+            command = ["bash", str(MAVEN_RETRY), "-q", "test"]
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True, check=False)
+            seen = calls.read_text(encoding="utf-8").splitlines()
+            self.assertEqual({"--batch-mode -q test"}, set(seen))
+            return result.returncode, len(seen)
+
+    def test_maven_downloads_are_retried_before_the_job_signs_or_uploads(self) -> None:
+        # The Maven job runs after PyPI, so a refused download there strands the
+        # release and costs the version number.
+        refused = "[ERROR] Failed to read artifact descriptor for org.example:plugin:jar:1"
+        self.assertEqual((0, 1), self.run_maven_retry(0, refused))
+        self.assertEqual((0, 3), self.run_maven_retry(2, refused))
+        self.assertEqual((1, 3), self.run_maven_retry(99, refused))
+        self.assertEqual((1, 1), self.run_maven_retry(99, "[ERROR] There are test failures."))
+
+        job = self.job("maven-sdk")
+        build = job.index("maven_retry.sh -q dependency:go-offline test package")
+        self.assertLess(build, job.index("- name: Import GPG key"))
+        # A repeated upload could publish twice, so only the build may use it.
+        self.assertEqual(1, job.count("maven_retry.sh"))
+        self.assertIn("mvn --batch-mode deploy", job)
 
     def test_attestation_step_runs_with_the_arguments_the_script_passes(self) -> None:
         # Staging needs the release trust inputs, so no other gate executes this

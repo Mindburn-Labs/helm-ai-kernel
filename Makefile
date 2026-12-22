@@ -141,7 +141,7 @@ test-sdk-rust:
 	cd sdk/rust && CARGO_HTTP_MULTIPLEXING=false cargo test
 
 test-sdk-java:
-	cd sdk/java && mvn -q test
+	cd sdk/java && bash ../../scripts/ci/maven_retry.sh -q test
 
 sdk-openapi-check:
 	bash scripts/sdk/openapi_check.sh

@@ -147,6 +147,7 @@ func runActonNew(ctx context.Context, t *testing.T, actonBin, homeDir, projectRo
 
 func executeRealSmokeAction(ctx context.Context, t *testing.T, connector *Connector, permit *effects.EffectPermit, action ActionURN, params map[string]any) *ActonReceipt {
 	t.Helper()
+	permit.Scope.AllowedAction = string(action)
 	out, err := connector.Execute(ctx, permit, string(action), params)
 	if err != nil {
 		t.Fatal(err)

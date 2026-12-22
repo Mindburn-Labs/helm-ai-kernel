@@ -63,7 +63,10 @@ func TestCurrentActonVersionMappings(t *testing.T) {
 
 func TestMainnetGenericScriptDeniedWithoutDispatch(t *testing.T) {
 	exec := &fakeExecutor{stdout: []byte(`{"ok":true}`)}
-	connector := NewConnector(Config{Runner: Runner{Executor: exec, SandboxID: "s1"}, SandboxGrant: sealedGrant(t, true, false)})
+	ceilings := DefaultP0Ceilings()
+	ceilings.MaxTONMainnetSpendPerAction = "1"
+	ceilings.AllowMainnetDeploy = true
+	connector := NewConnector(Config{DefaultP0: ceilings, Runner: Runner{Executor: exec, SandboxID: "s1"}, SandboxGrant: sealedGrant(t, true, false)})
 	receipt := executeReceipt(t, connector, ActionScriptMainnet, map[string]any{
 		"script_path":           "contracts/scripts/deploy.tolk",
 		"script_hash":           "sha256:script",
@@ -71,10 +74,6 @@ func TestMainnetGenericScriptDeniedWithoutDispatch(t *testing.T) {
 		"wallet_ref":            "wallet:tenant-prod-ton-1",
 		"max_ton_spend":         "0.01",
 		"generic":               true,
-		"p0_ceilings": map[string]any{
-			"MAX_TON_MAINNET_SPEND_PER_ACTION": "1",
-			"ALLOW_MAINNET_DEPLOY":             true,
-		},
 	})
 	if receipt.Verdict != contracts.VerdictDeny || receipt.ReasonCode != ReasonGenericMainnetScriptDenied {
 		t.Fatalf("expected generic mainnet deny, got %s/%s", receipt.Verdict, receipt.ReasonCode)
@@ -107,7 +106,10 @@ func TestLocalBuildAllowedExecutesAndReceipts(t *testing.T) {
 
 func TestTestnetDeployAllowedRequiresManifestWalletSpendAndNetwork(t *testing.T) {
 	exec := &fakeExecutor{stdout: []byte(`{"tx_hash":"abc"}`)}
-	connector := NewConnector(Config{Runner: Runner{Executor: exec, SandboxID: "s1"}, SandboxGrant: sealedGrant(t, true, false)})
+	ceilings := DefaultP0Ceilings()
+	ceilings.MaxTONSpendPerAction = "0.10"
+	ceilings.AllowTestnetDeploy = true
+	connector := NewConnector(Config{DefaultP0: ceilings, Runner: Runner{Executor: exec, SandboxID: "s1"}, SandboxGrant: sealedGrant(t, true, false)})
 	manifest := scriptManifest("contracts/scripts/deploy.tolk", "sha256:script", NetworkTestnet)
 	receipt := executeReceipt(t, connector, ActionScriptTestnet, map[string]any{
 		"script_path":           "contracts/scripts/deploy.tolk",
@@ -117,10 +119,6 @@ func TestTestnetDeployAllowedRequiresManifestWalletSpendAndNetwork(t *testing.T)
 		"max_ton_spend":         "0.05",
 		"script_manifest":       manifest,
 		"expected_effects":      manifest.ExpectedEffects,
-		"p0_ceilings": map[string]any{
-			"MAX_TON_SPEND_PER_ACTION": "0.10",
-			"ALLOW_TESTNET_DEPLOY":     true,
-		},
 	})
 	if receipt.Verdict != contracts.VerdictAllow || exec.calls != 1 {
 		t.Fatalf("expected allowed testnet dispatch, got %s/%s calls=%d", receipt.Verdict, receipt.ReasonCode, exec.calls)
@@ -129,7 +127,10 @@ func TestTestnetDeployAllowedRequiresManifestWalletSpendAndNetwork(t *testing.T)
 
 func TestPlaintextMnemonicDenied(t *testing.T) {
 	exec := &fakeExecutor{}
-	connector := NewConnector(Config{Runner: Runner{Executor: exec, SandboxID: "s1"}, SandboxGrant: sealedGrant(t, true, false)})
+	ceilings := DefaultP0Ceilings()
+	ceilings.MaxTONSpendPerAction = "1"
+	ceilings.AllowTestnetDeploy = true
+	connector := NewConnector(Config{DefaultP0: ceilings, Runner: Runner{Executor: exec, SandboxID: "s1"}, SandboxGrant: sealedGrant(t, true, false)})
 	manifest := scriptManifest("contracts/scripts/deploy.tolk", "sha256:script", NetworkTestnet)
 	receipt := executeReceipt(t, connector, ActionScriptTestnet, map[string]any{
 		"script_path":      "contracts/scripts/deploy.tolk",
@@ -138,10 +139,6 @@ func TestPlaintextMnemonicDenied(t *testing.T) {
 		"max_ton_spend":    "0.01",
 		"script_manifest":  manifest,
 		"expected_effects": manifest.ExpectedEffects,
-		"p0_ceilings": map[string]any{
-			"MAX_TON_SPEND_PER_ACTION": "1",
-			"ALLOW_TESTNET_DEPLOY":     true,
-		},
 	})
 	if receipt.Verdict != contracts.VerdictDeny || receipt.ReasonCode != ReasonPlaintextMnemonicForbidden {
 		t.Fatalf("expected plaintext mnemonic deny, got %s/%s", receipt.Verdict, receipt.ReasonCode)
@@ -211,6 +208,7 @@ func executeReceipt(t *testing.T, connector *Connector, action ActionURN, params
 		PolicyHash:  "sha256:policy",
 		EffectType:  effects.EffectTypeExecute,
 		ConnectorID: ConnectorID,
+		Scope:       effects.EffectScope{AllowedAction: string(action)},
 		IssuerID:    "principal:test",
 		IssuedAt:    time.Now(),
 		ExpiresAt:   time.Now().Add(time.Hour),

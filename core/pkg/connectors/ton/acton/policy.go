@@ -1,7 +1,8 @@
 package acton
 
 import (
-	"encoding/json"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -9,6 +10,15 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 )
 
+// P0Ceilings are the limits a connector is configured with. Start from
+// DefaultP0Ceilings. In a literal that names a version list, every rule you leave
+// out is off; NewConnector replaces a literal that names neither list with the
+// defaults, its other fields included.
+//
+// The hash covers every field, but these have no effect: the two daily limits,
+// because the connector does not sum spends; the coverage and mutation minimums,
+// because it does not measure tests; and RequireSourceVerification, because a
+// mainnet script needs that evidence whatever it says.
 type P0Ceilings struct {
 	MaxTONSpendPerAction        string   `json:"MAX_TON_SPEND_PER_ACTION"`
 	MaxTONSpendPerDay           string   `json:"MAX_TON_SPEND_PER_DAY"`
@@ -51,8 +61,8 @@ func DefaultP0Ceilings() P0Ceilings {
 		ForbidPlaintextMnemonic:     true,
 		ForbidGenericMainnetScript:  true,
 		RequireApprovalForMainnet:   true,
-		AllowedActonVersions:        SupportedActonVersions,
-		AllowedTolkCompilerVersions: SupportedTolkCompilerVersions,
+		AllowedActonVersions:        slices.Clone(SupportedActonVersions),
+		AllowedTolkCompilerVersions: slices.Clone(SupportedTolkCompilerVersions),
 	}
 }
 
@@ -167,19 +177,20 @@ func reasonFromError(err error, fallback ReasonCode) ReasonCode {
 }
 
 func exceedsSpendCeiling(env *ActonCommandEnvelope, ceilings P0Ceilings) bool {
-	amount, err := strconv.ParseFloat(env.MaxTONSpend, 64)
-	if err != nil {
-		return true
-	}
 	limit := ceilings.MaxTONSpendPerAction
 	if env.Network == NetworkMainnet {
 		limit = ceilings.MaxTONMainnetSpendPerAction
 	}
-	limitValue, err := strconv.ParseFloat(limit, 64)
-	if err != nil {
-		return true
-	}
-	return amount > limitValue
+	amount, amountOK := ParseTON(env.MaxTONSpend)
+	limitValue, limitOK := ParseTON(limit)
+	return !amountOK || !limitOK || amount > limitValue
+}
+
+// ParseTON reads an amount of TON: a finite number without a minus sign. NaN and
+// negative amounts would pass a ceiling, because neither compares as greater.
+func ParseTON(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(s, 64)
+	return v, err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) && !math.Signbit(v)
 }
 
 func stringIn(value string, allowed []string) bool {
@@ -199,24 +210,4 @@ func IsGenericMainnet(env *ActonCommandEnvelope) bool {
 		return env.Network == NetworkMainnet
 	}
 	return env.Network == NetworkMainnet && containsFlagValue(env.Argv, "--net", "mainnet") && len(env.ExpectedEffects) == 0
-}
-
-func policyFromParams(params map[string]any) P0Ceilings {
-	ceilings := DefaultP0Ceilings()
-	raw, ok := params["p0_ceilings"]
-	if !ok || raw == nil {
-		return ceilings
-	}
-	data, err := json.Marshal(raw)
-	if err != nil {
-		return ceilings
-	}
-	_ = json.Unmarshal(data, &ceilings)
-	if len(ceilings.AllowedActonVersions) == 0 {
-		ceilings.AllowedActonVersions = SupportedActonVersions
-	}
-	if len(ceilings.AllowedTolkCompilerVersions) == 0 {
-		ceilings.AllowedTolkCompilerVersions = SupportedTolkCompilerVersions
-	}
-	return ceilings
 }

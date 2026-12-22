@@ -28,6 +28,41 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+### Security
+
+- The TON Acton connector (`core/pkg/connectors/ton/acton`) takes its limits and
+  sandbox grant from its configuration, and the action, policy hash and approval
+  from the permit, not from the request. Before, a Go program that passed request
+  parameters straight to it let the caller:
+  - set `p0_ceilings`, and so raise the spending limit, open mainnet or choose the
+    accepted Acton and Tolk versions, the versions for every connector in the
+    process;
+  - satisfy the mainnet approval rule with any `approval_ref`;
+  - use a permit for another action, with `action_urn`;
+  - pass the spending limit with `NaN` or a negative amount;
+  - put a `p0_ceilings_hash`, `policy_hash` or `sandbox_grant_ref` of its choice in
+    the record;
+  - run a call that left no receipt, with `metadata` that JSON cannot hold.
+
+  No request to helm-gateway could do this: it refuses mainnet, accepts only
+  decimal amounts and passes none of these fields but the hash of its own limits.
+  Reported and first fixed by @q490107865.
+- With TON Acton configured, helm-gateway does not start when
+  `HELM_GATEWAY_TON_TESTNET_MAX_SPEND` is not a finite, non-negative number.
+  Before, `NaN` and `Inf` switched the testnet spending limit off, and any other
+  such value refused every testnet spend.
+
+### Upgrade notes
+
+- **helm-gateway with TON Acton:** check `HELM_GATEWAY_TON_TESTNET_MAX_SPEND`
+  before you upgrade. The gateway does not start when it is not a finite,
+  non-negative number.
+- **Go programs that import `core/pkg/connectors/ton/acton`** (breaking): set the
+  limits in `Config.DefaultP0`, starting from `DefaultP0Ceilings()`; name the
+  action in the permit's `Scope.AllowedAction`; and bind an approval as
+  `approval_ref` in its `EvidenceBindings`. A request that carries `p0_ceilings`,
+  or another value for one of these fields, is refused.
+
 ## [0.14.0]
 
 This release fixes `helm-ai-kernel verify receipt`, which called a genuine

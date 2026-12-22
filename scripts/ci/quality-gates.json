@@ -319,6 +319,7 @@
         "scripts/release/publish_go_module_tags_test.py",
         "scripts/ci/git_fixture.py",
         "scripts/release/prepare_dev_chart.py",
+        "sdk/go/go.mod",
         "deploy/helm-chart/**",
         "Makefile",
         "scripts/release/stage_release_assets.sh",

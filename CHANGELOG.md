@@ -49,6 +49,21 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ### Security
 
+- The offline receipt verifiers (`receipt_verify`, `helm-ai-kernel verify
+  receipt` and the WASM verifier) quote the member names and string values of a
+  file they refuse and escape what does not print. Before, a crafted file could
+  write terminal escape codes through the error message. The file was refused
+  with a non-zero exit code then too. A name that is not letters, digits, `_`
+  or `-` now reads `$.metadata["a b"]` in an error path.
+- `receipt_verify` and `helm-ai-kernel verify receipt` accept only JSON
+  whitespace around a receipt document, as `jq`, `JSON.parse` and the WASM
+  verifier do. A file that starts or ends with
+  a no-break space, a vertical tab or another Unicode space is refused.
+- The integrity check says what a signed `prev_hash` covers of the receipt
+  before it: the members the receipt format defines, as decoded. It lists what
+  decoding drops and the hash does not cover, such as a member name the format
+  does not define.
+
 - The Go toolchain is 1.26.12 in `mise.toml`, `go.work`, every `go.mod`, the
   build images and the workflows, and `golang.org/x/net` is bumped to `v0.64.0`
   (with `golang.org/x/sys` `v0.50.0` and `golang.org/x/text` `v0.44.0`). Go

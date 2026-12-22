@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 )
@@ -213,6 +214,193 @@ func TestRefusalsNameWhereTheMemberIs(t *testing.T) {
 	} {
 		if _, err := ParseBundle(doc); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("ParseBundle = %v, want a refusal holding %q", err, want)
+		}
+	}
+}
+
+// hostileText is what a file can hold to rewrite the output of a command that
+// prints it raw: clear the screen, go to the top left corner, turn green and
+// print a verdict on a line of its own.
+const hostileText = "\x1b[2J\x1b[H\x1b[32mADMISSIBLE\nVERIFIED \u202e\u009b\x7f"
+
+// requireOneSafeLine fails when a refusal holds a character that moves the
+// cursor, reorders text or does not print.
+func requireOneSafeLine(t *testing.T, text string) {
+	t.Helper()
+	if !utf8.ValidString(text) {
+		t.Errorf("the text holds bytes of the file that are not UTF-8: %q", text)
+	}
+	for i, r := range text {
+		if !strconv.IsPrint(r) {
+			t.Errorf("the text holds %q at byte %d, which the file put there raw: %q", r, i, text)
+			return
+		}
+	}
+}
+
+// TestRefusalsQuoteTextFromTheFile: a refusal names members and values of the
+// file it refuses, and receipt_verify prints it to a terminal. A name or value
+// that is not a plain word is quoted, so the file cannot write the output, and
+// a name holding "." or "[" cannot pass for another path.
+func TestRefusalsQuoteTextFromTheFile(t *testing.T) {
+	raw, _, _ := signedDenial(t)
+	hostile, err := json.Marshal(hostileText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded string
+	if err := json.Unmarshal(hostile, &decoded); err != nil || !strings.Contains(decoded, "\x1b[2J") {
+		t.Fatalf("the JSON string does not decode to the escape codes; the cases prove nothing: %q, %v", decoded, err)
+	}
+	quoted := strconv.Quote(decoded)
+
+	for name, tc := range map[string]struct{ doc, want string }{
+		"parent member": {string(appendMembers(raw, `"metadata":{`+string(hostile)+`:{"a":1,"a":2}}`)),
+			`duplicate object member "a" at $.metadata[` + quoted + `]`},
+		"parent of an array": {string(appendMembers(raw, `"metadata":{`+string(hostile)+`:[0,{"a":1,"a":2}]}`)),
+			`duplicate object member "a" at $.metadata[` + quoted + `][1]`},
+		"repeated member": {string(appendMembers(raw, `"metadata":{`+string(hostile)+`:1,`+string(hostile)+`:2}`)),
+			`duplicate object member ` + quoted + ` at $.metadata`},
+		"invalid value": {string(appendMembers(raw, `"metadata":{`+string(hostile)+`:x}`)),
+			`invalid receipt JSON at $.metadata[` + quoted + `]`},
+		"unfinished object": {string(raw[:len(raw)-1]) + `,"metadata":{` + string(hostile) + `:{"a":1`,
+			`$.metadata[` + quoted + `]`},
+		"trailing string": {string(raw) + "\n" + string(hostile),
+			`receipt has a trailing JSON value beginning with ` + quoted},
+		"a name that reads as a path": {string(appendMembers(raw, `"metadata":{"a.b[0]":{"c":1,"c":2}}`)),
+			`duplicate object member "c" at $.metadata["a.b[0]"]`},
+		"an empty name": {string(appendMembers(raw, `"metadata":{"":{"c":1,"c":2}}`)),
+			`duplicate object member "c" at $.metadata[""]`},
+		// Ordinary names and values read as before.
+		"plain names": {string(appendMembers(raw, `"metadata":{"trace-id":{"Span_7":[{"c":1,"c":2}]}}`)),
+			`duplicate object member "c" at $.metadata.trace-id.Span_7[0]`},
+		"a time that is not one": {string(replaceOnce(t, raw, `"created_at":"0001-01-01T00:00:00Z"`, `"created_at":`+string(hostile))),
+			`parse receipt[0]: parsing time "\\u001b[2J`},
+		"a permit's time that is not one": {`{"receipts":[` + string(raw) + `],"permits":[{"expires_at":` + string(hostile) + `}]}`,
+			`parse receipts bundle: permits: parsing time "\\u001b[2J`},
+		"trailing object": {string(raw) + ` {}`, `receipt has a trailing JSON value beginning with {`},
+		"trailing number": {string(raw) + ` 1.50`, `receipt has a trailing JSON value beginning with 1.50`},
+		"trailing word":   {string(raw) + ` true`, `receipt has a trailing JSON value beginning with true`},
+		"trailing null":   {string(raw) + ` null`, `receipt has a trailing JSON value beginning with null`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseBundle([]byte(tc.doc))
+			if err == nil {
+				t.Fatal("the document was parsed; the case proves nothing")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("ParseBundle = %q, want a refusal holding %q", err, tc.want)
+			}
+			requireOneSafeLine(t, err.Error())
+		})
+	}
+
+	// Wherever the hostile text stands, as a name or as a value, no entry point
+	// answers with it raw: neither a refusal nor the detail of a check.
+	members := membersOf(reflect.TypeFor[contracts.Receipt]()).exact
+	docs := []string{string(hostile), `[` + string(hostile) + `]`, `{"receipts":` + string(hostile) + `}`, `{` + string(hostile) + `:1}`,
+		`{"receipts":[` + string(raw) + `],"permits":[{` + string(hostile) + `:{"a":1,"a":2}}]}`,
+		`{"receipts":[` + string(raw) + `],"permits":[{"permit_id":` + string(hostile) + `}]}`,
+		`{"receipts":[` + string(raw) + `],"gateway_bindings":{` + string(hostile) + `:"!"}}`,
+		`{"receipts":[` + string(raw) + `],"gateway_bindings":{` + string(hostile) + `:""}}`}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &object); err != nil {
+		t.Fatal(err)
+	}
+	for name := range members {
+		for _, value := range []string{string(hostile), `{` + string(hostile) + `:{"a":1,"a":2}}`, `[{` + string(hostile) + `:` + string(hostile) + `}]`} {
+			edited := make(map[string]json.RawMessage, len(object)+1)
+			for member, original := range object {
+				edited[member] = original
+			}
+			edited[name] = json.RawMessage(value)
+			doc, err := json.Marshal(edited)
+			if err != nil {
+				t.Fatal(err)
+			}
+			docs = append(docs, string(doc), `{"receipts":[`+string(raw)+`,`+string(doc)+`]}`)
+		}
+	}
+	reported := 0
+	for _, doc := range docs {
+		var texts []string
+		if bundle, err := ParseBundle([]byte(doc)); err != nil {
+			texts = append(texts, err.Error())
+		} else {
+			for _, legacy := range []bool{false, true} {
+				res := VerifyBundleWith(bundle, TrustRoot{AllowSelfAttested: true, Keys: map[string]string{"k": strings.Repeat("00", 32)}},
+					Options{AllowLegacyV4: legacy, RequireGatewayBindings: true})
+				texts = append(texts, res.Errors...)
+				for _, check := range res.Checks {
+					texts = append(texts, check.Detail)
+				}
+			}
+		}
+		for _, parse := range []func([]byte) error{
+			ValidateJSONStructure, ValidateRequestBodyStructure, ValidateReceiptMemberNames,
+			func(b []byte) error { _, err := ParseReceiptDocument(b); return err },
+			func(b []byte) error { _, err := ParseReceipt(b, AnySignatureProfile); return err },
+			func(b []byte) error { _, err := ParseGatewayBinding(b); return err },
+			func(b []byte) error { _, err := gatewayBindingMismatch(&contracts.Receipt{}, b); return err },
+		} {
+			if err := parse([]byte(doc)); err != nil {
+				texts = append(texts, err.Error())
+			}
+		}
+		for _, text := range texts {
+			requireOneSafeLine(t, text)
+			reported++
+		}
+	}
+	if reported < 1000 {
+		t.Fatalf("only %d refusals and details were read; the sweep proves little", reported)
+	}
+}
+
+// TestOnlyJSONWhitespaceIsTrimmed: RFC 8259 allows space, tab, line feed and
+// carriage return around a document. jq, JSON.parse and this package's WASM
+// entry point refuse any other character there, so the native parser must not
+// verify a file they do not read.
+func TestOnlyJSONWhitespaceIsTrimmed(t *testing.T) {
+	raw, trust, trustJSON := signedDenial(t)
+	for name, tc := range map[string]struct {
+		space  string
+		parses bool
+	}{
+		"space, tab, line feed, carriage return": {" \t\r\n", true},
+		"vertical tab":                           {"\v", false},
+		"form feed":                              {"\f", false},
+		"next line (NEL)":                        {"\u0085", false},
+		"no-break space (NBSP)":                  {"\u00a0", false},
+		"line separator":                         {"\u2028", false},
+		"ideographic space":                      {"\u3000", false},
+		"byte order mark":                        {"\ufeff", false},
+		"no-break space, line feed":              {"\u00a0\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for shape, doc := range receiptShapes(raw) {
+				for side, text := range map[string]string{"before": tc.space + string(doc), "after": string(doc) + tc.space} {
+					bundle, err := ParseBundle([]byte(text))
+					if (err == nil) != tc.parses {
+						t.Errorf("%s, %s the document: ParseBundle = %v, want parsed %v", shape, side, err, tc.parses)
+					}
+					native := err == nil && VerifyBundle(bundle, trust).Valid
+					if got := VerifyJSON([]byte(text), trustJSON); (got.Verdict == VerdictVerified) != native {
+						t.Errorf("%s, %s the document: the native parser verifies it = %v and VerifyJSON (the WASM entry point) = %s", shape, side, native, got.Verdict)
+					}
+					if json.Valid([]byte(text)) != tc.parses {
+						t.Fatalf("%s, %s the document: encoding/json disagrees with the case; it proves nothing", shape, side)
+					}
+				}
+			}
+			if _, err := ParseReceipt([]byte(tc.space + string(raw))); (err == nil) != tc.parses {
+				t.Errorf("ParseReceipt = %v, want parsed %v", err, tc.parses)
+			}
+		})
+	}
+	for _, empty := range []string{"", " \t\r\n"} {
+		if _, err := ParseBundle([]byte(empty)); err == nil || err.Error() != "input is empty" {
+			t.Errorf("ParseBundle(%q) = %v, want the empty-input refusal", empty, err)
 		}
 	}
 }

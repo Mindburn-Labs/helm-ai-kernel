@@ -1973,6 +1973,33 @@ removal_proofs:
       - "core/pkg/receiptverify.TestDeepNestingIsRefusedBeforeItIsWalked"
       - "core/cmd/receipt_verify.TestDeeplyNestedFileIsRefusedWithoutBeingWalked"
   - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "\t\tif !plainMemberName(step.member) {\n"
+    replace: "\t\tif false && !plainMemberName(step.member) {\n"
+    tests:
+      - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+      - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "\t\treturn strconv.Quote(token)\n"
+    replace: "\t\treturn token\n"
+    tests:
+      - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+      - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/pkg/receiptverify/input.go
+    find: "\t\tif (r == utf8.RuneError && size == 1) || !strconv.IsPrint(r) {\n"
+    replace: "\t\tif false && !strconv.IsPrint(r) {\n"
+    tests:
+      - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+      - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/pkg/receiptverify/input.go
+    find: "\ttrimmed := bytes.Trim(raw, jsonWhitespace)\n"
+    replace: "\ttrimmed := bytes.TrimSpace(raw)\n"
+    tests:
+      - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
+  - control: CTL-064
     file: core/pkg/receiptverify/gateway.go
     find: "\tif err := validateJSON(raw, reflect.TypeOf(head)); err != nil {\n"
     replace: "\tif err := ValidateJSONStructure(raw); err != nil {\n"
@@ -6703,8 +6730,11 @@ controls:
       variant of one of them included. Keys of maps and free-form values are
       compared exactly, and one name written twice is refused everywhere. In
       the bundle form a receipt member beside "receipts" is refused, so a
-      reader cannot take a top-level verdict for a checked receipt's. A
-      document nested deeper than 64 levels is refused before it is walked;
+      reader cannot take a top-level verdict for a checked receipt's. Only
+      JSON whitespace is allowed around a document. A refusal of the parser
+      quotes the member names and string values it takes from the document and
+      escapes what does not print, so a refused file cannot write control
+      characters to the terminal it is reported on. A document nested deeper than 64 levels is refused before it is walked;
       the signature check of the EvidencePack verifier
       (embedded_signature_trust) fails for a file under receipts/ or
       07_ATTESTATIONS/ that it refuses for that depth, and its reason counts
@@ -6731,7 +6761,8 @@ controls:
       counts legacy_receipts, names every preimage in preimage_versions, and
       its identity check says a legacy signature does not cover verdict,
       tool_name or timestamp. The integrity check of receiptverify compares
-      nothing and reports not_applicable, never a pass. key_id in a result is
+      nothing and reports not_applicable, never a pass, and for a chain it says
+      what a signed prev_hash covers of the receipt before it. key_id in a result is
       marked as the receipt's unsigned claim, and verify receipt lists the
       members its signature covers and the members it does not.
     status: enforced
@@ -6811,6 +6842,9 @@ controls:
         - "core/pkg/crypto.TestOnlyTheLegacyOptionOpensTheLegacyPreimage"
         - "core/pkg/verifier.TestTeamPackCannotHideADeletedReceiptBehindAnUnsignedStandIn"
         - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsAReceiptFileAsItsReaderDoes"
+        - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+        - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
+        - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
       removal:
         - "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields"
         - "core/pkg/receiptverify.TestCaseVariantSpellingsOfKnownMembersAreRejected"
@@ -6854,8 +6888,12 @@ controls:
         - "core/pkg/crypto.TestOnlyTheLegacyOptionOpensTheLegacyPreimage"
         - "core/pkg/verifier.TestTeamPackCannotHideADeletedReceiptBehindAnUnsignedStandIn"
         - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsAReceiptFileAsItsReaderDoes"
+        - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+        - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
+        - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
       bypass:
         - "core/pkg/receiptverify.TestIntegrityDetailIsTrueOfAChain"
+        - "core/pkg/receiptverify.TestIntegrityDetailSaysWhatPrevHashCovers"
         - "core/pkg/receiptverify.TestFoldNameMatchesEncodingJSON"
         - "core/pkg/receiptverify.TestMemberNamesAreTheOnesEncodingJSONBinds"
         - "core/pkg/receiptverify.TestMembersOfFollowsEncodingJSONFieldRules"

@@ -488,6 +488,10 @@ These rules decide whether a file is checked at all:
   file that carries one does not parse (exit `2`). The bundle's own members
   (`key_id`, `public_key_hex`, `permits`, `gateway_bindings`) and names that
   are not receipt members, such as a `comment`, are accepted.
+- **Only JSON whitespace may surround the document.** Space, tab, line feed
+  and carriage return are accepted. A file that starts or ends with another
+  space character, such as a no-break space, does not parse (exit `2`), as in
+  `jq` and `JSON.parse`.
 - **Nesting is limited to 64 levels.** A file nested deeper is refused before
   it is read further (exit `2`).
 - **A legacy receipt needs `--allow-legacy-v4`.** A receipt with no

@@ -66,14 +66,23 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 - The offline receipt verifiers (`receipt_verify`, `helm-ai-kernel verify
   receipt` and the WASM verifier) quote the member names and string values of a
-  file they refuse and escape what does not print. Before, a crafted file could
-  write terminal escape codes through the error message. The file was refused
-  with a non-zero exit code then too. A name that is not letters, digits, `_`
-  or `-` now reads `$.metadata["a b"]` in an error path.
-- `receipt_verify` and `helm-ai-kernel verify receipt` accept only JSON
-  whitespace around a receipt document, as `jq`, `JSON.parse` and the WASM
-  verifier do. A file that starts or ends with
-  a no-break space, a vertical tab or another Unicode space is refused.
+  file they refuse and escape what does not print. The JSON output of
+  `receipt_verify`, of `helm-ai-kernel verify` in each of its forms, of
+  `evidence inspect`, `diff` and `correlate-host`, and of `replay` writes DEL
+  and the characters above ASCII that do not print, such as C1 controls,
+  direction overrides and no-break spaces, as `\u` escapes, which keeps every
+  value. Before, a crafted file could write terminal control codes through an
+  error message or a value such as `key_id`; a refused file had a non-zero exit
+  code then too. A name that is not letters, digits, `_` or `-` now reads
+  `$.metadata["a b"]` in an error path.
+- `receipt_verify` and `helm-ai-kernel verify receipt` refuse two kinds of
+  receipt file that the WASM verifier already refused. Only JSON whitespace may
+  surround the document, as in `jq` and `JSON.parse`: a no-break space, a
+  vertical tab or another Unicode space there is refused. The file must also be
+  UTF-8: before, a byte that is not UTF-8 in a member the signature does not
+  cover was read as U+FFFD and the receipt verified. The chain checks of
+  `helm-ai-kernel verify` fail a pack when a receipt file they read is not
+  UTF-8. The WASM verifier now applies the whitespace rule to its trust root too.
 - The integrity check says what a signed `prev_hash` covers of the receipt
   before it: the members the receipt format defines, as decoded. It lists what
   decoding drops and the hash does not cover, such as a member name the format

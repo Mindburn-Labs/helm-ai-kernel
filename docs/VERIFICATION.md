@@ -492,6 +492,10 @@ These rules decide whether a file is checked at all:
   and carriage return are accepted. A file that starts or ends with another
   space character, such as a no-break space, does not parse (exit `2`), as in
   `jq` and `JSON.parse`.
+- **The file must be UTF-8.** A file with a byte that is not UTF-8 does not
+  parse (exit `2`), even if the byte is in a member the signature does not
+  cover. JSON readers replace such a byte with U+FFFD or refuse the file, so
+  they would not agree on what it says.
 - **Nesting is limited to 64 levels.** A file nested deeper is refused before
   it is read further (exit `2`).
 - **A legacy receipt needs `--allow-legacy-v4`.** A receipt with no

@@ -46,6 +46,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
@@ -336,8 +337,8 @@ func isManagedAgentReceipt(document map[string]any) bool {
 		version == "managed_agent_execution_receipt.v1"
 }
 
-// ValidateJSONStructure rejects duplicate object members, trailing JSON values
-// and nesting deeper than MaxJSONDepth before encoding/json can collapse or
+// ValidateJSONStructure rejects duplicate object members, trailing JSON values,
+// bytes that are not UTF-8 and nesting deeper than MaxJSONDepth before encoding/json can collapse or
 // recurse into them during typed decoding.
 //
 // It knows no type the document is decoded into, so it compares member names
@@ -375,6 +376,12 @@ func validateJSON(raw []byte, target reflect.Type) error {
 func validateDocument(raw []byte, target reflect.Type, subject string) error {
 	if err := checkJSONDepth(raw); err != nil {
 		return err
+	}
+	// Inside a string encoding/json reads a byte that is not UTF-8 as U+FFFD
+	// instead of refusing it, so a check would pass on text the document does
+	// not hold.
+	if !utf8.Valid(raw) {
+		return fmt.Errorf("%s is not UTF-8 text", subject)
 	}
 	scan := jsonScan{decoder: json.NewDecoder(bytes.NewReader(raw))}
 	scan.decoder.UseNumber()

@@ -5,7 +5,6 @@ package main
 // crypto_compatible_non_conformant and no post-quantum assurance is claimed.
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -75,9 +74,7 @@ func runVerifyDecisionReceiptCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if jsonOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(report); err != nil {
+		if err := cliui.WriteJSON(stdout, report); err != nil {
 			return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitUsage, "verify decision-receipt", "encode report"), errFormat)
 		}
 	} else {

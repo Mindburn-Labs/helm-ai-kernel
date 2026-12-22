@@ -34,7 +34,7 @@ type rawReceiptInput struct {
 // values (metadata, public_key_set, subject) are data and are compared
 // exactly. In the bundle shape, a receipt member beside "receipts" is refused
 // too (bundleDecoyMember). A document nested deeper than MaxJSONDepth is
-// refused before it is walked.
+// refused before it is walked, and one that is not UTF-8 is refused.
 func ParseBundle(raw []byte) (Bundle, error) {
 	input, err := normalizeReceiptInput(raw)
 	if err != nil {
@@ -101,8 +101,8 @@ func ParseReceipt(raw []byte, opts ...ParseOption) (*contracts.Receipt, error) {
 // ValidateReceiptMemberNames applies the member-name rules of ParseReceipt to
 // a document its caller decodes into contracts.Receipt itself: a member that is
 // a receipt member, or a member of a struct a receipt holds, in another letter
-// case is refused, as are one name written twice, a trailing value and nesting
-// deeper than MaxJSONDepth. It does not apply the receipt.v5 signed-member
+// case is refused, as are one name written twice, a trailing value, nesting
+// deeper than MaxJSONDepth and bytes that are not UTF-8. It does not apply the receipt.v5 signed-member
 // contract or ask for one receipt object.
 //
 // It is for a reader of receipts of more than one producer's schema, such as
@@ -179,10 +179,11 @@ func (e decodeError) Error() string {
 	return b.String()
 }
 
-// jsonWhitespace is the whitespace RFC 8259 allows around a document.
-// bytes.TrimSpace also drops Unicode whitespace (no-break space, NEL, vertical
-// tab, form feed), and this verifier would then verify a file that jq,
-// JSON.parse and the WASM entry point refuse to read.
+// jsonWhitespace is the whitespace RFC 8259 allows around a document, a
+// receipt document and the trust root of VerifyJSON alike. bytes.TrimSpace
+// also drops Unicode whitespace (no-break space, NEL, vertical tab, form
+// feed), and this verifier would then read a file that jq and JSON.parse
+// refuse.
 const jsonWhitespace = " \t\r\n"
 
 func normalizeReceiptInput(raw []byte) (rawReceiptInput, error) {

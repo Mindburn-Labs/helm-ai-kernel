@@ -26,6 +26,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/safejson"
 )
 
 // Exit codes used across the CLI. These match the historical kernel
@@ -247,6 +249,8 @@ type errorBody struct {
 }
 
 // FormatErrorJSON renders err as a stable JSON envelope for machine consumers.
+// An error can quote a file the command read, so what does not print is
+// written as a JSON escape (see WriteJSON).
 func FormatErrorJSON(err error) string {
 	body := errorBody{Message: err.Error(), Code: ExitCode(err)}
 	var ce *CliError
@@ -272,7 +276,7 @@ func FormatErrorJSON(err error) string {
 		// in practice; degrade to an inline literal rather than dropping the error.
 		return `{"error":{"message":"error encoding failure","code":1}}`
 	}
-	return string(data)
+	return string(safejson.Escape(data))
 }
 
 // WriteError writes FormatError(err) plus a trailing newline to chrome and
@@ -300,11 +304,16 @@ func WriteErrorFormat(chrome io.Writer, err error, f Format) int {
 }
 
 // WriteJSON encodes v as indented JSON to the data stream. It is the
-// standard way to emit --format=json payloads.
+// standard way to emit --format=json payloads. Characters that do not print
+// are written as JSON escapes, which leaves every value as it is: stdout can be
+// a terminal, and a payload can hold text from a file somebody else wrote.
 func WriteJSON(data io.Writer, v any) error {
-	enc := json.NewEncoder(data)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
+	encoded, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = data.Write(append(safejson.Escape(encoded), '\n'))
+	return err
 }
 
 // ValueFlagNames derives the set of value-taking flags (anything that is not

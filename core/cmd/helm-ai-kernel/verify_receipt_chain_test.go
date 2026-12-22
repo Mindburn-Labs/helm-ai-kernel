@@ -8,9 +8,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -477,6 +480,64 @@ func TestVerifyReceiptCLICountsGatewayBindings(t *testing.T) {
 	if !strings.Contains(one.text, "gateway:   1 gateway receipt(s), 0 binding document(s) verified") {
 		t.Fatalf("the report must say the gateway facts went unchecked:\n%s", one.text)
 	}
+}
+
+// --json prints the receipt's own members too, and encoding/json escapes only
+// the control characters below U+0020. What does not print is written as a JSON
+// escape, on the report and in the error envelope, and a reader gets the same
+// value.
+func TestVerifyReceiptCLIJSONCannotWriteTheTerminal(t *testing.T) {
+	chain := loadFrozenChain(t)
+	const claimed = "k\x7f\u009b2J\u202e\u2066\ufeff\U000e0041 ключ"
+	dir := t.TempDir()
+	receiptPath, keyPath := filepath.Join(dir, "receipt.json"), filepath.Join(dir, "key.pub")
+	raw, err := json.Marshal(cloneReceipt(t, chain.Receipts[0], map[string]any{"receipt_id": claimed, "verdict": claimed, "key_id": claimed}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(os.WriteFile(keyPath, []byte(chain.PublicKeyHex+"\n"), 0o600), os.WriteFile(receiptPath, raw, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"report": receiptPath, "refusal": filepath.Join(dir, claimed)} {
+		var stdout, stderr bytes.Buffer
+		code := Run([]string{"helm-ai-kernel", "verify", "receipt", "--receipt", path, "--trusted-public-key-file", keyPath, "--json"}, &stdout, &stderr)
+		output := stdout.Bytes()
+		if name == "refusal" {
+			output = stderr.Bytes()
+		}
+		if code == 0 || stdout.Len()+stderr.Len() != len(output) {
+			t.Fatalf("%s: exit %d\nstdout: %q\nstderr: %q", name, code, stdout.String(), stderr.String())
+		}
+		for _, r := range stdout.String() + stderr.String() {
+			if r != '\n' && !strconv.IsPrint(r) {
+				t.Fatalf("%s: --json prints %q from the file raw\nstdout: %q\nstderr: %q", name, r, stdout.String(), stderr.String())
+			}
+		}
+		var decoded any
+		if err := json.Unmarshal(output, &decoded); err != nil {
+			t.Fatalf("%s: %v: %q", name, err, output)
+		}
+		if !holdsString(decoded, claimed) {
+			t.Errorf("%s: a JSON reader must get the text unchanged: %q", name, output)
+		}
+	}
+}
+
+// holdsString reports whether a decoded JSON value holds text in a string.
+func holdsString(value any, text string) bool {
+	switch value := value.(type) {
+	case string:
+		return strings.Contains(value, text)
+	case []any:
+		return slices.ContainsFunc(value, func(item any) bool { return holdsString(item, text) })
+	case map[string]any:
+		for _, item := range value {
+			if holdsString(item, text) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Text from the file must not reach the terminal raw, on the report and on the

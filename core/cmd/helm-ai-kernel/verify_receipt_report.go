@@ -300,7 +300,7 @@ func (r receiptReport) unestablished() string {
 	if r.signerTrusted {
 		return ""
 	}
-	return " (among these receipts only, which the supplied key does not establish)"
+	return "; the supplied key does not establish every receipt in this file"
 }
 
 // writeChain states closure and every other check. "Unbroken" is a statement
@@ -344,7 +344,6 @@ func (r receiptReport) writeUnsigned(w io.Writer) {
 	if !listed {
 		return
 	}
-	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins what this verifier\n")
-	writeText(w, "             reads from the ones the receipt format defines, except transparency, log_id and leaf_index. It reads free-form members\n")
-	writeText(w, "             such as metadata whole. Nothing pins any other undefined name, the last receipt's or the ones beside the receipts\n")
+	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins the ones the\n")
+	writeText(w, "             receipt format defines, as this verifier decodes them, except transparency, log_id and leaf_index\n")
 }

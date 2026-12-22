@@ -340,7 +340,7 @@ func TestVerifyReceiptCLITamperedChain(t *testing.T) {
 	foreign := verifyReceiptDocument(t, chain, otherEd25519Key)
 	foreign.requireOutcome(t, 1, "UNVERIFIED")
 	// A forger's own receipts link to each other just as well.
-	if !strings.Contains(foreign.text, "which the supplied key does not establish") {
+	if !strings.Contains(foreign.text, "the supplied key does not establish every receipt") {
 		t.Fatalf("an unbroken chain of unproven receipts is reported without that qualifier:\n%s", foreign.text)
 	}
 
@@ -469,7 +469,7 @@ func TestVerifyReceiptCLICountsGatewayBindings(t *testing.T) {
 	}
 	forged := verifyReceiptBytes(t, raw, otherEd25519Key)
 	forged.requireOutcome(t, 1, "UNVERIFIED")
-	if want := fmt.Sprintf("%d binding document(s) verified (among these receipts only", bindings); !strings.Contains(forged.text, want) {
+	if want := fmt.Sprintf("%d binding document(s) verified; the supplied key does not establish every receipt", bindings); !strings.Contains(forged.text, want) {
 		t.Fatalf("missing %q:\n%s", want, forged.text)
 	}
 	one := verifyReceiptDocument(t, export.Receipts[0], export.PublicKeyHex)

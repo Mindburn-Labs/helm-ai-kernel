@@ -32,9 +32,10 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   receipt that carries no `public_key_set`. A receipt whose signature verifies
   under `--trusted-public-key-file` is `ADMISSIBLE` and exits 0; one that fails
   under it and carries no key of its own is `UNVERIFIED`. The command also takes
-  a JSON array of receipts or a `{"receipts": [...]}` bundle and exits 1 with
-  `BROKEN_CHAIN` when a receipt is missing between two others, repeated or out
-  of order; it cannot see one left out at either end. `--json`
+  a JSON array of receipts or a `{"receipts": [...]}` bundle. When every
+  signature verifies but a receipt is missing between two others, repeated or
+  out of order, it exits 1 with `BROKEN_CHAIN`; it cannot see one left out at
+  either end. `--json`
   keeps its fields and adds `outcome`, `integrity_status`, `receipt_count` and
   `checks`; `integrity_valid` is still false when the file carries no key.
 

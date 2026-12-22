@@ -58,15 +58,12 @@ are labeled DENY / no permit.
 Integrity here is the `receipt.v5` signature over its 13 signed members, not
 the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
-`unsigned_members`: no signature covers them, and rewriting them in a single
-receipt changes neither `integrity_valid` nor the exit status. The exception is
-`public_key_set`, which holds the key `integrity_valid` is checked under:
-replacing that key gives `TAMPERED`. In a chain, the
-next receipt's signed `prev_hash` pins what the verifier reads from the members
-the receipt format defines, except `transparency`, `log_id` and `leaf_index`.
-It reads free-form members such as `metadata` whole, with numbers at double
-precision. Nothing pins any other name the format does not define, the unsigned
-members of the last receipt, or the members of a bundle beside its receipts. The file is read by the parser
+`unsigned_members`. The signature does not cover those, so `integrity_valid`
+does not establish them. One of them, `public_key_set`, holds the key
+`integrity_valid` is checked under. In an unbroken chain, the next receipt's
+signed `prev_hash` pins the members the receipt format defines, as the verifier
+decodes them, except `transparency`, `log_id` and `leaf_index`. The last receipt
+has no next one. The file is read by the parser
 `receipt_verify` uses, so the rules under
 [Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
 

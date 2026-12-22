@@ -136,6 +136,9 @@ func New(cfg Config) (*Adapter, error) {
 	if cfg.MaxTestnetSpend == "" {
 		cfg.MaxTestnetSpend = "1"
 	}
+	if _, ok := acton.ParseTON(cfg.MaxTestnetSpend); !ok {
+		return nil, fmt.Errorf("the testnet spend ceiling %q is not a finite, non-negative number", cfg.MaxTestnetSpend)
+	}
 	if len(cfg.NetworkDestinations) == 0 {
 		cfg.NetworkDestinations = []string{"testnet.toncenter.com"}
 	}
@@ -348,6 +351,7 @@ func (a *Adapter) Dispatch(ctx context.Context, creds adapters.TokenSource, effe
 	permit := &effects.EffectPermit{
 		PermitID: inv.PermitID, IntentHash: "sha256:" + digest, ConnectorID: acton.ConnectorID,
 		IssuerID:         "helm-gateway",
+		Scope:            effects.EffectScope{AllowedAction: string(o.action)},
 		EvidenceBindings: map[string]string{"sandbox_grant_hash": grant.GrantHash},
 	}
 	out, err := conn.Execute(ctx, permit, string(o.action), ar.params(o, inv, ceilings.Hash()))

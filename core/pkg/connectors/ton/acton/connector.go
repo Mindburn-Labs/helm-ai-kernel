@@ -48,7 +48,7 @@ func (c *Connector) Execute(ctx context.Context, permit *effects.EffectPermit, t
 	}
 	action, ok := ResolveAction(toolName, params)
 	if !ok {
-		env := fallbackEnvelopeForUnknown(toolName, params, permit)
+		env := c.fallbackEnvelopeForUnknown(toolName, params, permit)
 		receipt, err := NewPreDispatchReceipt(env, deny(ReasonUnknownCommand, "unknown Acton action"))
 		if err == nil {
 			_ = c.appendProofNode(proofgraph.NodeTypeIntent, receipt)
@@ -57,7 +57,7 @@ func (c *Connector) Execute(ctx context.Context, permit *effects.EffectPermit, t
 	}
 	effectIndex, ok := intParam(params, "effect_index", 0)
 	if !ok {
-		env := fallbackEnvelopeForAction(action, params, permit)
+		env := c.fallbackEnvelopeForAction(action, params, permit)
 		receipt, err := NewPreDispatchReceipt(env, deny(ReasonArgvRejected, "effect_index must be a non-negative int"))
 		if err == nil {
 			_ = c.appendProofNode(proofgraph.NodeTypeIntent, receipt)
@@ -66,33 +66,27 @@ func (c *Connector) Execute(ctx context.Context, permit *effects.EffectPermit, t
 	}
 	env, err := NewEnvelope(params, action, permit.IntentHash, effectIndex)
 	if err != nil {
-		env = fallbackEnvelopeForAction(action, params, permit)
+		env = c.fallbackEnvelopeForAction(action, params, permit)
 		receipt, receiptErr := NewPreDispatchReceipt(env, deny(reasonFromError(err, ReasonArgvRejected), err.Error()))
 		if receiptErr == nil {
 			_ = c.appendProofNode(proofgraph.NodeTypeIntent, receipt)
 		}
 		return receipt, receiptErr
 	}
-	env.PolicyHash = firstNonEmpty(env.PolicyHash, permit.PolicyHash)
-	if env.P0CeilingsHash == "" {
-		p0 := policyFromParams(params)
-		env.P0CeilingsHash = p0.Hash()
+	// A call whose envelope has no hash would run and leave no receipt.
+	if _, err := env.Hash(); err != nil {
+		return nil, fmt.Errorf("ton.acton: the call cannot be recorded: %w", err)
 	}
+	authorityErr := c.bindAuthority(permit, params, env)
 	grant, bindingErr := c.boundSandboxGrant(permit, params, env)
 	if bindingErr != nil {
-		receipt, receiptErr := NewPreDispatchReceipt(env, deny(reasonFromError(bindingErr, ReasonSandboxGrantRequired), bindingErr.Error()))
-		if receiptErr == nil {
-			_ = c.appendProofNode(proofgraph.NodeTypeIntent, env)
-			_ = c.appendProofNode(proofgraph.NodeTypeAttestation, receipt)
-		}
-		return receipt, receiptErr
+		return c.refuse(env, deny(reasonFromError(bindingErr, ReasonSandboxGrantRequired), bindingErr.Error()))
+	}
+	if authorityErr != nil {
+		return c.refuse(env, deny(ReasonArgvRejected, authorityErr.Error()))
 	}
 	manifest := scriptManifestFromParams(params)
-	ceilings := c.defaultP0
-	if _, ok := params["p0_ceilings"]; ok {
-		ceilings = policyFromParams(params)
-	}
-	decision := EvaluatePolicy(env, ceilings, grant, manifest)
+	decision := EvaluatePolicy(env, c.defaultP0, grant, manifest)
 	_ = c.appendProofNode(proofgraph.NodeTypeIntent, env)
 	if !decision.Dispatch {
 		receipt, err := NewPreDispatchReceipt(env, decision)
@@ -111,6 +105,8 @@ func (c *Connector) Execute(ctx context.Context, permit *effects.EffectPermit, t
 }
 
 func (c *Connector) boundSandboxGrant(permit *effects.EffectPermit, params map[string]any, env *ActonCommandEnvelope) (*contracts.SandboxGrant, error) {
+	declaredHash, declaredRef := env.SandboxGrantHash, env.SandboxGrantRef
+	env.SandboxGrantHash, env.SandboxGrantRef = "", "" // a refusal must not name a grant that nothing checked
 	if _, ok := params["sandbox_grant"]; ok {
 		return nil, fmt.Errorf("%s: caller supplied sandbox_grant is not trusted", ReasonSandboxGrantRequired)
 	}
@@ -128,11 +124,52 @@ func (c *Connector) boundSandboxGrant(permit *effects.EffectPermit, params map[s
 	if boundHash != sealed.GrantHash {
 		return nil, fmt.Errorf("%s: permit sandbox_grant_hash mismatch", ReasonSandboxGrantRequired)
 	}
-	if env.SandboxGrantHash != "" && env.SandboxGrantHash != boundHash {
+	if declaredHash != "" && declaredHash != boundHash {
 		return nil, fmt.Errorf("%s: envelope sandbox_grant_hash mismatch", ReasonSandboxGrantRequired)
 	}
-	env.SandboxGrantHash = boundHash
+	if declaredRef != "" && declaredRef != c.defaultGrant.GrantID {
+		return nil, fmt.Errorf("%s: sandbox_grant_ref is not the connector's grant", ReasonSandboxGrantRequired)
+	}
+	env.SandboxGrantHash, env.SandboxGrantRef = boundHash, c.defaultGrant.GrantID
 	return c.defaultGrant, nil
+}
+
+// bindAuthority checks that the permit is for this action, and fills the
+// envelope's policy hash and approval from the permit and its ceilings hash from
+// the connector's configuration. A request cannot set them. If it carries
+// ceilings, or names another value, the call is refused: ignoring the field
+// would hide that it has no effect.
+func (c *Connector) bindAuthority(permit *effects.EffectPermit, params map[string]any, env *ActonCommandEnvelope) error {
+	policy, approval, ceilings := env.PolicyHash, env.ApprovalRef, env.P0CeilingsHash
+	env.PolicyHash = permit.PolicyHash
+	env.ApprovalRef = strings.TrimSpace(permit.EvidenceBindings["approval_ref"])
+	env.P0CeilingsHash = c.defaultP0.Hash()
+	if permit.Scope.AllowedAction != string(env.ActionURN) {
+		return fmt.Errorf("permit action %q does not authorize %q", permit.Scope.AllowedAction, env.ActionURN)
+	}
+	if _, ok := params["p0_ceilings"]; ok {
+		return fmt.Errorf("caller supplied p0_ceilings are not trusted")
+	}
+	if ceilings != "" && ceilings != env.P0CeilingsHash {
+		return fmt.Errorf("p0_ceilings_hash is not the hash of the connector's ceilings")
+	}
+	if policy != "" && policy != env.PolicyHash {
+		return fmt.Errorf("policy_hash is not the one the permit carries")
+	}
+	if approval != "" && approval != env.ApprovalRef {
+		return fmt.Errorf("approval_ref is not the one the permit binds")
+	}
+	return nil
+}
+
+// refuse records a call that is not dispatched and returns its receipt.
+func (c *Connector) refuse(env *ActonCommandEnvelope, decision PolicyDecision) (any, error) {
+	receipt, err := NewPreDispatchReceipt(env, decision)
+	if err == nil {
+		_ = c.appendProofNode(proofgraph.NodeTypeIntent, env)
+		_ = c.appendProofNode(proofgraph.NodeTypeAttestation, receipt)
+	}
+	return receipt, err
 }
 
 func (c *Connector) appendProofNode(t proofgraph.NodeType, payload any) error {
@@ -164,15 +201,15 @@ func scriptManifestFromParams(params map[string]any) *ScriptManifest {
 	return nil
 }
 
-func fallbackEnvelopeForUnknown(toolName string, params map[string]any, permit *effects.EffectPermit) *ActonCommandEnvelope {
-	env := fallbackEnvelopeForAction(ActionVersion, params, permit)
+func (c *Connector) fallbackEnvelopeForUnknown(toolName string, params map[string]any, permit *effects.EffectPermit) *ActonCommandEnvelope {
+	env := c.fallbackEnvelopeForAction(ActionVersion, params, permit)
 	env.ActionURN = ActionURN(toolName)
 	env.RiskClass = RiskT3
 	env.Argv = []string{"acton"}
 	return env
 }
 
-func fallbackEnvelopeForAction(action ActionURN, params map[string]any, permit *effects.EffectPermit) *ActonCommandEnvelope {
+func (c *Connector) fallbackEnvelopeForAction(action ActionURN, params map[string]any, permit *effects.EffectPermit) *ActonCommandEnvelope {
 	spec, ok := commandSpecs[action]
 	if !ok {
 		spec = CommandSpec{URN: action, RiskClass: RiskT3, ExecutorKind: ExecutorDigital}
@@ -197,16 +234,8 @@ func fallbackEnvelopeForAction(action ActionURN, params map[string]any, permit *
 		Network:          spec.Network,
 		Argv:             []string{"acton", spec.ActonSubcommand},
 		PolicyHash:       permit.PolicyHash,
+		P0CeilingsHash:   c.defaultP0.Hash(),
 		IdempotencyKey:   DeriveIdempotencyKey(permit.IntentHash, string(action), 0),
 		CreatedAtLamport: uint64Param(params, "created_at_lamport", 1),
 	}
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }

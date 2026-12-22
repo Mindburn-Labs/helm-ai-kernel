@@ -22,10 +22,19 @@ func TestTONActonIsOptionalAndAllOrNothing(t *testing.T) {
 		"rpc without wallets":     {envTONActonBin: bin, envTONActonWorkspace: dir, envTONRPCURL: "https://x.example"},
 		"relative binary":         {envTONActonBin: "acton", envTONActonWorkspace: dir},
 		"plain http remote rpc":   {envTONActonBin: bin, envTONActonWorkspace: dir, envTONRPCURL: "http://x.example"},
+		"spend ceiling NaN":       {envTONActonBin: bin, envTONActonWorkspace: dir, envTONMaxSpend: "NaN"},
+		"spend ceiling Inf":       {envTONActonBin: bin, envTONActonWorkspace: dir, envTONMaxSpend: "Inf"},
+		"spend ceiling negative":  {envTONActonBin: bin, envTONActonWorkspace: dir, envTONMaxSpend: "-1"},
 		"wallets file unreadable": {envTONActonBin: bin, envTONActonWorkspace: dir, "HELM_GATEWAY_TON_TESTNET_WALLETS_FILE": filepath.Join(dir, "none")},
 	} {
 		if _, _, err := tonActonFromEnv(env(m)); err == nil {
 			t.Errorf("%s was accepted", name)
+		}
+	}
+
+	for _, spend := range []string{"0", "3", "0.05", "1000000", ".5", "1e3"} {
+		if _, _, err := tonActonFromEnv(env(map[string]string{envTONActonBin: bin, envTONActonWorkspace: dir, envTONMaxSpend: spend})); err != nil {
+			t.Errorf("spend ceiling %s: %v", spend, err)
 		}
 	}
 

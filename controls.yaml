@@ -6277,7 +6277,7 @@ controls:
     config:
       - "HELM_GATEWAY_TON_ACTON_BIN and HELM_GATEWAY_TON_ACTON_WORKSPACE (absolute paths, both or neither) install the operations that do not run over tenant files."
       - "HELM_GATEWAY_TON_ACTON_ISOLATION_CMD (a JSON array whose first element is an absolute program) adds the operations that run over tenant files."
-      - "HELM_GATEWAY_TON_TESTNET_RPC_URL and HELM_GATEWAY_TON_TESTNET_WALLETS_FILE (both or neither, only with the isolation command) add the testnet operations; HELM_GATEWAY_TON_TESTNET_MAX_SPEND is their per-action TON ceiling, default 1. These are operator-provided: the gateway chart does not mount a wallets file or set these variables yet."
+      - "HELM_GATEWAY_TON_TESTNET_RPC_URL and HELM_GATEWAY_TON_TESTNET_WALLETS_FILE (both or neither, only with the isolation command) add the testnet operations; HELM_GATEWAY_TON_TESTNET_MAX_SPEND is their per-action TON ceiling, a finite, non-negative number, default 1; with Acton configured, helm-gateway does not start with another value. These are operator-provided: the gateway chart does not mount a wallets file or set these variables yet."
     protected_operations:
       - "Running Acton for a tenant, and broadcasting from the gateway's testnet wallet, through the Propose, Dispatch and Observe path of helm-gateway."
     bypass_assumptions:

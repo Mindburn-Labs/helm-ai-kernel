@@ -515,14 +515,6 @@ func TestCoveragePolicySandboxWalletAndVerificationBranches(t *testing.T) {
 		t.Fatalf("library allow decision: %#v", decision)
 	}
 
-	if policyFromParams(map[string]any{"p0_ceilings": func() {}}).Hash() != DefaultP0Ceilings().Hash() {
-		t.Fatal("unmarshalable policy should fall back to defaults")
-	}
-	policy := policyFromParams(map[string]any{"p0_ceilings": map[string]any{"MAX_TON_SPEND_PER_ACTION": "3", "allowed_acton_versions": []string{}, "allowed_tolk_compiler_versions": []string{}}})
-	if policy.MaxTONSpendPerAction != "3" || len(policy.AllowedActonVersions) == 0 || len(policy.AllowedTolkCompilerVersions) == 0 {
-		t.Fatalf("policy default allowed versions missing: %#v", policy)
-	}
-
 	if err := ValidateSourceVerification(buildEnv); err != nil {
 		t.Fatalf("non-verifier source validation should pass: %v", err)
 	}
@@ -630,9 +622,6 @@ func TestCoverageConnectorRunnerAndDriftBranches(t *testing.T) {
 	unknown := receiptAny.(*ActonReceipt)
 	if unknown.ReasonCode != ReasonUnknownCommand || unknown.ActionURN != ActionURN("missing.action") {
 		t.Fatalf("unknown fallback receipt mismatch: %#v", unknown)
-	}
-	if firstNonEmpty("", "", "x") != "x" || firstNonEmpty("", "") != "" {
-		t.Fatal("firstNonEmpty mismatch")
 	}
 
 	manifest := scriptManifest("contracts/scripts/deploy.tolk", "sha256:script", NetworkTestnet)

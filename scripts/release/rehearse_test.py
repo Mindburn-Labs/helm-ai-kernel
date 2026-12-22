@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,11 @@ from unittest import mock
 
 import rehearse
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+
+import git_fixture  # noqa: E402
+
+setUpModule = git_fixture.isolate
 ROOT = rehearse.ROOT
 FAKE_OASDIFF = """#!/usr/bin/env bash
 if [ "${FAKE_OASDIFF_BREAKING:-0}" = 1 ]; then echo '[{"level":3}]'; exit 1; fi

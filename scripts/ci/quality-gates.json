@@ -333,6 +333,7 @@
         "scripts/release/workflow/**",
         "scripts/release/publish_go_module_tags.sh",
         "scripts/release/publish_go_module_tags_test.py",
+        "scripts/ci/git_fixture.py",
         "scripts/release/prepare_dev_chart.py",
         "deploy/helm-chart/**",
         "Makefile",
@@ -657,6 +658,8 @@
         ".github/workflows/release.yml",
         "scripts/ci/contract_breaking.sh",
         "scripts/ci/test_contract_breaking.sh",
+        "scripts/ci/git_fixture.py",
+        "scripts/ci/git_fixture.sh",
         "scripts/ci/quality-gates.json",
         "scripts/ci/quality.py",
         "Makefile"
@@ -673,6 +676,7 @@
         ".github/workflows/release-rehearsal.yml",
         "scripts/release/rehearse.py",
         "scripts/release/rehearse_test.py",
+        "scripts/ci/git_fixture.py",
         "scripts/release/check_version_drift.py",
         "scripts/release/version_drift_*.py",
         "scripts/release/console_local_sidecar.py",
@@ -741,6 +745,7 @@
         "scripts/ci/contract_breaking.sh",
         "scripts/ci/check_proto_lint_exemptions.sh",
         "scripts/ci/test_proto_gates.sh",
+        "scripts/ci/git_fixture.sh",
         "Makefile"
       ]
     },
@@ -1140,7 +1145,7 @@
     },
     {
       "id": "gate-self-tests",
-      "seconds": 7,
+      "seconds": 25,
       "title": "Gate script self-tests",
       "command": "python3 -m unittest discover -s scripts/ci -p '*_test.py' && python3 -m unittest discover -s scripts/ci -p 'test_*.py'",
       "timeout_seconds": 600,

@@ -1021,6 +1021,16 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             sorted([*assets, *(f"{name}.cosign.bundle" for name in assets)]),
         )
 
+    def test_release_builds_start_from_an_empty_build_cache(self) -> None:
+        # A restored cache could put foreign object code into signed binaries,
+        # and a second build that reuses the first one's cache compiles nothing.
+        for name in ("binaries", "reproducibility-check"):
+            with self.subTest(job=name):
+                self.assertIn("          cache: false\n", self.job(name))
+                self.assertNotIn("cache-dependency-path", self.job(name))
+        builds = re.findall(r"^\s*(.*)make release-binaries-reproducible$", self.job("reproducibility-check"), re.MULTILINE)
+        self.assertEqual(builds, ['GOCACHE="$(mktemp -d)" '] * 2)
+
     def test_reproducibility_hash_lists_compare_contents(self) -> None:
         """The hash lists keep each hash, so two builds that differ fail the diff.
 

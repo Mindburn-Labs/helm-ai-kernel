@@ -186,7 +186,9 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version: "1.26.12"
-          cache-dependency-path: "**/go.sum"
+          # This job signs what it builds, so it never compiles from a restored
+          # shared build cache.
+          cache: false
       - name: Require explicit external release EvidencePack trust
         run: bash scripts/release/workflow/require_release_evidence_trust.sh
       - name: Build and stage release assets
@@ -255,10 +257,12 @@ jobs:
       - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6
         with:
           go-version: "1.26.12"
-          cache-dependency-path: "**/go.sum"
+          # Two builds that share a build cache prove little about each other:
+          # no restored cache, and each build below gets its own empty one.
+          cache: false
       - name: First reproducible build
         run: |
-          make release-binaries-reproducible
+          GOCACHE="$(mktemp -d)" make release-binaries-reproducible
           mkdir -p /tmp/build1
           cp -r bin/helm-ai-kernel-* bin/receipt_verify-* bin/SHA256SUMS.txt /tmp/build1/
           # Drop only the directory: each line keeps its hash, so the diff below
@@ -267,7 +271,7 @@ jobs:
       - name: Clean and second reproducible build
         run: |
           rm -f bin/helm-ai-kernel-* bin/receipt_verify-* bin/SHA256SUMS.txt
-          make release-binaries-reproducible
+          GOCACHE="$(mktemp -d)" make release-binaries-reproducible
           shasum -a 256 bin/helm-ai-kernel-* bin/receipt_verify-* | sed 's#  .*/#  #' > /tmp/build2.sha256
       - name: Diff hashes (must be identical)
         run: |

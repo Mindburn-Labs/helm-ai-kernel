@@ -27,7 +27,7 @@ func Escape(data []byte) []byte {
 	if !bytes.ContainsFunc(data, hidden) {
 		return data
 	}
-	out := make([]byte, 0, len(data)+len(data)/8)
+	out := make([]byte, 0, len(data))
 	for len(data) > 0 {
 		r, size := utf8.DecodeRune(data)
 		switch {

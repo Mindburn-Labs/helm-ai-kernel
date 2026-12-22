@@ -975,7 +975,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
 
         # Reproducibility: both reproducible builds compare the verifier too.
         reproducibility = self.job("reproducibility-check")
-        self.assertIn("cp -r bin/helm-ai-kernel-* bin/receipt_verify-* bin/SHA256SUMS.txt /tmp/build1/", reproducibility)
+        self.assertIn("cp -R bin/helm-ai-kernel-* bin/receipt_verify-* bin/SHA256SUMS.txt /tmp/build1/", reproducibility)
         self.assertIn(
             "shasum -a 256 /tmp/build1/helm-* /tmp/build1/receipt_verify-* | sed 's#  .*/#  #' > /tmp/build1.sha256",
             reproducibility,
@@ -1024,10 +1024,16 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
     def test_release_builds_start_from_an_empty_build_cache(self) -> None:
         # A restored cache could put foreign object code into signed binaries,
         # and a second build that reuses the first one's cache compiles nothing.
-        for name in ("binaries", "reproducibility-check"):
+        # The rule covers each job that can write or sign, now and later.
+        names = re.findall(r"^  ([a-z0-9-]+):$", self.workflow[self.workflow.index("\njobs:\n"):], re.MULTILINE)
+        guarded = [name for name in names if re.search(r"^      [a-z-]+: write$", self.job(name), re.MULTILINE)]
+        for name in ("binaries", "go-sdk-tag"):
+            self.assertIn(name, guarded)
+        for name in [*guarded, "reproducibility-check"]:
             with self.subTest(job=name):
-                self.assertIn("          cache: false\n", self.job(name))
-                self.assertNotIn("cache-dependency-path", self.job(name))
+                job = self.job(name)
+                self.assertEqual(job.count("uses: actions/setup-go@"), job.count("          cache: false\n"))
+                self.assertNotIn("uses: actions/cache", job)
         builds = re.findall(r"^\s*(.*)make release-binaries-reproducible$", self.job("reproducibility-check"), re.MULTILINE)
         self.assertEqual(builds, ['GOCACHE="$(mktemp -d)" '] * 2)
 

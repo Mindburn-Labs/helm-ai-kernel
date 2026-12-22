@@ -4,9 +4,10 @@
 # policy. It runs only for pull requests that touch one of the paths below; keep
 # them in step with .github/labeler.yml.
 #
-# It runs on `pull_request`, because GitHub refuses `pull_request_target` runs
-# in this repository with `startup_failure`. Pull requests from forks and from
-# Dependabot get a read-only token, so they are skipped.
+# It runs on `pull_request`, because `pull_request_target` runs end in
+# `startup_failure` in this repository. A pull request from a fork gets a
+# read-only token, so it is skipped. The labels come from the branch's own copy
+# of .github/labeler.yml, so an edit of that file is on the list too.
 name: Tier labels
 
 on:
@@ -15,6 +16,7 @@ on:
     paths:
       - '.github/workflows/**'
       - '.github/dependabot.yml'
+      - '.github/labeler.yml'
       - 'CODEOWNERS'
       - '.github/CODEOWNERS'
       - '**/migrations/**'
@@ -47,9 +49,7 @@ concurrency:
 
 jobs:
   label:
-    if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.user.login != 'dependabot[bot]'
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

@@ -130,15 +130,22 @@ checks:
       title: "P2 overlay can narrow but never widen P1; P1 bounded by P0 ceilings"
       verification:
         kind: go_test
+        target: "./core/pkg/pdp/..."
+        match: "TestManagedPolicyPDPFailClosedPrecedence|TestNewManagedPolicyPDPRejectsInvalidContracts"
+      references:
+        - "core/pkg/pdp/managed_policy.go"
+      required: true
+
+    - id: delegation.session_tools
+      axis: 4
+      title: "A delegate cannot use more tools than its session was granted"
+      verification:
+        kind: go_test
         target: "./core/pkg/identity/..."
         match: "TestDelegationSession_EffectiveTools"
       references:
         - "core/pkg/identity/delegation.go"
-      # HELM-756: this used to point at proofs/DelegationModel.tla, which never
-      # defined NarrowingOnly and was never model-checked. The session test
-      # above shows a delegate cannot use more than it was granted; the overlay
-      # rule itself has no dedicated test yet, so the check is not required.
-      required: false
+      required: true
 
     - id: delegation.continuous_aith
       axis: 4

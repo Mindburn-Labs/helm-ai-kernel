@@ -1037,6 +1037,24 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         builds = re.findall(r"^\s*(.*)make release-binaries-reproducible$", self.job("reproducibility-check"), re.MULTILINE)
         self.assertEqual(builds, ['GOCACHE="$(mktemp -d)" '] * 2)
 
+    def test_binaries_carry_a_commit_stamp_of_fixed_length(self) -> None:
+        # Git shortens a hash to a length that depends on the checkout, so a
+        # rebuild of the same commit in a fuller clone had other bytes.
+        stamps = set()
+        for length in ("7", "40"):
+            result = subprocess.run(
+                ["make", "-s", "-f", "-", "print-commit"],
+                cwd=ROOT,
+                input="include Makefile\nprint-commit:\n\t@echo $(GIT_COMMIT)\n",
+                env={**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": length},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            stamps.add(result.stdout.strip())
+        self.assertEqual(len(stamps), 1, stamps)
+        self.assertRegex(stamps.pop(), r"^[0-9a-f]{12}$")
+
     def test_reproducibility_hash_lists_compare_contents(self) -> None:
         """The hash lists keep each hash, so two builds that differ fail the diff.
 

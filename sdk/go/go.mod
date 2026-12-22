@@ -14,3 +14,9 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260819154853-08b0e4226688 // indirect
 )
+
+// Go reads retractions only from the highest version, so keep these for good.
+retract (
+	v1.2.4 // Contains retractions only.
+	v1.2.3 // Published by accident from a test fixture; contains no SDK code.
+)

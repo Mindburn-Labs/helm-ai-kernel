@@ -96,5 +96,15 @@ class PublishGoModuleTagsTest(unittest.TestCase):
         self.assertEqual(self.remote_ref("refs/tags/*"), "")
 
 
+class SdkRetractionTest(unittest.TestCase):
+    def test_sdk_module_retracts_the_accidental_versions(self):
+        # Go reads retractions only from the highest version of a module. A release
+        # above v1.2.4 without this block would make both versions selectable again.
+        go_mod = (SCRIPT.parents[2] / "sdk/go/go.mod").read_text()
+        block = go_mod.partition("\nretract (\n")[2].partition("\n)")[0]
+        retracted = {line.split()[0] for line in block.splitlines()}
+        self.assertLessEqual({"v1.2.3", "v1.2.4"}, retracted)
+
+
 if __name__ == "__main__":
     unittest.main()

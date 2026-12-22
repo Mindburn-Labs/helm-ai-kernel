@@ -352,11 +352,12 @@ func TestVerifyReceiptCLISaysWhatTheSignatureCovers(t *testing.T) {
 		t.Fatalf("text verify exit = %d stderr=%s", code, stderr.String())
 	}
 	text := stdout.String()
-	for _, want := range []string{"integrity: true", "13 signed members", "unsigned:", "tool_name", "no signature covers"} {
+	for _, want := range []string{"integrity: true", "13 signed members", "unsigned:", "tool_name"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the text report must say what the signature covers and what it does not (missing %q):\n%s", want, text)
 		}
 	}
+	requireUnsignedNote(t, text)
 	if strings.Contains(text, "wire_transfer") {
 		t.Fatalf("the text report prints the value of an unsigned member as if it were established:\n%s", text)
 	}

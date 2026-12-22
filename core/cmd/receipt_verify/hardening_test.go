@@ -71,6 +71,94 @@ func TestCaseVariantShadowMembersAreNotVerified(t *testing.T) {
 	}
 }
 
+// TestRefusalCannotWriteTheTerminal: a file that is refused is named in the
+// error printed to stderr. A member name or a trailing string that holds
+// terminal escape codes could clear the screen and print a verdict of its own,
+// so it is printed quoted, on the one line of the refusal.
+func TestRefusalCannotWriteTheTerminal(t *testing.T) {
+	raw, key := frozenGatewayDenial(t)
+	const forged = `"\u001b[2J\u001b[H\u001b[32mVERIFIED — 1 receipt(s)\n"`
+	withMember := func(members string) []byte { return []byte(string(raw[:len(raw)-1]) + `,` + members + `}`) }
+	for name, doc := range map[string][]byte{
+		"a member name on the path": withMember(`"metadata":{` + forged + `:{"a":1,"a":2}}`),
+		"a repeated member name":    withMember(`"metadata":{` + forged + `:1,` + forged + `:2}`),
+		"a trailing string":         []byte(string(raw) + "\n" + forged),
+		"a time that is not one":    withMember(`"provenance":{"generated_at":` + strings.TrimSuffix(forged, `"`) + "\x7f\"}"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := execute(t, "--receipt", writeFile(t, "forged.json", doc), "--key", key)
+			if code != 2 || stdout != "" {
+				t.Fatalf("exit %d, want 2 and no verdict\nstdout: %q\nstderr: %q", code, stdout, stderr)
+			}
+			line, rest, ended := strings.Cut(stderr, "\n")
+			if !ended || rest != "" || !strings.HasPrefix(line, "error: ") {
+				t.Errorf("the refusal must be one line: %q", stderr)
+			}
+			for _, r := range line {
+				if !strconv.IsPrint(r) {
+					t.Fatalf("the refusal prints %q from the file raw: %q", r, stderr)
+				}
+			}
+			if !strings.Contains(line, `[2J`) || !strings.Contains(line, `[32mVERIFIED`) {
+				t.Errorf("the refusal must name the text it refused, escaped: %q", stderr)
+			}
+		})
+	}
+}
+
+// TestJSONVerdictCannotWriteTheTerminal: key_id in the JSON verdict is the
+// receipt's own member, and encoding/json escapes only the control characters
+// below U+0020. A C1 control sequence, a direction override or DEL in it
+// reached the terminal raw, on a verdict that says valid. The value a JSON
+// reader takes from the output is unchanged.
+func TestJSONVerdictCannotWriteTheTerminal(t *testing.T) {
+	raw, key := frozenGatewayDenial(t)
+	const claimed = "k\x7f\u009b2J\u202e\u2066\ufeff\U000e0041 ключ"
+	quoted, err := json.Marshal(claimed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var members map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &members); err != nil {
+		t.Fatal(err)
+	}
+	members["key_id"] = quoted
+	doc, err := json.Marshal(members)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hexKey := splitKeySpec(key)
+	code, stdout, stderr := execute(t, "--receipt", writeFile(t, "claimed.json", doc), "--key", hexKey, "--json")
+	if code != 0 {
+		t.Fatalf("exit %d, want 0: key_id is not signed, so the receipt still verifies\nstdout: %q\nstderr: %q", code, stdout, stderr)
+	}
+	for _, r := range stdout {
+		if r != '\n' && !strconv.IsPrint(r) {
+			t.Fatalf("the JSON verdict prints %q from the file raw: %q", r, stdout)
+		}
+	}
+	var verdict struct {
+		KeyID string `json:"key_id"`
+	}
+	if err := json.Unmarshal([]byte(stdout), &verdict); err != nil || verdict.KeyID != claimed {
+		t.Errorf("a JSON reader must get key_id as the receipt states it, %q: got %q, %v", claimed, verdict.KeyID, err)
+	}
+	if !strings.Contains(stdout, "ключ") {
+		t.Errorf("letters that print must stay readable: %q", stdout)
+	}
+}
+
+// TestFileThatIsNotUTF8IsNotVerified: the WASM verifier refuses such a file,
+// and this command verified it, reading U+FFFD where the file holds the byte.
+func TestFileThatIsNotUTF8IsNotVerified(t *testing.T) {
+	raw, key := frozenGatewayDenial(t)
+	doc := []byte(string(raw[:len(raw)-1]) + ",\"metadata\":{\"note\":\"a\xff\x9b2J\"}}")
+	code, stdout, stderr := execute(t, "--receipt", writeFile(t, "bytes.json", doc), "--key", key)
+	if code != 2 || stdout != "" || stderr != "error: receipt is not UTF-8 text\n" {
+		t.Fatalf("exit %d, want 2 and a refusal that names the encoding\nstdout: %q\nstderr: %q", code, stdout, stderr)
+	}
+}
+
 // replayAsLegacy re-splits the bytes a receipt.v5 signature covers into the
 // eight colon-joined fields of the legacy v4 preimage and returns a receipt
 // file with no signature_version that carries the same signature and claims

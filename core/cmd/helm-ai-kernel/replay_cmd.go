@@ -1,11 +1,11 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 
+	cliui "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/tape"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/packfs"
 )
@@ -90,14 +90,13 @@ func runReplayCmd(args []string, stdout, stderr io.Writer) int {
 	fail := func(err error) int {
 		writeText(stderr, "Error: %s\n", err)
 		if jsonOutput {
-			data, _ := json.MarshalIndent(map[string]any{
+			_ = cliui.WriteJSON(stdout, map[string]any{
 				"evidence_dir":     evidenceDir,
 				"entries_replayed": 0,
 				"replay_status":    replayStatusNotRun,
 				"seal_checked":     false,
 				"error":            err.Error(),
-			}, "", "  ")
-			_, _ = fmt.Fprintln(stdout, string(data))
+			})
 		}
 		return 2
 	}
@@ -149,8 +148,7 @@ func runReplayCmd(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if jsonOutput {
-		data, _ := json.MarshalIndent(result, "", "  ")
-		_, _ = fmt.Fprintln(stdout, string(data))
+		_ = cliui.WriteJSON(stdout, result)
 	} else {
 		switch status {
 		case replayStatusDiverged:

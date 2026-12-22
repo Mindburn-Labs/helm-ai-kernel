@@ -14,6 +14,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,6 +22,11 @@ from unittest import mock
 
 import rehearse
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+
+import git_fixture  # noqa: E402
+
+setUpModule = git_fixture.isolate
 ROOT = rehearse.ROOT
 FAKE_OASDIFF = """#!/usr/bin/env bash
 if [ "${FAKE_OASDIFF_BREAKING:-0}" = 1 ]; then echo '[{"level":3}]'; exit 1; fi
@@ -111,6 +117,13 @@ class VersionComputationTest(unittest.TestCase):
     def test_break_after_1_0_needs_a_major_bump(self) -> None:
         plan = self.fixture("1.2.3").plan(FAKE_BUF_EXIT="100")
         self.assertEqual((plan.would_be, plan.required_bump), ("2.0.0", "major"))
+
+    def test_a_tag_that_is_not_on_this_branch_is_not_the_latest_release(self) -> None:
+        fixture = self.fixture("0.9.0", version="0.9.1")
+        stray = git(fixture.root, "commit-tree", "-m", "stray", "HEAD^{tree}")
+        git(fixture.root, "tag", "-a", "v1.2.3", "-m", "stray", stray)
+        plan = fixture.plan()
+        self.assertEqual((plan.latest_tag, plan.would_be), ("v0.9.0", "0.9.1"))
 
     def test_version_ahead_of_the_tag_is_rehearsed_as_is(self) -> None:
         plan = self.fixture("0.9.0", version="0.10.0").plan(FAKE_OASDIFF_BREAKING="1")
@@ -212,39 +225,6 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(seen, [("https://api.github.com/x", "Bearer tok"), ("https://registry.npmjs.org/x", None)])
 
 
-class ConsolePinTest(unittest.TestCase):
-    def pins_root(self) -> Path:
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        (root / "release").mkdir()
-        shutil.copy(ROOT / rehearse.PINS, root / rehearse.PINS)
-        return root
-
-    @staticmethod
-    def remote(stdout: str, code: int = 0):
-        return lambda ref: subprocess.CompletedProcess([], code, stdout, "boom" if code else "")
-
-    def test_missing_pin_row_is_action_needed(self) -> None:
-        checks = rehearse.check_console_pin(self.pins_root(), "99.0.0", ls_remote=self.remote(""))
-        self.assertEqual([c.status for c in checks], [rehearse.ACTION, rehearse.ACTION])
-        self.assertIn("no row for v99.0.0", checks[0].detail)
-        self.assertEqual(checks[1].name, "(c) console tag helm-console-sidecar-v99.0.0")
-
-    def test_existing_row_and_annotated_tag_on_the_pinned_commit_pass(self) -> None:
-        pin = json.loads((ROOT / rehearse.PINS).read_text())["pins"][-1]
-        ref, commit = pin["workflow_ref"], pin["source"]["commit"]
-        version = pin["kernel_release_version"][1:]
-        good = self.remote(f"{'1' * 40}\t{ref}\n{commit}\t{ref}^{{}}\n")
-        lightweight = self.remote(f"{commit}\t{ref}\n")
-        moved = self.remote(f"{'1' * 40}\t{ref}\n{'2' * 40}\t{ref}^{{}}\n")
-        root = self.pins_root()
-        self.assertEqual([c.status for c in rehearse.check_console_pin(root, version, good)], [rehearse.PASS, rehearse.PASS])
-        self.assertEqual(rehearse.check_console_pin(root, version, lightweight)[1].status, rehearse.ACTION)
-        self.assertEqual(rehearse.check_console_pin(root, version, moved)[1].status, rehearse.ACTION)
-        self.assertEqual(rehearse.check_console_pin(root, version, self.remote("", 128))[1].status, rehearse.UNKNOWN)
-
-
 class ChartAndExitTest(unittest.TestCase):
     @staticmethod
     def deployment(*names: str) -> str:
@@ -274,10 +254,11 @@ class ChartAndExitTest(unittest.TestCase):
     def test_secret_presence_is_pass_fail_or_unknown(self) -> None:
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         checks = {c.name: c.status for c in rehearse.check_secrets(workflow, {
-            "REHEARSAL_HAS_CONSOLE_BUNDLE_TOKEN": "false",
+            "REHEARSAL_HAS_DOWNSTREAM_FANOUT_TOKEN": "false",
         })}
-        self.assertEqual(checks["(g) secret CONSOLE_BUNDLE_TOKEN"], rehearse.FAIL)
-        self.assertEqual(checks["(g) secret DOWNSTREAM_FANOUT_TOKEN"], rehearse.UNKNOWN)
+        self.assertEqual(checks["(g) secret DOWNSTREAM_FANOUT_TOKEN"], rehearse.FAIL)
+        unset = {c.name: c.status for c in rehearse.check_secrets(workflow, {})}
+        self.assertEqual(unset["(g) secret DOWNSTREAM_FANOUT_TOKEN"], rehearse.UNKNOWN)
         self.assertEqual(checks["(g) release-production environment secrets"], rehearse.UNKNOWN)
         self.assertEqual(checks["(g) maven-central environment secrets"], rehearse.UNKNOWN)
 

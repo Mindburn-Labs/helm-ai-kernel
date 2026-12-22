@@ -2,9 +2,7 @@
 """Self-tests for the release preparation script."""
 from __future__ import annotations
 
-import contextlib
 import hashlib
-import io
 import json
 import subprocess
 import tempfile
@@ -186,11 +184,6 @@ class MainOrderTests(unittest.TestCase):
                 "refresh_public_docs_api_contract",
                 side_effect=lambda: events.append("public-docs") or False,
             ),
-            mock.patch.object(
-                prepare_version,
-                "warn_missing_console_pin",
-                side_effect=lambda _version: events.append("console-pin"),
-            ),
             mock.patch.object(prepare_version, "run", side_effect=record_run),
         ):
             self.assertEqual(prepare_version.main(), 0)
@@ -199,31 +192,9 @@ class MainOrderTests(unittest.TestCase):
             events,
             [
                 "public-docs",
-                "console-pin",
                 "run:python3 scripts/release/check_version_drift.py --expected-version 0.8.4 local",
             ],
         )
-
-
-class ConsolePinWarningTests(unittest.TestCase):
-    def test_missing_row_is_named_with_the_consequence(self) -> None:
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            prepare_version.warn_missing_console_pin("999.999.999")
-        message = stdout.getvalue()
-        self.assertIn("v999.999.999", message)
-        self.assertIn("console-local-sidecar-pins.json", message)
-        self.assertIn("stranded", message)
-
-    def test_present_row_stays_silent(self) -> None:
-        version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-        pins = json.loads((ROOT / "release" / "console-local-sidecar-pins.json").read_text(encoding="utf-8"))
-        if not any(p.get("kernel_release_version") == f"v{version}" for p in pins.get("pins", [])):
-            self.skipTest(f"no pin row for v{version} on this tree; the warning is expected here")
-        stdout = io.StringIO()
-        with contextlib.redirect_stdout(stdout):
-            prepare_version.warn_missing_console_pin(version)
-        self.assertEqual(stdout.getvalue(), "")
 
 
 if __name__ == "__main__":

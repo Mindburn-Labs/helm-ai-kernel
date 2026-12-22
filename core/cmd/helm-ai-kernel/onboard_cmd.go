@@ -38,9 +38,6 @@ func runOnboardCmd(args []string, stdout, stderr io.Writer) int {
 	dryRun := fs.Bool("dry-run", false, "Preview without changing local state")
 	jsonOut := fs.Bool("json", false, "Print machine-readable Quickstart output")
 	dataDir := fs.String("data-dir", "data", "Directory for HELM first-run state")
-	console := fs.Bool("console", false, "Start the packaged local Console")
-	consolePort := fs.Int("console-port", 3400, "Local Console port (0 chooses an ephemeral port)")
-	noOpen := fs.Bool("no-open", false, "Do not open the local Console in a browser")
 	offline := fs.Bool("offline", false, "Refuse optional network checks during first run")
 	reset := fs.Bool("reset", false, "Replace HELM-owned first-run state")
 	if err := fs.Parse(args); err != nil {
@@ -50,10 +47,6 @@ func runOnboardCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "onboard: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
-	consolePortSet := false
-	fs.Visit(func(f *flag.Flag) {
-		consolePortSet = consolePortSet || f.Name == "console-port"
-	})
 	if !*jsonOut {
 		fmt.Fprintln(stderr, "onboard is deprecated; forwarding to `helm-ai-kernel setup --quickstart`. Existing --yes scripts remain supported.")
 	}
@@ -70,16 +63,6 @@ func runOnboardCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if *jsonOut {
 		forwarded = append(forwarded, "--json")
-	}
-	if *console {
-		forwarded = append(forwarded, "--console", "--console-port", fmt.Sprint(*consolePort))
-	} else if consolePortSet {
-		// Preserve an explicitly supplied port so setup remains the single
-		// validation owner for the Console option contract.
-		forwarded = append(forwarded, "--console-port", fmt.Sprint(*consolePort))
-	}
-	if *noOpen {
-		forwarded = append(forwarded, "--no-open")
 	}
 	if *offline {
 		forwarded = append(forwarded, "--offline")

@@ -30,23 +30,13 @@ func newLocalMCPRuntimeWithDataDir(dataDir string) (*mcppkg.ToolCatalog, mcppkg.
 }
 
 func newLocalMCPRuntimeWithDataDirAndPolicy(dataDir string, policyGraph *prg.Graph) (*mcppkg.ToolCatalog, mcppkg.GovernedExecutor, error) {
-	signer, err := loadOrGenerateSignerWithDataDir(dataDir)
+	runtime, err := openLocalMCPRuntime(dataDir, policyGraph)
 	if err != nil {
 		return nil, mcppkg.GovernedExecutor{}, err
 	}
-	// Governed GitHub dispatch arms only from the environment (see
-	// mcp_effects.go); a misconfigured signer seed fails loudly here instead of
-	// degrading to unsigned permits.
-	githubEffects, err := newGitHubEffectsRuntimeFromEnv(dataDir)
-	if err != nil {
-		return nil, mcppkg.GovernedExecutor{}, err
-	}
-	// The fence database stays open for the life of the mcp serve process.
-	fence, err := openStandaloneEmergencyStopFence(context.Background(), dataDir)
-	if err != nil {
-		return nil, mcppkg.GovernedExecutor{}, err
-	}
-	return newLocalMCPRuntimeWithSignerPolicyAndEffects(signer, policyGraph, githubEffects, fence.guardianState(dataDir))
+	// Compatibility constructor: callers retain this runtime for their lifetime.
+	// The serving entrypoints use openLocalMCPRuntime and close it explicitly.
+	return runtime.catalog, runtime.executor, nil
 }
 
 func newLocalMCPRuntimeWithSigner(signer helmcrypto.Signer) (*mcppkg.ToolCatalog, mcppkg.GovernedExecutor, error) {
@@ -89,6 +79,12 @@ func newLocalMCPRuntimeWithEvaluatorAndEffects(evaluator mcppkg.PolicyEvaluator,
 	if evaluator == nil {
 		return nil, mcppkg.GovernedExecutor{}, fmt.Errorf("mcp policy evaluator is required")
 	}
+	options := lifecycleFirewallOptions()
+	if receipts, ok := evaluator.(interface {
+		ReceiptIDForDecision(context.Context, *contracts.DecisionRecord) string
+	}); ok {
+		options = append(options, mcppkg.WithDecisionReceiptID(receipts.ReceiptIDForDecision))
+	}
 	evaluator, err := bindEmergencyStopScope(evaluator)
 	if err != nil {
 		return nil, mcppkg.GovernedExecutor{}, err
@@ -103,7 +99,7 @@ func newLocalMCPRuntimeWithEvaluatorAndEffects(evaluator mcppkg.PolicyEvaluator,
 			}
 		}
 	}
-	firewall := mcppkg.NewGovernanceFirewall(evaluator, catalog, lifecycleFirewallOptions()...)
+	firewall := mcppkg.NewGovernanceFirewall(evaluator, catalog, options...)
 
 	return catalog, firewall.GovernedExecutor(localMCPToolHandler(evaluator, githubEffects)), nil
 }

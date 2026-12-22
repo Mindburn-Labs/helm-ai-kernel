@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -54,10 +56,7 @@ func (p quickstartPrepared) summary(operation string) map[string]any {
 		"requires_docker":    false,
 		"requires_model_key": false,
 	}
-	if p.Console {
-		summary["console"] = true
-	}
-	if operation == "start" && p.Runtime != nil && !p.Console {
+	if operation == "start" && p.Runtime != nil {
 		summary["tenant_id"] = p.Runtime.TenantID
 		summary["principal_id"] = p.Runtime.PrincipalID
 		summary["local_session_ttl"] = time.Until(p.Runtime.ExpiresAt).String()
@@ -74,36 +73,22 @@ func (p quickstartPrepared) summary(operation string) map[string]any {
 }
 
 func printQuickstartUsage(stdout io.Writer) {
-	fmt.Fprintln(stdout, "Usage: helm-ai-kernel quickstart [--addr ADDR] [--port PORT] [--data-dir DIR] [--profile PROFILE] [--console --console-port PORT --no-open] [--offline] [--json] [--dry-run]")
-	fmt.Fprintln(stdout)
-	printLocalConsoleJourney(stdout)
+	fmt.Fprintln(stdout, "Usage: helm-ai-kernel quickstart [--addr ADDR] [--port PORT] [--data-dir DIR] [--profile PROFILE] [--offline] [--json] [--dry-run]")
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "Quickstart logs default to text; set HELM_LOG_FORMAT=json for structured logs.")
 	fmt.Fprintln(stdout, "Pass --reset --yes only to replace HELM-owned quickstart state.")
 }
 
-func printLocalConsoleJourney(w io.Writer) {
-	fmt.Fprintln(w, "Local browser Console:")
-	fmt.Fprintln(w, "  helm-ai-kernel quickstart --console")
-	fmt.Fprintln(w, "  helm-ai-kernel quickstart --console --no-open")
-	fmt.Fprintln(w, "Starts a loopback-only Kernel and verified packaged browser Console for local policy and receipt proof.")
-	fmt.Fprintln(w, "Requires a Console-including packaged layout (helm-ai-kernel-<os>-<arch>-console.tar.gz or equivalent); Homebrew and raw release binaries are headless.")
-	fmt.Fprintln(w, "Primary flags: --console, --console-port (0 chooses an ephemeral port), --no-open, --data-dir, --profile, --dry-run, --json.")
+func localKernelOrigin(bindAddr string, port int) string {
+	return "http://" + net.JoinHostPort(bindAddr, strconv.Itoa(port))
 }
 
-func writeQuickstartReady(stdout io.Writer, prepared quickstartPrepared, bindAddr string, port int, consoleURL string, jsonOutput bool) {
+func writeQuickstartReady(stdout io.Writer, prepared quickstartPrepared, bindAddr string, port int, jsonOutput bool) {
 	if jsonOutput {
-		summary := prepared.summary("start")
-		if prepared.Console {
-			summary["console_url"] = consoleURL
-		}
-		_ = json.NewEncoder(stdout).Encode(summary)
+		_ = json.NewEncoder(stdout).Encode(prepared.summary("start"))
 		return
 	}
 	fmt.Fprintf(stdout, "HELM quickstart ready\n\n")
 	fmt.Fprintf(stdout, "Kernel:  %s\n", localKernelOrigin(bindAddr, port))
-	if prepared.Console {
-		fmt.Fprintf(stdout, "Console: %s\n", consoleURL)
-	}
 	fmt.Fprintf(stdout, "Policy:  %s\n\n", prepared.PolicyPath)
 }

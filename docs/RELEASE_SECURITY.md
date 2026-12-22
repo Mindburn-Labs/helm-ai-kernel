@@ -51,34 +51,15 @@ flowchart TD
 ```
 
 
-Current source release target: `v0.13.2`:
-<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.2>. The
+Current source release target: `v0.14.0`:
+<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.14.0>. The
 release is complete only when GitHub shows Darwin/Linux/Windows binaries,
 `SHA256SUMS.txt`, `sbom.json`,
-`v0.13.2.openvex.json`, `release-attestation.json`, `evidence-pack.tar`,
+`v0.14.0.openvex.json`, `release-attestation.json`, `evidence-pack.tar`,
 `release.high_risk.v3.toml`, `sample-policy-material.tar`,
 `helm-ai-kernel.mcpb`, `helm-ai-kernel.rb`,
-`v0.13.2.json`, `version-status.json`, and matching `*.cosign.bundle` files for
-each primary asset. Browser UI bundles are not Kernel release assets. Where a
-release declares the loopback Console local-sidecar, it is a verified standalone
-native closure—not a Homebrew resource or a hosted UI.
-
-For a local Console closure, release assembly verifies the producer
-bundle and exact Console source pin, signs the aggregate manifest once for the
-exact Kernel tag, and compiles its SHA-256 into the Kernel binary. The Console
-source tuple and producer workflow ref are immutable: the signature identity
-must name the pinned `refs/tags/...` ref, which resolves to the exact source
-commit. A Console `main` identity is rejected. The separate Kernel bundle is retained in the staged assets, checksum
-set, standalone layout, and GitHub release; public verification derives the
-exact tag from the Console manifest and does not accept a Kernel `main`
-identity. Each matching
-`helm-ai-kernel-<os>-<arch>-console.tar.gz` artifact contains the executable
-beside the raw Console material and the host closure it will execute. Runtime
-trusts that authenticated binary digest, then rechecks the installed manifest
-and its source, target, archive, checksum, inventory, and provenance relations
-before issuing a session or starting bundled Node. The separate producer and
-Kernel Cosign bundles are release evidence; runtime requires neither host Cosign
-nor network access.
+`v0.14.0.json`, `version-status.json`, and matching `*.cosign.bundle` files for
+each primary asset. Browser UI bundles are not Kernel release assets.
 
 ## Binary SLSA provenance
 
@@ -135,7 +116,7 @@ they are not backfilled by a source change.
 make release-binaries-reproducible
 make release-smoke
 make release-assets
-make verify-cosign COSIGN_ARTIFACT_DIR=./downloaded-release
+KERNEL_RELEASE_TAG=vX.Y.Z make verify-cosign COSIGN_ARTIFACT_DIR=./downloaded-release
 make verify-fixtures
 make docs-coverage docs-truth
 ```
@@ -174,10 +155,10 @@ check these records offline while retention is active.
 
 To use the published verifier configuration, first authenticate it against the
 expected Kernel release workflow identity. In a directory containing the public
-release assets, run:
+release assets, set `HELM_TAG` to the release you downloaded and run:
 
 ```bash
-HELM_TAG=v0.13.1
+HELM_TAG=vX.Y.Z
 cosign verify-blob --bundle evidence-verifier-trust.json.cosign.bundle \
   --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${HELM_TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \

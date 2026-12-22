@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 )
@@ -31,7 +34,7 @@ type rawReceiptInput struct {
 // values (metadata, public_key_set, subject) are data and are compared
 // exactly. In the bundle shape, a receipt member beside "receipts" is refused
 // too (bundleDecoyMember). A document nested deeper than MaxJSONDepth is
-// refused before it is walked.
+// refused before it is walked, and one that is not UTF-8 is refused.
 func ParseBundle(raw []byte) (Bundle, error) {
 	input, err := normalizeReceiptInput(raw)
 	if err != nil {
@@ -56,7 +59,7 @@ func (input rawReceiptInput) bundle(anyProfile bool) (Bundle, error) {
 		}
 		var receipt *contracts.Receipt
 		if err := json.Unmarshal(rawReceipt, &receipt); err != nil {
-			return Bundle{}, fmt.Errorf("parse receipt[%d]: %w", i, err)
+			return Bundle{}, fmt.Errorf("parse receipt[%d]: %w", i, decodeError{err})
 		}
 		b.Receipts = append(b.Receipts, receipt)
 	}
@@ -70,7 +73,7 @@ func (input rawReceiptInput) bundle(anyProfile bool) (Bundle, error) {
 // ParseReceipt parses a document that must be exactly one receipt object,
 // under the rules ParseBundle applies to each receipt. It is the parser for a
 // caller that holds one receipt per document (a file of an evidence bundle, a
-// request body, verify receipt) and decodes it into contracts.Receipt: one
+// request body) and decodes it into contracts.Receipt: one
 // rule then decides what a receipt document is, whichever verifier reads it.
 //
 // An array, a bundle (an object with a "receipts" member) and an object with
@@ -98,8 +101,8 @@ func ParseReceipt(raw []byte, opts ...ParseOption) (*contracts.Receipt, error) {
 // ValidateReceiptMemberNames applies the member-name rules of ParseReceipt to
 // a document its caller decodes into contracts.Receipt itself: a member that is
 // a receipt member, or a member of a struct a receipt holds, in another letter
-// case is refused, as are one name written twice, a trailing value and nesting
-// deeper than MaxJSONDepth. It does not apply the receipt.v5 signed-member
+// case is refused, as are one name written twice, a trailing value, nesting
+// deeper than MaxJSONDepth and bytes that are not UTF-8. It does not apply the receipt.v5 signed-member
 // contract or ask for one receipt object.
 //
 // It is for a reader of receipts of more than one producer's schema, such as
@@ -154,8 +157,37 @@ func bundleDecoyMember(object map[string]json.RawMessage) (member, receiptMember
 	return "", "", false
 }
 
+// decodeError is a decoding failure whose text may quote the document. The
+// time package quotes the value it could not parse but leaves DEL as it is, so
+// what does not print is escaped here, whichever decoder wrote the text.
+type decodeError struct{ err error }
+
+func (e decodeError) Unwrap() error { return e.err }
+
+func (e decodeError) Error() string {
+	var b strings.Builder
+	for text := e.err.Error(); text != ""; {
+		r, size := utf8.DecodeRuneInString(text)
+		if (r == utf8.RuneError && size == 1) || !strconv.IsPrint(r) {
+			quoted := strconv.Quote(text[:size])
+			b.WriteString(quoted[1 : len(quoted)-1])
+		} else {
+			b.WriteString(text[:size])
+		}
+		text = text[size:]
+	}
+	return b.String()
+}
+
+// jsonWhitespace is the whitespace RFC 8259 allows around a document, a
+// receipt document and the trust root of VerifyJSON alike. bytes.TrimSpace
+// also drops Unicode whitespace (no-break space, NEL, vertical tab, form
+// feed), and this verifier would then read a file that jq and JSON.parse
+// refuse.
+const jsonWhitespace = " \t\r\n"
+
 func normalizeReceiptInput(raw []byte) (rawReceiptInput, error) {
-	trimmed := bytes.TrimSpace(raw)
+	trimmed := bytes.Trim(raw, jsonWhitespace)
 	if len(trimmed) == 0 {
 		return rawReceiptInput{}, fmt.Errorf("input is empty")
 	}
@@ -209,7 +241,7 @@ func normalizeReceiptInput(raw []byte) (rawReceiptInput, error) {
 			value, ok := object[key]
 			if ok {
 				if err := json.Unmarshal(value, target); err != nil {
-					return rawReceiptInput{}, fmt.Errorf("parse receipts bundle: %s: %w", key, err)
+					return rawReceiptInput{}, fmt.Errorf("parse receipts bundle: %s: %w", key, decodeError{err})
 				}
 			}
 		}

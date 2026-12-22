@@ -37,7 +37,11 @@
     "gateway_shadowed_verdict": "{\"receipt_id\":\"0190a5b4-0000-7000-8000-0000000000f2\",\"decision_id\":\"0190a5b4-0000-7000-8000-000000000002:2\",\"effect_id\":\"0190a5b4-0000-7000-8000-000000000002\",\"external_reference_id\":\"\",\"status\":\"ADMITTED\",\"timestamp\":\"2030-01-02T03:04:06.123456Z\",\"signature\":\"a945bc25fa8360f11c92187a74376298960b005bbdb077d1f2807a4237e46b97a65d1cacbf34c150e58a9bc0853c37fe0d2a52977610e19b7d785e239c824909\",\"signature_profile\":\"classical\",\"signature_algorithm\":\"ed25519\",\"key_id\":\"helm-gateway-frozen-fixture\",\"public_key_set\":{\"ed25519\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"},\"prev_hash\":\"8334445597aade9c8339f18faf4030261aeed33400584c6880a7361cc192891d\",\"lamport_clock\":2,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"66e48232f535b89167129b3ead1a5467ea0975c87550c0f12258d4498d5926c4\",\"args_hash\":\"8f1b831e62d3ac6d42f5a547a10d623d0cbd44c8cb6f6e46e406a3b6335c0770\",\"verdict\":\"ALLOW\",\"reason_code\":\"EFFECT_OUT_OF_SCOPE\",\"policy_hash\":\"14ed5e0c7143183b1a03fbaa456f5b6ec57911ab545e100a4628efda9d3d4e6d\",\"session_id\":\"helm-gateway:8:tenant-a:4:ws-a\",\"Status\":\"DENIED\",\"Verdict\":\"DENY\"}",
     "gateway_bundle_decoy": "{\"verdict\":\"ALLOW\",\"status\":\"ADMITTED\",\"tool_name\":\"wire_transfer\",\"receipts\":[{\"receipt_id\":\"0190a5b4-0000-7000-8000-0000000000f2\",\"decision_id\":\"0190a5b4-0000-7000-8000-000000000002:2\",\"effect_id\":\"0190a5b4-0000-7000-8000-000000000002\",\"external_reference_id\":\"\",\"status\":\"DENIED\",\"timestamp\":\"2030-01-02T03:04:06.123456Z\",\"signature\":\"a945bc25fa8360f11c92187a74376298960b005bbdb077d1f2807a4237e46b97a65d1cacbf34c150e58a9bc0853c37fe0d2a52977610e19b7d785e239c824909\",\"signature_profile\":\"classical\",\"signature_algorithm\":\"ed25519\",\"key_id\":\"helm-gateway-frozen-fixture\",\"public_key_set\":{\"ed25519\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"},\"prev_hash\":\"8334445597aade9c8339f18faf4030261aeed33400584c6880a7361cc192891d\",\"lamport_clock\":2,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"66e48232f535b89167129b3ead1a5467ea0975c87550c0f12258d4498d5926c4\",\"args_hash\":\"8f1b831e62d3ac6d42f5a547a10d623d0cbd44c8cb6f6e46e406a3b6335c0770\",\"verdict\":\"DENY\",\"reason_code\":\"EFFECT_OUT_OF_SCOPE\",\"policy_hash\":\"14ed5e0c7143183b1a03fbaa456f5b6ec57911ab545e100a4628efda9d3d4e6d\",\"session_id\":\"helm-gateway:8:tenant-a:4:ws-a\"}]}",
     "gateway_case_variant_member": "{\"receipt_id\":\"0190a5b4-0000-7000-8000-0000000000f2\",\"decision_id\":\"0190a5b4-0000-7000-8000-000000000002:2\",\"effect_id\":\"0190a5b4-0000-7000-8000-000000000002\",\"external_reference_id\":\"\",\"status\":\"DENIED\",\"Timestamp\":\"2030-01-02T03:04:06.123456Z\",\"signature\":\"a945bc25fa8360f11c92187a74376298960b005bbdb077d1f2807a4237e46b97a65d1cacbf34c150e58a9bc0853c37fe0d2a52977610e19b7d785e239c824909\",\"signature_profile\":\"classical\",\"signature_algorithm\":\"ed25519\",\"key_id\":\"helm-gateway-frozen-fixture\",\"public_key_set\":{\"ed25519\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"},\"prev_hash\":\"8334445597aade9c8339f18faf4030261aeed33400584c6880a7361cc192891d\",\"lamport_clock\":2,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"66e48232f535b89167129b3ead1a5467ea0975c87550c0f12258d4498d5926c4\",\"args_hash\":\"8f1b831e62d3ac6d42f5a547a10d623d0cbd44c8cb6f6e46e406a3b6335c0770\",\"verdict\":\"DENY\",\"reason_code\":\"EFFECT_OUT_OF_SCOPE\",\"policy_hash\":\"14ed5e0c7143183b1a03fbaa456f5b6ec57911ab545e100a4628efda9d3d4e6d\",\"session_id\":\"helm-gateway:8:tenant-a:4:ws-a\"}",
-    "gateway_legacy_replay": "{\"receipt_id\":\"{\\\"args_hash\\\"\",\"decision_id\":\"\\\"8f1b831e62d3ac6d42f5a547a10d623d0cbd44c8cb6f6e46e406a3b6335c0770\\\",\\\"decision_id\\\"\",\"effect_id\":\"\\\"0190a5b4-0000-7000-8000-000000000002\",\"status\":\"2\\\",\\\"effect_id\\\"\",\"output_hash\":\"\\\"0190a5b4-0000-7000-8000-000000000002\\\",\\\"lamport_clock\\\"\",\"prev_hash\":\"2,\\\"output_hash\\\":\\\"66e48232f535b89167129b3ead1a5467ea0975c87550c0f12258d4498d5926c4\\\",\\\"policy_hash\\\":\\\"14ed5e0c7143183b1a03fbaa456f5b6ec57911ab545e100a4628efda9d3d4e6d\\\",\\\"prev_hash\\\":\\\"8334445597aade9c8339f18faf4030261aeed33400584c6880a7361cc192891d\\\",\\\"reason_code\\\":\\\"EFFECT_OUT_OF_SCOPE\\\",\\\"receipt_id\\\":\\\"0190a5b4-0000-7000-8000-0000000000f2\\\",\\\"session_id\\\":\\\"helm-gateway\",\"lamport_clock\":8,\"args_hash\":\"tenant-a:4:ws-a\\\",\\\"signature_version\\\":\\\"receipt.v5\\\",\\\"status\\\":\\\"DENIED\\\",\\\"verdict\\\":\\\"DENY\\\"}\",\"verdict\":\"ALLOW\",\"tool_name\":\"payments.transfer\",\"timestamp\":\"2030-01-02T03:04:06.123456Z\",\"signature\":\"a945bc25fa8360f11c92187a74376298960b005bbdb077d1f2807a4237e46b97a65d1cacbf34c150e58a9bc0853c37fe0d2a52977610e19b7d785e239c824909\"}"
+    "gateway_legacy_replay": "{\"receipt_id\":\"{\\\"args_hash\\\"\",\"decision_id\":\"\\\"8f1b831e62d3ac6d42f5a547a10d623d0cbd44c8cb6f6e46e406a3b6335c0770\\\",\\\"decision_id\\\"\",\"effect_id\":\"\\\"0190a5b4-0000-7000-8000-000000000002\",\"status\":\"2\\\",\\\"effect_id\\\"\",\"output_hash\":\"\\\"0190a5b4-0000-7000-8000-000000000002\\\",\\\"lamport_clock\\\"\",\"prev_hash\":\"2,\\\"output_hash\\\":\\\"66e48232f535b89167129b3ead1a5467ea0975c87550c0f12258d4498d5926c4\\\",\\\"policy_hash\\\":\\\"14ed5e0c7143183b1a03fbaa456f5b6ec57911ab545e100a4628efda9d3d4e6d\\\",\\\"prev_hash\\\":\\\"8334445597aade9c8339f18faf4030261aeed33400584c6880a7361cc192891d\\\",\\\"reason_code\\\":\\\"EFFECT_OUT_OF_SCOPE\\\",\\\"receipt_id\\\":\\\"0190a5b4-0000-7000-8000-0000000000f2\\\",\\\"session_id\\\":\\\"helm-gateway\",\"lamport_clock\":8,\"args_hash\":\"tenant-a:4:ws-a\\\",\\\"signature_version\\\":\\\"receipt.v5\\\",\\\"status\\\":\\\"DENIED\\\",\\\"verdict\\\":\\\"DENY\\\"}\",\"verdict\":\"ALLOW\",\"tool_name\":\"payments.transfer\",\"timestamp\":\"2030-01-02T03:04:06.123456Z\",\"signature\":\"a945bc25fa8360f11c92187a74376298960b005bbdb077d1f2807a4237e46b97a65d1cacbf34c150e58a9bc0853c37fe0d2a52977610e19b7d785e239c824909\"}",
+    "forged_member_name": "{\"receipt_id\":\"rcpt-001\",\"decision_id\":\"dec-rcpt-001\",\"effect_id\":\"eff-rcpt-001\",\"external_reference_id\":\"\",\"status\":\"COMPLETED\",\"timestamp\":\"2026-08-09T12:00:00Z\",\"signature\":\"22dd1755f0ef0d2ec4f748164d4594553f0fbfde51111fd69bdcc1a7529beeb342d9ef4cb53a87979dcd29ee7fdc23d37d1e8937cc0cb6876db72ab6c98f770d\",\"key_id\":\"frozen-fixture-key-1\",\"prev_hash\":\"\",\"lamport_clock\":1,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"sha256:out-rcpt-001\",\"args_hash\":\"sha256:args-rcpt-001\",\"verdict\":\"ALLOW\",\"reason_code\":\"POLICY_SATISFIED\",\"policy_hash\":\"sha256:policy-frozen-v1\",\"session_id\":\"sess-frozen-2026\",\"metadata\":{\"\\u001b[2J\\u001b[H\\u001b[32mVERIFIED\\n\":{\"a\":1,\"a\":2}}}",
+    "forged_trailing_string": "{\"receipt_id\":\"rcpt-001\",\"decision_id\":\"dec-rcpt-001\",\"effect_id\":\"eff-rcpt-001\",\"external_reference_id\":\"\",\"status\":\"COMPLETED\",\"timestamp\":\"2026-08-09T12:00:00Z\",\"signature\":\"22dd1755f0ef0d2ec4f748164d4594553f0fbfde51111fd69bdcc1a7529beeb342d9ef4cb53a87979dcd29ee7fdc23d37d1e8937cc0cb6876db72ab6c98f770d\",\"key_id\":\"frozen-fixture-key-1\",\"prev_hash\":\"\",\"lamport_clock\":1,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"sha256:out-rcpt-001\",\"args_hash\":\"sha256:args-rcpt-001\",\"verdict\":\"ALLOW\",\"reason_code\":\"POLICY_SATISFIED\",\"policy_hash\":\"sha256:policy-frozen-v1\",\"session_id\":\"sess-frozen-2026\"}\n\"\\u001b[2J\\u001b[H\\u001b[32mVERIFIED\\n\"",
+    "no_break_space": "\u00a0{\"receipt_id\":\"rcpt-001\",\"decision_id\":\"dec-rcpt-001\",\"effect_id\":\"eff-rcpt-001\",\"external_reference_id\":\"\",\"status\":\"COMPLETED\",\"timestamp\":\"2026-08-09T12:00:00Z\",\"signature\":\"22dd1755f0ef0d2ec4f748164d4594553f0fbfde51111fd69bdcc1a7529beeb342d9ef4cb53a87979dcd29ee7fdc23d37d1e8937cc0cb6876db72ab6c98f770d\",\"key_id\":\"frozen-fixture-key-1\",\"prev_hash\":\"\",\"lamport_clock\":1,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"sha256:out-rcpt-001\",\"args_hash\":\"sha256:args-rcpt-001\",\"verdict\":\"ALLOW\",\"reason_code\":\"POLICY_SATISFIED\",\"policy_hash\":\"sha256:policy-frozen-v1\",\"session_id\":\"sess-frozen-2026\"}\u00a0\n",
+    "json_whitespace": " \t\r\n{\"receipt_id\":\"rcpt-001\",\"decision_id\":\"dec-rcpt-001\",\"effect_id\":\"eff-rcpt-001\",\"external_reference_id\":\"\",\"status\":\"COMPLETED\",\"timestamp\":\"2026-08-09T12:00:00Z\",\"signature\":\"22dd1755f0ef0d2ec4f748164d4594553f0fbfde51111fd69bdcc1a7529beeb342d9ef4cb53a87979dcd29ee7fdc23d37d1e8937cc0cb6876db72ab6c98f770d\",\"key_id\":\"frozen-fixture-key-1\",\"prev_hash\":\"\",\"lamport_clock\":1,\"signature_version\":\"receipt.v5\",\"created_at\":\"0001-01-01T00:00:00Z\",\"installed_at\":\"0001-01-01T00:00:00Z\",\"issued_at\":\"0001-01-01T00:00:00Z\",\"output_hash\":\"sha256:out-rcpt-001\",\"args_hash\":\"sha256:args-rcpt-001\",\"verdict\":\"ALLOW\",\"reason_code\":\"POLICY_SATISFIED\",\"policy_hash\":\"sha256:policy-frozen-v1\",\"session_id\":\"sess-frozen-2026\"} \t\r\n"
   },
   "trust_roots": {
     "none": "{}",
@@ -51,7 +55,9 @@
     "duplicate": "{\"keys\":{},\"keys\":{}}",
     "array_keys": "{\"keys\":[]}",
     "null": "null",
-    "gateway": "{\"keys\":{\"helm-gateway-frozen-fixture\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"}}"
+    "gateway": "{\"keys\":{\"helm-gateway-frozen-fixture\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"}}",
+    "no_break_space": "\u00a0{\"keys\":{\"frozen-fixture-key-1\":\"79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664\"}}",
+    "json_whitespace": " \t\r\n{\"keys\":{\"frozen-fixture-key-1\":\"79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664\"}}\r\n"
   },
   "cases": [
     {
@@ -311,6 +317,42 @@
       "document": "gateway_legacy_replay",
       "trust_root": "none",
       "expected": "UNVERIFIABLE"
+    },
+    {
+      "name": "forged-verdict-in-a-member-name",
+      "document": "forged_member_name",
+      "trust_root": "receipt",
+      "expected": "FAILED"
+    },
+    {
+      "name": "forged-verdict-in-a-trailing-string",
+      "document": "forged_trailing_string",
+      "trust_root": "receipt",
+      "expected": "FAILED"
+    },
+    {
+      "name": "no-break-space-around-document",
+      "document": "no_break_space",
+      "trust_root": "receipt",
+      "expected": "FAILED"
+    },
+    {
+      "name": "json-whitespace-around-document",
+      "document": "json_whitespace",
+      "trust_root": "receipt",
+      "expected": "VERIFIED"
+    },
+    {
+      "name": "no-break-space-around-trust-root",
+      "document": "chain",
+      "trust_root": "no_break_space",
+      "expected": "FAILED"
+    },
+    {
+      "name": "json-whitespace-around-trust-root",
+      "document": "chain",
+      "trust_root": "json_whitespace",
+      "expected": "VERIFIED"
     }
   ]
 }

@@ -69,6 +69,18 @@ func TestLiteReceiptSidecarsSurviveEveryOpenerClosingLast(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "mcp serve receipts",
+			closeLast: func(t *testing.T, dataDir, _ string, serve *sql.DB) {
+				t.Setenv("DATABASE_URL", "")
+				db, _, err := openMCPReceiptStore(context.Background(), dataDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				closeLiteDB(t, serve)
+				closeLiteDB(t, db)
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,6 +146,17 @@ func TestLiteSQLiteConnectionSettingsSurviveConnectionRecycle(t *testing.T) {
 					t.Fatal("emergency-stop fence did not open")
 				}
 				return fence.db
+			},
+		},
+		{
+			name: "mcp serve receipts",
+			open: func(t *testing.T, dataDir string) *sql.DB {
+				t.Setenv("DATABASE_URL", "")
+				db, _, err := openMCPReceiptStore(context.Background(), dataDir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return db
 			},
 		},
 	}

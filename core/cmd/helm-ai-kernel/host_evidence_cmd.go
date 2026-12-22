@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strings"
 
+	cliui "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/correlation/hostaction"
 	evidencepkg "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence"
@@ -50,9 +51,7 @@ func runVerifyExternalReceiptCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if jsonOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(report)
+		_ = cliui.WriteJSON(stdout, report)
 	} else {
 		// A check that did not run has pass=false too; only the status tells it
 		// from a failure, so the listing and the counts go by status.
@@ -110,7 +109,7 @@ func runEvidenceAttachHostChain(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if _, err := externalhost.Parse(chainData); err != nil {
-		fmt.Fprintf(stderr, "Error: parse chain: %v\n", err)
+		writeText(stderr, "Error: parse chain: %s\n", err)
 		return 2
 	}
 
@@ -156,7 +155,7 @@ func runEvidenceAttachHostChain(args []string, stdout, stderr io.Writer) int {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: attach host chain: %v\n", err)
+		writeText(stderr, "Error: attach host chain: %s\n", err)
 		return 2
 	}
 
@@ -167,9 +166,7 @@ func runEvidenceAttachHostChain(args []string, stdout, stderr io.Writer) int {
 		"sha256":        sha256Hex(chainData),
 	}
 	if jsonOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(payload)
+		_ = cliui.WriteJSON(stdout, payload)
 		return 0
 	}
 	fmt.Fprintf(stdout, "Attached host evidence: %s\n", attachedPath)
@@ -219,20 +216,18 @@ func runEvidenceCorrelateHost(args []string, stdout, stderr io.Writer) int {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: correlate host evidence: %v\n", err)
+		writeText(stderr, "Error: correlate host evidence: %s\n", err)
 		return 2
 	}
 	if jsonOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(report)
+		_ = cliui.WriteJSON(stdout, report)
 		return 0
 	}
 	fmt.Fprintf(stdout, "Host correlation results: %d\n", report.ResultCount)
 	fmt.Fprintf(stdout, "Boundary Drift findings: %d\n", report.DriftCount)
 	for _, result := range report.Results {
 		if result.BoundaryDrift != nil {
-			fmt.Fprintf(stdout, "  - %s: %s\n", result.Status, result.ReasonCode)
+			writeText(stdout, "  - %s: %s\n", string(result.Status), string(result.ReasonCode))
 		}
 	}
 	if report.DriftCount > 0 {

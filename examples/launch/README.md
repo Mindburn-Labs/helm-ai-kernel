@@ -24,7 +24,6 @@ Run individual demos:
 ./scripts/launch/demo-mcp.sh
 ./scripts/launch/demo-openai-proxy.sh
 ./scripts/launch/demo-proof.sh
-./scripts/launch/demo-console.sh
 ```
 
 Record sanitized launch transcripts:

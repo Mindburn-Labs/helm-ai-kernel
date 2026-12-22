@@ -64,14 +64,14 @@ func TestOnboardForwardsGuidedFlagsToSetupQuickstart(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := runOnboardCmd([]string{
 		"--yes", "--data-dir", "/tmp/helm-state", "--profile", "codex",
-		"--console", "--console-port", "0", "--no-open", "--offline", "--reset", "--json",
+		"--offline", "--reset", "--json",
 	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("onboard exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 	want := []string{
 		"--quickstart", "--profile", "codex", "--data-dir", "/tmp/helm-state", "--yes", "--json",
-		"--console", "--console-port", "0", "--no-open", "--offline", "--reset",
+		"--offline", "--reset",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("forwarded args = %#v, want %#v", got, want)
@@ -100,21 +100,6 @@ func TestOnboardDeprecationKeepsUngatedFirstRunReadOnly(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(got, " "), "--yes") {
 		t.Fatalf("ungated onboard forwarded a mutation confirmation: %#v", got)
-	}
-}
-
-func TestOnboardRejectsConsolePortWithoutConsole(t *testing.T) {
-	for _, args := range [][]string{
-		{"--console-port", "0"},
-		{"--console-port=0", "--yes"},
-	} {
-		var stdout, stderr bytes.Buffer
-		if code := runOnboardCmd(args, &stdout, &stderr); code != 2 {
-			t.Fatalf("onboard %v exit=%d stdout=%s stderr=%s", args, code, stdout.String(), stderr.String())
-		}
-		if !strings.Contains(stderr.String(), "setup: --console-port and --no-open require --console") {
-			t.Fatalf("onboard %v did not preserve setup Console validation: %s", args, stderr.String())
-		}
 	}
 }
 

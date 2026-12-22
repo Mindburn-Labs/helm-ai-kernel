@@ -302,8 +302,8 @@ func TestBindingVersionMemberIsMatchedExactly(t *testing.T) {
 }
 
 // TestParseReceiptReadsExactlyOneReceipt: ParseReceipt is what a caller with
-// one receipt per document uses (a file of an evidence bundle, verify receipt,
-// a request body), so that the rules ParseBundle applies decide there too. It
+// one receipt per document uses (a file of an evidence bundle, a request
+// body), so that the rules ParseBundle applies decide there too. It
 // refuses everything that is not one receipt object, and its one option
 // changes the signature-profile rule and nothing else.
 func TestParseReceiptReadsExactlyOneReceipt(t *testing.T) {

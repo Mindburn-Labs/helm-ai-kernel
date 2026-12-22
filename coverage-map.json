@@ -1815,7 +1815,7 @@
       "id": "CTL-012",
       "title": "Decision receipts are signed and tampering fails",
       "owner": "Mindburn Labs core team (crypto)",
-      "claim": "Every governed decision is persisted with a signed receipt, and a receipt whose verdict or signature was altered fails `helm-ai-kernel verify receipt`.",
+      "claim": "Every governed decision is persisted with a signed receipt, and a receipt whose verdict or signature was altered fails `helm-ai-kernel verify receipt`, as does a file of several receipts with one missing between two others, repeated or out of order. Receipts left out before the first or after the last are not detected.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -1844,16 +1844,22 @@
       "tests": {
         "allowed": [
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITrustedCopiedFile",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIAdmitsAReceiptWithoutItsOwnKey",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIAcceptsAChain",
           "core/cmd/helm-ai-kernel.TestPersistDecisionReceiptSignsAndStoresReceipt"
         ],
         "forbidden": [
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict",
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature",
-          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIWrongTrustedKey"
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIWrongTrustedKey",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedChain",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
         ],
         "removal": [
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict",
-          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain",
+          "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
         ],
         "bypass": [
           "core/pkg/receiptverify.TestSelfAttestedKeyIsRefusedByDefault",
@@ -1864,10 +1870,17 @@
       },
       "removal_proofs": [
         {
-          "file": "core/cmd/helm-ai-kernel/verify_receipt_cmd.go",
+          "file": "core/cmd/helm-ai-kernel/verify_receipt_report.go",
           "tests": [
             "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict",
-            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
+            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature",
+            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/verify_receipt_report.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
           ]
         }
       ]
@@ -6977,7 +6990,7 @@
           ]
         },
         {
-          "file": "core/cmd/helm-ai-kernel/verify_receipt_cmd.go",
+          "file": "core/cmd/helm-ai-kernel/verify_receipt_report.go",
           "tests": [
             "core/cmd/helm-ai-kernel.TestVerifyReceiptCLISaysWhatTheSignatureCovers"
           ]

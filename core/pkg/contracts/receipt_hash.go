@@ -9,8 +9,8 @@ import (
 // ReceiptChainHash returns the canonical SHA-256 digest used for receipt
 // causal links. It hashes the decoded receipt, including its signature, so a
 // change to a member this type defines breaks the next link. What decoding
-// drops is not hashed: a member name this type does not define, or digits of a
-// free-form number beyond double precision.
+// drops is not hashed, for example a member name this type does not define or
+// digits of a free-form number beyond double precision.
 //
 // Transparency-log anchoring metadata (Transparency, LogID, LeafIndex) is
 // excluded from the digest. Those fields are assigned AFTER the leaf hash is

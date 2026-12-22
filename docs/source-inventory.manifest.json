@@ -35,7 +35,6 @@
         "SUPPORT.md",
         "VERSION",
         "go.work",
-        "go.work.sum",
         "install.sh",
         "jitpack.yml",
         "mise.toml",
@@ -63,11 +62,9 @@
       "source_patterns": [
         ".github/**",
         "scripts/**",
-        "observability/**",
         "tools/README.md",
         "tools/*.go",
         "tools/*.sh",
-        "tools/*.lock",
         "tools/*/**"
       ],
       "owner_doc_path": ".github/SURFACE.md",
@@ -350,8 +347,7 @@
         "Dockerfile.slim",
         "docker-compose.yml",
         "sdk/README.md",
-        "sdk/*/**",
-        "packages/README.md"
+        "sdk/*/**"
       ],
       "owner_doc_path": "examples/README.md",
       "public_doc_slugs": [
@@ -403,17 +399,13 @@
         "proofs/*",
         "proofs/*/**",
         "benchmarks/README.md",
-        "benchmarks/*/**",
         "release/README.md",
         "release/*",
         "release/*/**",
         "data/README.md",
-        "data/*/**",
-        "oss-fuzz/README.md",
-        "oss-fuzz/*/**",
-        "oss-fuzz/*",
         "data/.keep",
-        "tests/parity_test.go"
+        "oss-fuzz/README.md",
+        "oss-fuzz/*"
       ],
       "owner_doc_path": "tests/conformance/README.md",
       "public_doc_slugs": [
@@ -475,17 +467,6 @@
         "make docs-coverage",
         "make docs-truth"
       ]
-    },
-    {
-      "id": "internal-development-generated-and-scratch",
-      "label": "Internal development, agent workspaces, generated locks, scratch data, and operator commands",
-      "classification": "generated-or-config",
-      "source_patterns": [
-        ".agents/**",
-        "scratch/**",
-        "skills-lock.json"
-      ],
-      "rationale": "Internal tools, agent skills environments, and database scratch pads are excluded from public docs coverage as they belong to sandbox state or developer tooling."
     }
   ]
 }

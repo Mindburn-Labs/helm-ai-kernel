@@ -539,6 +539,15 @@ type wordTok struct {
 	// glob is true when an unquoted part holds a pathname-expansion pattern,
 	// so the word names whatever files match at run time.
 	glob bool
+	// open is true when the word is computed from its first character on.
+	open bool
+}
+
+// mayBeOption reports a word computed at run time that can expand to an
+// option. One that starts with other literal text cannot, unless the shell
+// splits an unquoted value: that case is not seen.
+func (t wordTok) mayBeOption() bool {
+	return t.dynamic && (t.open || t.text == "" || strings.HasPrefix(t.text, "-") && !strings.Contains(t.text, "="))
 }
 
 // hasGlobPattern reports whether an unquoted literal holds an unescaped "*",
@@ -650,7 +659,7 @@ func resolveCommandWord(w *syntax.Word) wordTok {
 
 func resolveWord(w *syntax.Word) wordTok {
 	var b strings.Builder
-	dynamic, glob := false, false
+	dynamic, glob, open := false, false, false
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
@@ -670,13 +679,13 @@ func resolveWord(w *syntax.Word) wordTok {
 				if lit, ok := inner.(*syntax.Lit); ok {
 					b.WriteString(unescapeDoubleQuoted(lit.Value))
 				} else {
-					dynamic = true
+					dynamic, open = true, open || b.Len() == 0
 				}
 			}
 		default:
 			// ParamExp, CmdSubst, ArithmExp, ProcSubst, ExtGlob, ...
-			dynamic = true
+			dynamic, open = true, open || b.Len() == 0
 		}
 	}
-	return wordTok{text: b.String(), dynamic: dynamic, glob: glob}
+	return wordTok{text: b.String(), dynamic: dynamic, glob: glob, open: open}
 }

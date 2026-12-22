@@ -1,8 +1,10 @@
 package shellscan
 
 import (
+	"fmt"
 	"os"
 	"path"
+	"slices"
 	"strings"
 )
 
@@ -99,8 +101,12 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 			c.recordDestructiveEffect()
 			c.decide("kubectl delete")
 		}
-	case cmd.Name == "docker":
-		c.matchDocker(args)
+	case cmd.Name == "docker" || cmd.Name == "podman":
+		c.matchDocker(cmd.Name, args)
+	case cmd.Name == "docker-compose":
+		c.matchCompose(cmd.Name, args[1:])
+	case cmd.Name == "gh":
+		c.matchGH(args[1:])
 	case cmd.Name == "find":
 		c.matchFind(args, via, depth)
 	case cmd.Name == "awk" || cmd.Name == "gawk" || cmd.Name == "mawk" || cmd.Name == "nawk":
@@ -493,18 +499,46 @@ func (c *collector) matchAWS(args []wordTok) {
 		c.decide("aws invocation with a dynamic service (fail-closed)")
 		return
 	}
-	if !found || service != "s3" {
+	if !found {
 		return
 	}
-	operation, _, dynamic, found := firstSubcommand(args[serviceIndex+2:], nil, nil)
-	if dynamic {
-		c.decide("aws s3 invocation with a dynamic operation (fail-closed)")
+	rest := args[serviceIndex+2:]
+	line := readCommandLine(awsSpec, rest)
+	operation := line.word(0)
+	if isComputed(operation) {
+		c.decide(fmt.Sprintf("aws %.64s invocation with a dynamic operation (fail-closed)", service))
 		return
 	}
-	if found && operation == "rm" {
-		c.recordDestructiveEffect()
-		c.decide("aws s3 rm")
+	helpOnly := len(rest) == 2 && (rest[1].text == "help" || rest[1].text == "--help")
+	if !awsDeletes(service, operation) || helpOnly {
+		return
 	}
+	// The AWS CLI accepts any unambiguous start of an option's name.
+	negated := slices.ContainsFunc(rest, func(tok wordTok) bool { return strings.HasPrefix("--no-dry-run", tok.text) })
+	if line.inert() && !negated {
+		return
+	}
+	c.recordDestructiveEffect()
+	c.decide(fmt.Sprintf("aws %.64s %.64s", service, operation))
+}
+
+// awsDeletes reports an operation that deletes or terminates a resource. AWS
+// names these operations by their verb, so the verb decides for any service,
+// as "kubectl delete" does for any kind.
+func awsDeletes(service, operation string) bool {
+	switch operation {
+	case "rm", "rb":
+		return service == "s3"
+	case "schedule-key-deletion":
+		return true
+	case "delete-message", "delete-message-batch", // acknowledges a consumed message
+		"delete-tags",             // changes a label
+		"delete-retention-policy", // keeps logs longer
+		"terminate-session":       // closes a remote shell
+		return false
+	}
+	verb := strings.TrimPrefix(operation, "batch-")
+	return strings.HasPrefix(verb, "delete-") || strings.HasPrefix(verb, "terminate-")
 }
 
 func (c *collector) matchDatabaseClient(name string, args []wordTok) {
@@ -624,21 +658,34 @@ func gitConfigEntries(args []wordTok) ([]wordTok, bool) {
 	return entries, false
 }
 
-func (c *collector) matchDocker(args []wordTok) {
-	sub, subIndex, dynamic, found := firstSubcommand(args[1:], dockerValueFlags, nil)
+// matchDocker decides docker, and podman, which takes the same subcommands.
+func (c *collector) matchDocker(name string, args []wordTok) {
+	valueFlags, boolFlags := dockerValueFlags, map[string]bool(nil)
+	if name == "podman" {
+		valueFlags, boolFlags = podmanValueFlags, podmanBoolFlags
+	}
+	sub, subIndex, dynamic, found := firstSubcommand(args[1:], valueFlags, boolFlags)
 	if dynamic {
-		c.decide("docker invocation with a dynamic subcommand (fail-closed)")
+		c.decide(name + " invocation with a dynamic subcommand (fail-closed)")
 		return
 	}
 	if !found {
 		return
 	}
 	rest := args[1:]
+	switch sub {
+	case "compose":
+		c.matchCompose(name+" compose", rest[subIndex+1:])
+		return
+	case "volume", "system":
+		c.matchEngineVolumes(name, sub, rest[subIndex+1:])
+		return
+	}
 	isRm := sub == "rm"
 	if sub == "container" {
 		next, _, nextDynamic, nextFound := firstSubcommand(rest[subIndex+1:], nil, nil)
 		if nextDynamic {
-			c.decide("docker container with a dynamic subcommand (fail-closed)")
+			c.decide(name + " container with a dynamic subcommand (fail-closed)")
 			return
 		}
 		if nextFound && next == "rm" {
@@ -651,7 +698,7 @@ func (c *collector) matchDocker(args []wordTok) {
 	endOptions := false
 	for _, tok := range rest {
 		if tok.dynamic {
-			c.decide("docker rm with unresolvable flags (fail-closed)")
+			c.decide(name + " rm with unresolvable flags (fail-closed)")
 			return
 		}
 		if tok.text == "--" {
@@ -663,14 +710,14 @@ func (c *collector) matchDocker(args []wordTok) {
 		}
 		if tok.text == "--force" {
 			c.recordDestructiveEffect()
-			c.decide("docker rm --force")
+			c.decide(name + " rm --force")
 			return
 		}
 		if strings.HasPrefix(tok.text, "-") && !strings.HasPrefix(tok.text, "--") {
 			for _, r := range tok.text[1:] {
 				if r == 'f' {
 					c.recordDestructiveEffect()
-					c.decide("docker rm -f")
+					c.decide(name + " rm -f")
 					return
 				}
 			}

@@ -268,6 +268,23 @@ statically, it also routes to a decision rather than silently allowing it.
 This remains a selected-effect guardrail, not a complete OS sandbox or a claim
 to recognize every destructive tool, alias, or `eval` payload.
 
+Deletes of data that is not on this machine's file system are decided the same
+way:
+
+| Tool | Decided |
+| --- | --- |
+| `gh` | `delete` in `repo`, `release`, `issue`, `label`, `gist`, `secret`, `variable`, `cache`, `run`, `codespace`, `project`, `ssh-key` and `gpg-key`, and `gh api` with method `DELETE` |
+| `aws` | `delete-*`, `batch-delete-*` and `terminate-*` operations of any service, `kms schedule-key-deletion`, `s3 rm` and `s3 rb` |
+| `docker`, `podman` | `compose down --volumes` (also `docker-compose`), `volume rm`, `volume prune`, `system prune --volumes` and `podman system reset` |
+
+Help and dry runs of these commands (`docker compose --dry-run`,
+`aws ec2 ... --dry-run`) pass; `aws s3 rm --dryrun` is decided. AWS operations
+that acknowledge a queue message, remove tags or a log retention limit, or close
+a session pass. Not decided: a GraphQL mutation sent with `gh api graphql`, an
+API call with another method, `gh repo archive`, `aws s3 sync --delete` and
+`aws s3 mv`, the anonymous volumes `docker rm -v` removes, and a variable that
+the shell splits into further options.
+
 A credential path (`.env`, a private key, `.ssh/`, cloud and registry
 credential files) given to any command is a secret read, whatever the command:
 an encoder, a pager, an editor, an archiver, an interpreter given the path, or

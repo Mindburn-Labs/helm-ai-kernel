@@ -890,6 +890,48 @@ func TestHookPreToolDeniesEvasiveBashViaASTClassifier(t *testing.T) {
 	}
 }
 
+// TestHookPreToolDecidesHostedDataDeletes sends deletions of GitHub, AWS and
+// volume data through the hook. "aws s3 rm" is the reference: each other
+// command gets the same effect, verdict and reason code, and a signed receipt.
+func TestHookPreToolDecidesHostedDataDeletes(t *testing.T) {
+	for _, command := range []string{
+		"aws s3 rm s3://backups --recursive",
+		"gh repo delete octo/app --yes",
+		"gh api -X DELETE repos/octo/app",
+		"gh api -XDELETE repos/octo/app",
+		"gh api --method DELETE repos/octo/app",
+		"aws ec2 terminate-instances --instance-ids i-0123",
+		"docker compose down -v",
+		"docker volume rm pgdata",
+	} {
+		t.Run(command, func(t *testing.T) {
+			tmp := t.TempDir()
+			restoreHookClock(t)
+			if !runHookPreToolForTest(t, tmp, map[string]any{
+				"tool_name": "Bash", "tool_input": map[string]any{"command": command},
+			}) {
+				t.Fatal("the hook did not deny the command")
+			}
+			receipts := globReceipts(t, tmp)
+			if len(receipts) != 1 {
+				t.Fatalf("receipts = %v, want one", receipts)
+			}
+			receipt, err := workstation.LoadDecisionReceipt(receipts[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if receipt.Request.EffectType != contracts.EffectTypeWorkstationShellCommand || receipt.Request.EffectMode != contracts.WorkstationEffectModeOperate ||
+				receipt.Verdict != contracts.WorkstationVerdictDeny || receipt.ReasonCode != "OPERATE_PERMISSIONS_EMPTY" {
+				t.Fatalf("receipt = %s/%s/%s/%s, want the shell command denial of aws s3 rm",
+					receipt.Request.EffectType, receipt.Request.EffectMode, receipt.Verdict, receipt.ReasonCode)
+			}
+			if ok, err := workstation.VerifyDecisionReceiptSignature(receipt); err != nil || !ok {
+				t.Fatalf("receipt signature ok=%v err=%v", ok, err)
+			}
+		})
+	}
+}
+
 func TestHookPreToolResolvesGeneratedScriptsAgainstCWD(t *testing.T) {
 	tmp := t.TempDir()
 	payload := `{"tool_name":"Bash","tool_input":{"command":"printf 'rm --recursive --force /tmp/x\\n' > run.sh; bash /repo/run.sh"},"cwd":"/repo"}`
@@ -925,6 +967,12 @@ func TestHookPreToolStillAllowsBenignBashAfterASTClassifier(t *testing.T) {
 		"python --version",
 		`bash scripts/deploy.sh "$ARG"`,
 		"kubectl get pods -n prod",
+		"gh repo view octo/app",
+		"gh api repos/octo/app",
+		"aws ec2 describe-instances",
+		"docker compose down",
+		"docker volume ls",
+		`git commit -m "docs: explain gh repo delete and docker volume rm"`,
 	}
 	for _, command := range benign {
 		t.Run(command, func(t *testing.T) {

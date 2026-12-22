@@ -12,8 +12,7 @@ files define their flags, outputs, and exit statuses and register them with the
   [State preparation](helm-ai-kernel/quickstart_state.go) validates and initializes local state.
   [Output](helm-ai-kernel/quickstart_output.go) renders help, errors and startup summaries.
 - [Setup](helm-ai-kernel/setup_cmd.go) configures a supported client for the
-  current project or user. The [local Console](helm-ai-kernel/local_console.go)
-  validates its installed release before the process starts.
+  current project or user.
 - [Console routes](helm-ai-kernel/console_routes.go) expose read-only Kernel state.
   [Route diagnostics](helm-ai-kernel/console_route_diagnostics.go) describe the registered API,
   and [receipt views](helm-ai-kernel/console_receipt_views.go) use tenant-scoped receipts.

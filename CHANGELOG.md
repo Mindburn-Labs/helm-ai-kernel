@@ -47,6 +47,21 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - Standalone `mcp serve` persists signed receipt.v5 admission records before allowing tool dispatch or returning policy denials, including its no-policy default. It exposes the stored receipt ID and portable evidence, binds local scope to the configured tenant and refuses dispatch if receipt persistence fails. These local admission records do not establish completed effects or isolated signing-key custody.
 - Go, Python and TypeScript SDKs expose exact receipt JSON fetches and offline classical receipt.v5 signature verification using caller-pinned public keys. Shared reference vectors cover malformed and tampered inputs. The merge gate exercises authenticated ALLOW/DENY round trips, then verifies saved receipts with the server stopped. This signature check does not establish chain closure, permits, bindings or effect completion.
 
+### Removed
+
+- The Kernel release no longer contains a browser Console. `quickstart`, `setup`
+  and `onboard` lose `--console`, `--console-port` and `--no-open`, and the
+  release has no `helm-console-local-sidecar-*`,
+  `helm-ai-kernel-<os>-<arch>-console.tar.gz` or `CONSOLE-SHA256SUMS.txt`
+  assets. The bundled Console was an unfinished preview, and building it made
+  every Kernel release depend on another repository. The Console read routes
+  and the public API contract are unchanged. `release-attestation.json` loses
+  `offline_checks.console_local_sidecar_verified`, which was `false` because
+  that file never covered the Console. `verify_cosign.sh` refuses the Console
+  signature, so verify a download from v0.8.0 to v0.13.1 with the script from
+  its own tag. It also no longer reads the release tag from the Console files:
+  set `KERNEL_RELEASE_TAG` to require one exact release.
+
 ### Security
 
 - The offline receipt verifiers (`receipt_verify`, `helm-ai-kernel verify

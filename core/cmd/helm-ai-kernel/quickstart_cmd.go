@@ -15,18 +15,15 @@ import (
 )
 
 type quickstartOptions struct {
-	Addr        string
-	Port        int
-	DataDir     string
-	Reset       bool
-	Offline     bool
-	Profile     string
-	JSON        bool
-	DryRun      bool
-	Yes         bool
-	Console     bool
-	ConsolePort int
-	NoOpen      bool
+	Addr    string
+	Port    int
+	DataDir string
+	Reset   bool
+	Offline bool
+	Profile string
+	JSON    bool
+	DryRun  bool
+	Yes     bool
 }
 
 func init() {
@@ -90,45 +87,21 @@ func runQuickstartCmdWithReady(args []string, stdout, stderr io.Writer, onReady 
 		writeQuickstartError(logger, logFormat, stderr, err, "")
 		return 1
 	}
-	var console *localConsoleSupervisor
-	if opts.Console {
-		console, err = newLocalConsoleSupervisor(prepared.ConsoleBundle, opts.ConsolePort, prepared.Runtime)
-		if err != nil {
-			writeQuickstartError(logger, logFormat, stderr, err, "")
-			return 1
-		}
-	}
 	installQuickstartRuntimeEnv(prepared.Runtime)
 
 	if err := runQuickstartServer(serverOptions{
-		Mode:             "quickstart",
-		BindAddr:         opts.Addr,
-		Port:             opts.Port,
-		DataDir:          opts.DataDir,
-		PolicyPath:       prepared.PolicyPath,
-		Quickstart:       prepared.Runtime,
-		ConsoleMode:      opts.Console,
-		ConsolePeerProof: consolePeerProof(console),
-		RuntimeExit:      consoleDone(console),
-		OnShutdown:       consoleStop(console),
-		JSON:             opts.JSON,
+		Mode:       "quickstart",
+		BindAddr:   opts.Addr,
+		Port:       opts.Port,
+		DataDir:    opts.DataDir,
+		PolicyPath: prepared.PolicyPath,
+		Quickstart: prepared.Runtime,
+		JSON:       opts.JSON,
 		OnReady: func(bindAddr string, port int) error {
-			consoleURL := ""
-			if console != nil {
-				kernelURL := localKernelOrigin(bindAddr, port)
-				var err error
-				consoleURL, err = console.Start(kernelURL)
-				if err != nil {
-					return err
-				}
-				if err := ensureLocalConsoleReadyThenOpen(console.WaitReady, opts.NoOpen, consoleURL); err != nil {
-					return err
-				}
-			}
 			if onReady != nil {
 				onReady()
 			}
-			writeQuickstartReady(stdout, prepared, bindAddr, port, consoleURL, opts.JSON)
+			writeQuickstartReady(stdout, prepared, bindAddr, port, opts.JSON)
 			return nil
 		},
 		Stdout: stdout,
@@ -168,9 +141,6 @@ func parseQuickstartArgs(args []string, stderr io.Writer) (quickstartOptions, er
 	fs.BoolVar(&opts.JSON, "json", false, "Print machine-readable startup summary")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "Print a startup preview without changing local state")
 	fs.BoolVar(&opts.Yes, "yes", false, "Confirm --reset deletion of HELM-owned quickstart state")
-	fs.BoolVar(&opts.Console, "console", false, "Start the packaged local Console sidecar")
-	fs.IntVar(&opts.ConsolePort, "console-port", 3400, "Local Console port (0 chooses a loopback ephemeral port)")
-	fs.BoolVar(&opts.NoOpen, "no-open", false, "Do not open the local Console in a browser")
 	if err := fs.Parse(args); err != nil {
 		return opts, err
 	}
@@ -194,14 +164,6 @@ func validateQuickstartOptions(opts quickstartOptions) error {
 	if opts.Port <= 0 || opts.Port > 65535 {
 		return fmt.Errorf("--port must be between 1 and 65535")
 	}
-	if opts.Console {
-		if opts.ConsolePort < 0 || opts.ConsolePort > 65535 {
-			return fmt.Errorf("--console-port must be between 0 and 65535")
-		}
-		if err := rejectLocalConsoleOverrides(); err != nil {
-			return err
-		}
-	}
 	switch strings.ToLower(strings.TrimSpace(opts.Profile)) {
 	case "claude", "codex", "mcp", "openai-compatible":
 		return nil
@@ -211,24 +173,3 @@ func validateQuickstartOptions(opts quickstartOptions) error {
 }
 
 var errQuickstartOwnershipMarkerMissing = errors.New("quickstart ownership marker is missing")
-
-func consoleDone(console *localConsoleSupervisor) <-chan struct{} {
-	if console == nil {
-		return nil
-	}
-	return console.Done()
-}
-
-func consolePeerProof(console *localConsoleSupervisor) *localConsolePeerProof {
-	if console == nil {
-		return nil
-	}
-	return console.PeerProof()
-}
-
-func consoleStop(console *localConsoleSupervisor) func() {
-	if console == nil {
-		return nil
-	}
-	return console.Stop
-}

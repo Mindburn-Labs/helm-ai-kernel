@@ -464,3 +464,15 @@ func createMinimalVerifiableBundle(t *testing.T) string {
 	}
 	return dir
 }
+
+func TestWriteQuickstartReadyFormatsIPv6KernelURL(t *testing.T) {
+	var stdout bytes.Buffer
+	writeQuickstartReady(&stdout, quickstartPrepared{PolicyPath: "policy.toml"}, "::1", 7714, false)
+
+	if got, want := stdout.String(), "Kernel:  http://[::1]:7714\n"; !strings.Contains(got, want) {
+		t.Fatalf("quickstart readiness output = %q, want valid IPv6 Kernel URL %q", got, want)
+	}
+	if strings.Contains(stdout.String(), "http://::1:") {
+		t.Fatalf("quickstart readiness output contains invalid IPv6 URL: %q", stdout.String())
+	}
+}

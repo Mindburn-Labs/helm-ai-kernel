@@ -49,7 +49,7 @@ class ImpactFilterTest(unittest.TestCase):
 
         files = self.changed_after(change)
         self.assertEqual(files, {"release/pins.json", "README.md"})
-        gate = {"id": "console-sidecar-pin", "paths": ["release/**"]}
+        gate = {"id": "release-pins", "paths": ["release/**"]}
         self.assertTrue(quality.impacted(gate, files), "a deletion-only change must impact the gate that watches the path")
 
     def test_modified_file_is_still_a_change(self) -> None:

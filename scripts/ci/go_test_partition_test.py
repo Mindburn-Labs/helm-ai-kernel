@@ -10,6 +10,9 @@ import subprocess
 import tempfile
 import unittest
 
+import git_fixture
+
+setUpModule = git_fixture.isolate
 ROOT = Path(__file__).resolve().parents[2]
 
 

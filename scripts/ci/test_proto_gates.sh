@@ -9,6 +9,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/ci/git_fixture.sh
+source "$root/scripts/ci/git_fixture.sh"
 module="$root/protocols/proto"
 check_exemptions="$root/scripts/ci/check_proto_lint_exemptions.sh"
 work="$(mktemp -d)"

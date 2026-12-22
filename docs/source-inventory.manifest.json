@@ -402,6 +402,8 @@
         "release/README.md",
         "release/*",
         "release/*/**",
+        "data/README.md",
+        "data/.keep",
         "oss-fuzz/README.md",
         "oss-fuzz/*"
       ],

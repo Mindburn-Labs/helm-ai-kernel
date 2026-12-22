@@ -65,8 +65,9 @@ const (
 	// nothing and never passes: it fails when a receipt cannot be canonically
 	// hashed and is not_applicable otherwise. What pins a receipt is its
 	// signature, over the members of the signed envelope (CheckIdentity), and
-	// its successor's signed prev_hash, over the whole receipt (CheckClosure).
-	// A single receipt, and the last of a chain, has no successor.
+	// its successor's signed prev_hash, over what prevHashCovers says
+	// (CheckClosure). A single receipt, and the last of a chain, has no
+	// successor.
 	CheckIntegrity CheckName = "integrity"
 	// CheckPolicy confirms the receipt's policy_hash and verdict are inside the
 	// signed envelope, so the governance meaning cannot be rewritten without
@@ -381,11 +382,25 @@ func validateDocument(raw []byte, target reflect.Type, subject string) error {
 		return err
 	}
 	if token, err := scan.decoder.Token(); err == nil {
-		return fmt.Errorf("%s has a trailing JSON value beginning with %v", subject, token)
+		return fmt.Errorf("%s has a trailing JSON value beginning with %s", subject, tokenText(token))
 	} else if !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%s has invalid trailing JSON: %w", subject, err)
 	}
 	return nil
+}
+
+// tokenText writes a token of the refused document into a refusal. A string is
+// quoted: the document's writer chose it, and a caller prints the refusal to a
+// terminal. The other tokens are JSON punctuation, words and number literals.
+func tokenText(token json.Token) string {
+	switch token := token.(type) {
+	case string:
+		return strconv.Quote(token)
+	case nil:
+		return "null"
+	default:
+		return fmt.Sprint(token)
+	}
 }
 
 // ErrJSONTooDeep is the nesting-limit refusal of the native path and of the
@@ -451,6 +466,9 @@ type jsonPathStep struct {
 }
 
 // at renders the current path the way a refusal names it: $.receipts[0].verdict.
+// A member name that is not a plain word is the document's own text and is
+// quoted in brackets, $.metadata["a b"].c: it cannot put a control character
+// into the refusal, and a "." or "[" in it does not read as another path.
 func (s *jsonScan) at() string {
 	var b strings.Builder
 	b.WriteByte('$')
@@ -461,10 +479,30 @@ func (s *jsonScan) at() string {
 			b.WriteByte(']')
 			continue
 		}
+		if !plainMemberName(step.member) {
+			b.WriteByte('[')
+			b.WriteString(strconv.Quote(step.member))
+			b.WriteByte(']')
+			continue
+		}
 		b.WriteByte('.')
 		b.WriteString(step.member)
 	}
 	return b.String()
+}
+
+// plainMemberName reports whether a member name is written into a path as it
+// is: ASCII letters, digits, "_" and "-", which covers every member a receipt,
+// permit, bundle or binding defines.
+func plainMemberName(name string) bool {
+	for _, c := range []byte(name) {
+		switch {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return name != ""
 }
 
 func (s *jsonScan) value(target reflect.Type) error {
@@ -833,6 +871,15 @@ func (res *Result) countPreimage(version string) {
 // TestUnsignedMemberExamplesAreOutsideTheSignedEnvelope keeps the list true.
 const unsignedMemberExamples = "timestamp, tool_name, executor_id, metadata, key_id"
 
+// prevHashCovers says what a signed prev_hash covers of the receipt before it.
+// contracts.ReceiptChainHash hashes the decoded contracts.Receipt, not the
+// bytes of the file: what decoding drops or rounds is outside the hash.
+// TestIntegrityDetailSaysWhatPrevHashCovers keeps each part true.
+const prevHashCovers = "covers the members the receipt format defines, as this verifier decodes them, " +
+	"except transparency, log_id and leaf_index. It does not cover a member name the format does not define, at any level; " +
+	"whether a defined member is absent, null or an empty string; or a change to a number in metadata or subject " +
+	"that is lost at double precision"
+
 // checkIntegrity recomputes each receipt's chain hash and compares it with
 // nothing: a receipt does not carry its own hash. It is therefore never a
 // pass. Its detail says which receipt nothing else pins either, because a
@@ -858,9 +905,9 @@ func checkIntegrity(receipts []*contracts.Receipt) Check {
 	}
 	return Check{CheckIntegrity, StatusNotApplicable, fmt.Sprintf(
 		"%d canonical chain hashes were recomputed and compared with nothing by this check: a receipt does not carry its own hash. "+
-			"The closure check compares each with the successor's signed prev_hash, which covers every member of the predecessor "+
-			"except transparency, log_id and leaf_index. receipt[%d] %q has no successor here, so %s or the closure check",
-		len(receipts), last, receipts[last].ReceiptID, unpinned)}
+			"The closure check compares each with the successor's signed prev_hash, which %s. "+
+			"receipt[%d] %q has no successor here, so %s or the closure check",
+		len(receipts), prevHashCovers, last, receipts[last].ReceiptID, unpinned)}
 }
 
 func checkPolicy(receipts []*contracts.Receipt) Check {

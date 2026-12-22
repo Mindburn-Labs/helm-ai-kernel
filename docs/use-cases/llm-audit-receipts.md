@@ -52,7 +52,9 @@ Two limits apply today:
   are excluded. Altering another hashed field of a receipt that has a successor
   breaks the successor's chain check. Those three anchoring fields are not
   covered by the causal hash, and the final receipt has no successor to provide
-  successor-chain coverage.
+  successor-chain coverage. The hash is computed from the decoded receipt, so
+  a member name the receipt format does not define is not covered, and a
+  number in `metadata` or `subject` is covered at double precision.
 - **Unversioned receipts are refused unless the caller opts in.** A receipt
   with no `signature_version` is a legacy receipt, signed over eight fields
   joined with `:` and no escaping (legacy V4). That signature does not cover

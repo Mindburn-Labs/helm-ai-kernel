@@ -71,6 +71,40 @@ func TestCaseVariantShadowMembersAreNotVerified(t *testing.T) {
 	}
 }
 
+// TestRefusalCannotWriteTheTerminal: a file that is refused is named in the
+// error printed to stderr. A member name or a trailing string that holds
+// terminal escape codes could clear the screen and print a verdict of its own,
+// so it is printed quoted, on the one line of the refusal.
+func TestRefusalCannotWriteTheTerminal(t *testing.T) {
+	raw, key := frozenGatewayDenial(t)
+	const forged = `"\u001b[2J\u001b[H\u001b[32mVERIFIED — 1 receipt(s)\n"`
+	withMember := func(members string) []byte { return []byte(string(raw[:len(raw)-1]) + `,` + members + `}`) }
+	for name, doc := range map[string][]byte{
+		"a member name on the path": withMember(`"metadata":{` + forged + `:{"a":1,"a":2}}`),
+		"a repeated member name":    withMember(`"metadata":{` + forged + `:1,` + forged + `:2}`),
+		"a trailing string":         []byte(string(raw) + "\n" + forged),
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, stdout, stderr := execute(t, "--receipt", writeFile(t, "forged.json", doc), "--key", key)
+			if code != 2 || stdout != "" {
+				t.Fatalf("exit %d, want 2 and no verdict\nstdout: %q\nstderr: %q", code, stdout, stderr)
+			}
+			line, rest, ended := strings.Cut(stderr, "\n")
+			if !ended || rest != "" || !strings.HasPrefix(line, "error: ") {
+				t.Errorf("the refusal must be one line: %q", stderr)
+			}
+			for _, r := range line {
+				if !strconv.IsPrint(r) {
+					t.Fatalf("the refusal prints %q from the file raw: %q", r, stderr)
+				}
+			}
+			if !strings.Contains(line, `"\x1b[2J\x1b[H\x1b[32mVERIFIED`) {
+				t.Errorf("the refusal must name the text it refused, quoted: %q", stderr)
+			}
+		})
+	}
+}
+
 // replayAsLegacy re-splits the bytes a receipt.v5 signature covers into the
 // eight colon-joined fields of the legacy v4 preimage and returns a receipt
 // file with no signature_version that carries the same signature and claims

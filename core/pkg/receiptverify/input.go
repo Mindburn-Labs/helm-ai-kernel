@@ -154,8 +154,14 @@ func bundleDecoyMember(object map[string]json.RawMessage) (member, receiptMember
 	return "", "", false
 }
 
+// jsonWhitespace is the whitespace RFC 8259 allows around a document.
+// bytes.TrimSpace also drops Unicode whitespace (no-break space, NEL, vertical
+// tab, form feed), and this verifier would then verify a file that jq,
+// JSON.parse and the WASM entry point refuse to read.
+const jsonWhitespace = " \t\r\n"
+
 func normalizeReceiptInput(raw []byte) (rawReceiptInput, error) {
-	trimmed := bytes.TrimSpace(raw)
+	trimmed := bytes.Trim(raw, jsonWhitespace)
 	if len(trimmed) == 0 {
 		return rawReceiptInput{}, fmt.Errorf("input is empty")
 	}

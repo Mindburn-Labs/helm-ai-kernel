@@ -43,8 +43,6 @@ G104 core/cmd/helm-ai-kernel/verify_archive.go 281c4b9a7fff
 G104 core/pkg/connectors/github/client.go 930e744e4129
 G104 core/pkg/connectors/linear/client.go 930e744e4129
 G104 core/pkg/metrics/governance.go e6cfe1127a26
-G110 core/cmd/helm-ai-kernel/local_console_archive.go 7a24097c7292
-G110 core/cmd/helm-ai-kernel/local_console_archive.go ca7276b5d2ee
 G110 core/cmd/helm-ai-kernel/verify_archive.go 4ddf8fc2ae34
 G110 core/pkg/evidencepack/archive.go 94e1b87c600d
 G110 core/pkg/skillpacks/github.go 32416a651160
@@ -76,9 +74,6 @@ G122 core/cmd/helm-ai-kernel/pack_evidence_cmd.go dbfffc239169
 G122 core/pkg/conform/engine.go dbfffc239169
 G122 core/pkg/spendproxy/savings.go dbfffc239169
 G204 core/cmd/helm-ai-kernel/conform_managed_agents.go 6e1fb5c399bd
-G204 core/cmd/helm-ai-kernel/local_console_process.go 0ff08e3be111
-G204 core/cmd/helm-ai-kernel/local_console_process.go 93de6b93e9d5
-G204 core/cmd/helm-ai-kernel/local_console_process.go d028c4a94529
 G204 core/cmd/helm-ai-kernel/setup_cmd.go 920d96909452
 G204 core/cmd/helm-ai-kernel/setup_cmd.go 9b10fc8e92c7
 G204 core/cmd/helm-ai-kernel/workstation_m3_cmd.go 41fddfdb2845
@@ -165,10 +160,6 @@ G304 core/cmd/helm-ai-kernel/incident_cmd.go e002b30f196c
 G304 core/cmd/helm-ai-kernel/init_cmd.go a2d566e15b03
 G304 core/cmd/helm-ai-kernel/lite_mode.go 78c57287c713
 G304 core/cmd/helm-ai-kernel/lite_mode.go 78c57287c713
-G304 core/cmd/helm-ai-kernel/local_console.go 3b8205b0974e
-G304 core/cmd/helm-ai-kernel/local_console_archive.go 17dcdecbd79a
-G304 core/cmd/helm-ai-kernel/local_console_bundle.go 3b8205b0974e
-G304 core/cmd/helm-ai-kernel/local_console_bundle.go c0bc92252105
 G304 core/cmd/helm-ai-kernel/mcp_cmd.go 7a3b1ab77a9c
 G304 core/cmd/helm-ai-kernel/mcp_cmd.go 9237800629c4
 G304 core/cmd/helm-ai-kernel/mcp_effects.go 78c57287c713
@@ -253,7 +244,6 @@ G304 core/pkg/evidence/seal.go 8d2e21e4627d
 G304 core/pkg/evidence/seal_signer.go e002b30f196c
 G304 core/pkg/evidence/seal_trust_config.go dbfffc239169
 G304 core/pkg/evidence/storage.go 64f674508bdf
-G304 core/pkg/evidence/storage.go dbfffc239169
 G304 core/pkg/evidence/storage.go eab592a5a322
 G304 core/pkg/kms/kms.go a3710b880658
 G304 core/pkg/kms/kms.go d415d308cf18

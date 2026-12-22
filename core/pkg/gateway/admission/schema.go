@@ -43,6 +43,10 @@ var Tables = []string{
 	"authority_receipt_chains",
 	"authority_receipts",
 	"authority_principal_credentials",
+	"authority_disclosure_sources",
+	"authority_disclosure_restrictions",
+	"authority_projection_scopes",
+	"authority_projection_bindings",
 }
 
 // migration is one version of the gateway schema.
@@ -113,6 +117,24 @@ var migrations = []migration{
 	}},
 	{17, "owner passkeys and verified owner assertions", func() (string, error) {
 		return withRowSecurity("", "schema/017_owner_credentials.sql", []string{"authority_principal_credentials"})
+	}},
+	{18, "durable disclosure restrictions", func() (string, error) {
+		return withRowSecurity("", "schema/018_disclosure_restrictions.sql", []string{"authority_disclosure_sources", "authority_disclosure_restrictions"})
+	}},
+	{19, "fence permit writers and claims by policy generation", func() (string, error) {
+		return withRowSecurity("", "schema/019_permit_policy_generation.sql", nil)
+	}},
+	{20, "bind approved projections across work items", func() (string, error) {
+		return withRowSecurity("", "schema/020_projection_scopes.sql", []string{"authority_projection_scopes"})
+	}},
+	{21, "retain exact projection descriptors and owner provenance", func() (string, error) {
+		return withRowSecurity("", "schema/021_projection_bindings.sql", []string{"authority_projection_bindings"})
+	}},
+	{22, "index unresolved rolling budget exposure", func() (string, error) {
+		return withRowSecurity("", "schema/022_open_window_exposures.sql", nil)
+	}},
+	{23, "require projection and rolling-exposure aware permit writers", func() (string, error) {
+		return withRowSecurity("", "schema/023_permit_writer_protocol.sql", nil)
 	}},
 }
 

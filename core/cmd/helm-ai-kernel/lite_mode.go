@@ -18,8 +18,6 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store/ledger"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
-
-	_ "modernc.org/sqlite"
 )
 
 func setupLiteModeWithDataDir(ctx context.Context, dataDir string) (*sql.DB, ledger.Ledger, store.ReceiptStore, error) {
@@ -39,7 +37,7 @@ func setupLiteModeWithDBPath(ctx context.Context, dbPath string) (*sql.DB, ledge
 
 	log.Printf("[helm] lite mode: using sqlite at %s", dbPath)
 
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openLiteSQLite(dbPath)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("failed to open sqlite: %w", err)
 	}

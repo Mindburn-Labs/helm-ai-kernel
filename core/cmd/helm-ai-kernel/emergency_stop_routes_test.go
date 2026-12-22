@@ -25,7 +25,12 @@ import (
 
 func newEmergencyStopFenceRouteForTest(t *testing.T) (*http.ServeMux, *kernel.ScopedStopStore, ed25519.PrivateKey) {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "emergency-stop.db"))
+	return newEmergencyStopFenceRouteForTestWithDSN(t, filepath.Join(t.TempDir(), "emergency-stop.db"))
+}
+
+func newEmergencyStopFenceRouteForTestWithDSN(t *testing.T, dsn string) (*http.ServeMux, *kernel.ScopedStopStore, ed25519.PrivateKey) {
+	t.Helper()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,6 +245,94 @@ func TestEmergencyStopFenceRouteFailsClosed(t *testing.T) {
 			t.Fatalf("unknown-field status = %d body=%s", rec.Code, rec.Body.String())
 		}
 	})
+}
+
+// TestEmergencyStopFenceRouteRetriesLockedWriteUntilPersisted holds the
+// SQLite write lock on another connection, as a report or rollup migration
+// does, while the Control Plane sends a stop. The Kernel must answer with a
+// retryable 503, not a 409 that the Control Plane would record as a conflict,
+// and the identical command must persist once the lock is gone.
+func TestEmergencyStopFenceRouteRetriesLockedWriteUntilPersisted(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "helm.db")
+	mux, store, commandPrivateKey := newEmergencyStopFenceRouteForTestWithDSN(t, path+"?_pragma=busy_timeout(250)&_pragma=journal_mode(WAL)")
+	command := newEmergencyStopFenceCommand(time.Now().UTC())
+	envelope := signedEmergencyStopFenceEnvelope(t, command, commandPrivateKey)
+
+	holder, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close() })
+	lock, err := holder.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if _, err := lock.ExecContext(context.Background(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+
+	locked := postEmergencyStopFence(t, mux, envelope, "service-stop-test")
+	if locked.Code != http.StatusServiceUnavailable {
+		t.Fatalf("locked fence status = %d body=%s, want 503", locked.Code, locked.Body.String())
+	}
+	if !strings.Contains(locked.Body.String(), "could not confirm persistence") {
+		t.Fatalf("503 must report that the write is unconfirmed: %s", locked.Body.String())
+	}
+	if locked.Header().Get("Retry-After") != emergencyStopFenceRetryAfter {
+		t.Fatalf("locked fence Retry-After = %q, want %q", locked.Header().Get("Retry-After"), emergencyStopFenceRetryAfter)
+	}
+	if _, fenced, err := store.IsFenced(context.Background(), command.Scope()); err != nil || fenced {
+		t.Fatalf("locked write left fenced=%t err=%v, want no fence", fenced, err)
+	}
+
+	if _, err := lock.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	retried := postEmergencyStopFence(t, mux, envelope, "service-stop-test")
+	if retried.Code != http.StatusCreated {
+		t.Fatalf("retried fence status = %d body=%s, want 201", retried.Code, retried.Body.String())
+	}
+	var acknowledged emergencyStopFenceResponse
+	if err := json.Unmarshal(retried.Body.Bytes(), &acknowledged); err != nil {
+		t.Fatal(err)
+	}
+	active, fenced, err := store.IsFenced(context.Background(), command.Scope())
+	if err != nil || !fenced || active.CommandID != command.CommandID || active.ReceiptHash != acknowledged.State.ReceiptHash {
+		t.Fatalf("retried fence persisted fenced=%t state=%+v err=%v", fenced, active, err)
+	}
+}
+
+// TestEmergencyStopFenceRouteKeepsGenuineConflictsAt409 covers the conflicts
+// that stay 409: a command ID already bound to another scope, which fails at
+// the INSERT, and a stale epoch.
+func TestEmergencyStopFenceRouteKeepsGenuineConflictsAt409(t *testing.T) {
+	mux, store, commandPrivateKey := newEmergencyStopFenceRouteForTest(t)
+	command := newEmergencyStopFenceCommand(time.Now().UTC())
+	command.Epoch = 2
+	if rec := postEmergencyStopFence(t, mux, signedEmergencyStopFenceEnvelope(t, command, commandPrivateKey), "service-stop-test"); rec.Code != http.StatusCreated {
+		t.Fatalf("initial status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	otherScope := command
+	otherScope.WorkspaceID = "workspace-b"
+	if rec := postEmergencyStopFence(t, mux, signedEmergencyStopFenceEnvelope(t, otherScope, commandPrivateKey), "service-stop-test"); rec.Code != http.StatusConflict {
+		t.Fatalf("command_id reused for another scope status = %d body=%s, want 409", rec.Code, rec.Body.String())
+	}
+	if _, fenced, err := store.IsFenced(context.Background(), otherScope.Scope()); err != nil || fenced {
+		t.Fatalf("conflicting command fenced=%t err=%v, want no fence", fenced, err)
+	}
+
+	stale := command
+	stale.CommandID = "stop-command-route-stale"
+	stale.Epoch = 1
+	if rec := postEmergencyStopFence(t, mux, signedEmergencyStopFenceEnvelope(t, stale, commandPrivateKey), "service-stop-test"); rec.Code != http.StatusConflict {
+		t.Fatalf("stale epoch status = %d body=%s, want 409", rec.Code, rec.Body.String())
+	}
+	active, fenced, err := store.IsFenced(context.Background(), command.Scope())
+	if err != nil || !fenced || active.CommandID != command.CommandID {
+		t.Fatalf("active fence after conflicts fenced=%t state=%+v err=%v", fenced, active, err)
+	}
 }
 
 func TestEmergencyStopFenceRouteAcceptsExplicitOverlappingKeyRotation(t *testing.T) {

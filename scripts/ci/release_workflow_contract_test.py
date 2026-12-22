@@ -42,6 +42,7 @@ STAGE_RELEASE_ASSETS = ROOT / "scripts" / "release" / "stage_release_assets.sh"
 RELEASE_SMOKE = ROOT / "scripts" / "ci" / "release_smoke.sh"
 DEADCODE_ROOTS = ROOT / "scripts" / "ci" / "deadcode-roots.txt"
 RECEIPT_VERIFY_CHECKER = ROOT / "scripts" / "release" / "check_receipt_verify_assets.py"
+MAVEN_RETRY = ROOT / "scripts" / "ci" / "maven_retry.sh"
 
 
 def receipt_verify_assets() -> tuple[str, ...]:
@@ -58,8 +59,6 @@ TAG_RELEASE_MUTATION_JOBS = frozenset(
         "artifacthub-repo",
         "binaries",
         "chart",
-        "console-local-sidecar",
-        "console-release-assets",
         "container",
         "cosign-binaries",
         "cosign-container",
@@ -149,7 +148,7 @@ PROTECTED_SECRET_ENVIRONMENTS = {
     "HELM_EVIDENCE_KMS_KEY_ID": "release-production",
     "HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX": "release-production",
     "HELM_EVIDENCE_KMS_SIGN_COMMAND": "release-production",
-    "HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND": "release-production",
+    "HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_COMMAND": "release-production",
     "HOMEBREW_TAP_TOKEN": "release-production",
 }
 
@@ -191,7 +190,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("verify-slsa", self.job_needs("github-release"))
         self.assertIn("slsa-provenance", self.job_needs("verify-slsa"))
         for publisher in ("container", "go-sdk-tag", "npm-sdk", "python-sdk",
-                          "crates-sdk", "maven-sdk", "console-release-assets"):
+                          "crates-sdk", "maven-sdk"):
             self.assertIn("verify-slsa", self.job_needs(publisher))
         verifier = self.job("verify-slsa")
         verifier_job = yaml.load(verifier, Loader=yaml.BaseLoader)
@@ -509,12 +508,9 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
     def assert_python_gates_canonical_publishers(self) -> None:
         # Building and signing internal evidence may remain parallel. Public
         # SDK/image/chart/tag publishers must wait for a real Python publish.
-        internal_evidence = {
-            "binaries", "console-local-sidecar", "console-release-assets",
-            "cosign-binaries", "slsa-provenance",
-        }
+        internal_evidence = {"binaries", "cosign-binaries", "slsa-provenance"}
         publishers = TAG_RELEASE_MUTATION_JOBS - internal_evidence - {"python-sdk"}
-        self.assertTrue({"binaries", "console-local-sidecar", "verify-slsa"}.issubset(
+        self.assertTrue({"binaries", "verify-slsa"}.issubset(
             self.job_needs("python-sdk")))
         self.assertFalse(RELEASE_VALIDATION_JOBS - self.transitive_needs("python-sdk"))
         for name in self.job_blocks:
@@ -791,7 +787,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("CLOSED)", publisher)
         self.assertIn("Timed out waiting for Homebrew PR", publisher)
 
-    def test_release_creation_requires_prebuilt_console_assets(self) -> None:
+    def test_release_creation_requires_evidence_backed_assets(self) -> None:
         binaries = self.job("binaries")
         trust_step = "Require explicit external release EvidencePack trust"
         trust_check = self.workflow_script(binaries, trust_step)
@@ -803,7 +799,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertIn("HELM_RELEASE_EVIDENCE_ANCHOR_TYPE: ${{ vars.HELM_RELEASE_EVIDENCE_ANCHOR_TYPE }}", binaries)
         self.assertIn("HELM_RELEASE_EVIDENCE_ANCHOR_URI: ${{ vars.HELM_RELEASE_EVIDENCE_ANCHOR_URI }}", binaries)
         self.assertIn("HELM_RELEASE_EVIDENCE_STORAGE_URI: ${{ vars.HELM_RELEASE_EVIDENCE_STORAGE_URI }}", binaries)
-        self.assertIn("HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND: ${{ secrets.HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND }}", binaries)
+        self.assertIn("HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND: ${{ secrets.HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_COMMAND }}", binaries)
         self.assertIn("HELM_EVIDENCE_KMS_KEY_ID: ${{ secrets.HELM_EVIDENCE_KMS_KEY_ID }}", binaries)
         self.assertIn("HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX: ${{ secrets.HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX }}", binaries)
         self.assertIn("HELM_EVIDENCE_KMS_SIGN_COMMAND: ${{ secrets.HELM_EVIDENCE_KMS_SIGN_COMMAND }}", binaries)
@@ -815,11 +811,9 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             binaries.index(f"- name: {trust_step}"),
             binaries.index("Build and stage release assets"),
         )
-        self.assertNotIn("console-local-sidecar", binaries)
-        self.assertNotIn("HELM_REQUIRE_CONSOLE_LOCAL_SIDECAR", binaries)
 
-        # The EvidencePack and Console closure jobs remain parallel, but no
-        # public publication may begin before both have succeeded.
+        # No public publication may begin before the EvidencePack-backed assets
+        # have succeeded.
         for publisher in (
             "cosign-binaries",
             "container",
@@ -828,10 +822,8 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             "python-sdk",
             "crates-sdk",
             "maven-sdk",
-            "console-release-assets",
         ):
-            self.assertTrue({"binaries", "console-local-sidecar"}.issubset(
-                self.job_needs(publisher)), publisher)
+            self.assertIn("binaries", self.job_needs(publisher), publisher)
 
         self.assertIn("needs: container", self.job("cosign-container"))
         self.assertIn("container", self.job("chart"))
@@ -841,21 +833,79 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
 
         reproducibility = self.job("reproducibility-check")
         self.assertIn("needs: validate", reproducibility)
-        self.assertNotIn("console-local-sidecar", reproducibility)
 
-        github_release = self.job("github-release")
-        self.assertIn("console-release-assets", github_release)
-        self.assertNotIn("needs: console-local-sidecar", github_release)
-        self.assertIn("name: console-release-assets", github_release)
-        self.assertNotIn("console-release-assets/*", github_release)
-        for asset in (
-            "console-release-assets/helm-console-local-sidecar-*",
-            "console-release-assets/helm-ai-kernel-*-console.tar.gz",
-            "console-release-assets/helm-ai-kernel-*-console.tar.gz.cosign.bundle",
-            "console-release-assets/CONSOLE-SHA256SUMS.txt",
-            "console-release-assets/CONSOLE-SHA256SUMS.txt.cosign.bundle",
-        ):
-            self.assertIn(asset, github_release)
+    def test_release_depends_on_no_private_repository_build(self) -> None:
+        # v0.13.2 was stranded by a build it dispatched in another repository.
+        sources = [self.workflow] + [
+            script for job in self.job_blocks.values() for script in self.workflow_script_sources(job)
+        ]
+        for source in sources:
+            self.assertNotIn("app-helm-console", source)
+            self.assertNotIn("gh workflow run", source)
+            self.assertNotIn("/dispatches", source)
+
+    def run_maven_retry(self, failures: int, message: str) -> tuple[int, int]:
+        """Run the wrapper with an mvn that fails first; return exit code and calls."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            calls = root / "calls"
+            calls.touch()
+            mvn = root / "mvn"
+            mvn.write_text(
+                f'#!/bin/sh\necho "$*" >> "{calls}"\n'
+                f'test "$(wc -l < "{calls}")" -gt {failures} || {{ echo "{message}"; exit 1; }}\n',
+                encoding="utf-8",
+            )
+            mvn.chmod(0o755)
+            env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "MAVEN_RETRY_WAITS": "0 0"}
+            command = ["bash", str(MAVEN_RETRY), "-q", "test"]
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True, check=False)
+            seen = calls.read_text(encoding="utf-8").splitlines()
+            self.assertEqual({"--batch-mode -q test"}, set(seen))
+            return result.returncode, len(seen)
+
+    def test_maven_downloads_are_retried_before_the_job_signs_or_uploads(self) -> None:
+        # The Maven job runs after PyPI, so a refused download there strands the
+        # release and costs the version number.
+        refused = "[ERROR] Failed to read artifact descriptor for org.example:plugin:jar:1"
+        self.assertEqual((0, 1), self.run_maven_retry(0, refused))
+        self.assertEqual((0, 3), self.run_maven_retry(2, refused))
+        self.assertEqual((1, 3), self.run_maven_retry(99, refused))
+        prefix = "[ERROR] No plugin found for prefix 'dependency' in the current project"
+        self.assertEqual((0, 3), self.run_maven_retry(2, prefix))
+        self.assertEqual((1, 1), self.run_maven_retry(99, "[ERROR] There are test failures."))
+
+        job = self.job("maven-sdk")
+        build = job.index("maven_retry.sh -q dependency:go-offline test package")
+        self.assertLess(build, job.index("- name: Import GPG key"))
+        # A repeated upload could publish twice, so only the build may use it.
+        self.assertEqual(1, job.count("maven_retry.sh"))
+        self.assertIn("mvn --batch-mode deploy", job)
+
+    def test_attestation_step_runs_with_the_arguments_the_script_passes(self) -> None:
+        # Staging needs the release trust inputs, so no other gate executes this
+        # step, and a mistake in it is only seen after the tag is pushed.
+        script = STAGE_RELEASE_ASSETS.read_text(encoding="utf-8")
+        step = re.search(r'(?ms)^HELM_RELEASE_SOURCE_COMMIT="\$SOURCE_COMMIT".*?^PY$', script)
+        self.assertIsNotNone(step, "attestation step not found")
+        assert step is not None
+        with tempfile.TemporaryDirectory() as directory:
+            assets = Path(directory)
+            (assets / "sbom.json").write_text("{}\n", encoding="utf-8")
+            setup = (
+                "set -euo pipefail\n"
+                'SOURCE_COMMIT="$(git -C "$SNAPSHOT_ROOT" rev-parse HEAD)"\n'
+                'SOURCE_TREE="$(git -C "$SNAPSHOT_ROOT" rev-parse "HEAD^{tree}")"\n'
+            )
+            result = subprocess.run(
+                ["bash", "-c", setup + step.group(0) + "\n"], check=False, capture_output=True, text=True,
+                env={**os.environ, "SNAPSHOT_ROOT": str(ROOT), "ASSETS_DIR": str(assets), "TAG": "v0.0.0"},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            attestation = json.loads((assets / "release-attestation.json").read_text(encoding="utf-8"))
+        self.assertEqual(attestation["release"], "v0.0.0")
+        self.assertEqual([artifact["name"] for artifact in attestation["artifacts"]], ["sbom.json"])
+        self.assertTrue(all(attestation["offline_checks"].values()))
 
     def test_receipt_verify_ships_as_a_release_asset(self) -> None:
         """The standalone offline verifier is built, staged, signed, attested and checked."""
@@ -864,7 +914,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertEqual(len(set(assets)), len(assets))
 
         # Build: the reproducible release build produces every asset with the
-        # reproducible flags and without the kernel's version or sidecar stamps.
+        # reproducible flags and without the kernel's version stamps.
         makefile = MAKEFILE.read_text(encoding="utf-8")
         recipe = re.search(r"^release-binaries-reproducible:\n((?:\t[^\n]*\n)+)", makefile, re.MULTILINE)
         self.assertIsNotNone(recipe, "release-binaries-reproducible recipe not found")
@@ -1007,60 +1057,62 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
                         # Different bytes under the same name: the lists differ.
                         self.assertNotEqual(builds["build1"], builds["build3"])
 
+    def test_release_trust_init_gets_only_public_signer_inputs(self) -> None:
+        helper = ROOT / "scripts/release/release_evidence_trust.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cli = root / "kernel"
+            cli.write_text(
+                "#!/bin/sh\n"
+                "test -z \"${HELM_EVIDENCE_KMS_SIGN_COMMAND+x}\" || exit 3\n"
+                "test -z \"${HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND+x}\" || exit 4\n"
+                "test \"$HELM_EVIDENCE_KMS_KEY_ID\" = release-key || exit 5\n"
+                "test \"$HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX\" = public || exit 6\n"
+                "printf '%s\\n' '{\"path\":\"/public/test-config\"}'\n"
+            )
+            cli.chmod(0o700)
+            env = {
+                "PATH": os.environ["PATH"],
+                "HELM_RELEASE_EVIDENCE_PROFILE": "customer",
+                "HELM_RELEASE_EVIDENCE_ANCHOR_TYPE": "rfc3161",
+                "HELM_RELEASE_EVIDENCE_ANCHOR_URI": "https://timestamp.example",
+                "HELM_RELEASE_EVIDENCE_TSA_CA_FILE": str(ROOT / "release/trust/sigstore-tsa-root.pem"),
+                "HELM_RELEASE_EVIDENCE_STORAGE_URI": "s3://release/kernel/",
+                "HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY": "public",
+                "HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT": "https://storage.example",
+                "HELM_RELEASE_EVIDENCE_STORAGE_RECEIPT_COMMAND": "exit 17",
+                "HELM_EVIDENCE_KMS_KEY_ID": "release-key",
+                "HELM_EVIDENCE_KMS_PUBLIC_KEY_HEX": "public",
+                "HELM_EVIDENCE_KMS_SIGN_COMMAND": "private-sentinel",
+            }
+            script = """
+                source "$1"
+                helm_release_evidence_prepare "$2" "$3" test || exit 1
+                [[ "$HELM_RELEASE_EVIDENCE_PREPARED_CONFIG_PATH" == /public/test-config ]] || exit 2
+                if helm_release_evidence_write_storage_receipt "$2" root "$3/receipt" test; then
+                    exit 3
+                fi
+                [[ -z "$HELM_RELEASE_EVIDENCE_PREPARED_STORAGE_RECEIPT_PATH" ]]
+            """
+            subprocess.run(["bash", "-c", script, "--", helper, cli, tmp], env=env, check=True)
+
     def test_release_workflow_never_exposes_raw_evidence_private_pem(self) -> None:
         self.assertNotIn("HELM_EVIDENCE_KMS_PRIVATE_PEM", self.workflow)
         for job in self.job_blocks.values():
             for script in self.workflow_script_sources(job):
                 self.assertNotIn("HELM_EVIDENCE_KMS_PRIVATE_PEM", script)
 
-    def test_console_assets_are_verified_before_publication(self) -> None:
-        console_assets = self.job("console-release-assets")
-        staging = self.workflow_script(console_assets, "Stage Console assets and standalone layouts")
-        checksums = self.workflow_script(console_assets, "Create a signed Console checksum manifest")
-        self.assertTrue({"binaries", "console-local-sidecar"}.issubset(
-            self.job_needs("console-release-assets")))
-        self.assertNotIn("github-release", console_assets)
-        self.assertNotIn("always()", console_assets)
-        self.assertIn("make release-binaries-reproducible", console_assets)
-        self.assertIn("console_local_sidecar.py stage", staging)
-        self.assertIn("console_local_sidecar.py layout", staging)
-        self.assertIn("layout_input=console-layout-input", staging)
-        self.assertIn('cp "${assets}"/* "${layout_input}/"', staging)
-        self.assertIn('"${layout_input}/"', staging)
-        self.assertIn("repository: ${{ steps.console-pin.outputs.repository }}", console_assets)
-        self.assertIn("ref: ${{ steps.console-pin.outputs.source_sha }}", console_assets)
-        self.assertIn("token: ${{ secrets.CONSOLE_BUNDLE_TOKEN }}", console_assets)
-        self.assertIn("npx playwright install --with-deps chromium", console_assets)
-        self.assertIn("console_layout_browser_smoke.mjs", console_assets)
-        self.assertIn("--layout console-release-assets/helm-ai-kernel-linux-amd64-console.tar.gz", console_assets)
-        self.assertLess(
-            console_assets.index("console_layout_browser_smoke.mjs"),
-            console_assets.index("Cosign keyless-sign standalone Console layouts"),
-        )
-        self.assertIn("CONSOLE-SHA256SUMS.txt", checksums)
-        self.assertIn("cosign sign-blob", console_assets)
-        self.assertIn("cosign sign-blob", checksums)
-        self.assertIn("actions/upload-artifact", console_assets)
-        self.assertNotIn("gh release upload", console_assets + staging + checksums)
-        self.assertNotIn("published", console_assets + staging + checksums)
-        self.assertIn("-name 'helm-console-local-sidecar-*'", checksums)
-        self.assertIn("-name 'helm-ai-kernel-*-console.tar.gz'", checksums)
-        self.assertIn("-name 'helm-ai-kernel-*-console.tar.gz.cosign.bundle'", checksums)
-
-        required_assets = VERSION_SURFACES.read_text()
-        self.assertIn('"CONSOLE-SHA256SUMS.txt"', required_assets)
-        self.assertIn('"CONSOLE-SHA256SUMS.txt.cosign.bundle"', required_assets)
-
+    def test_post_release_drift_waits_for_every_blocking_surface(self) -> None:
         post_release = self.job("post-release-version-drift")
         wait = self.workflow_script(post_release, "Wait for published version convergence")
         eventual = self.workflow_script(post_release, "Wait for eventually consistent surfaces")
         status = self.workflow_script(post_release, "Check full published version status")
         self.assertIn(
-            "needs: [github-release, slsa-provenance, homebrew, go-sdk-tag, console-release-assets]",
+            "needs: [github-release, slsa-provenance, homebrew, go-sdk-tag]",
             post_release,
         )
         self.assertIn("always()", post_release)
-        self.assertIn("needs.console-release-assets.result == 'success'", post_release)
+        self.assertIn("needs.go-sdk-tag.result == 'success'", post_release)
         self.assertIn("for attempt in $(seq 1 40); do", wait)
         self.assertRegex(
             wait,
@@ -1217,18 +1269,6 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             with self.subTest(mutation=label), self.assertRaises(AssertionError):
                 mutated = self.workflow.replace("\njobs:\n", "\njobs:\n" + injection, 1)
                 self.assert_protected_secret_environments({"release.yml": mutated})
-
-    def test_console_dispatch_uses_an_immutable_ref_bound_to_the_source_pin(self) -> None:
-        console_sidecar = self.job("console-local-sidecar")
-        dispatch = self.workflow_script(console_sidecar, "Dispatch and await exact Console native closure build")
-        self.assertIn("CONSOLE_WORKFLOW_REF: ${{ steps.console-pin.outputs.workflow_ref }}", console_sidecar)
-        self.assertIn('case "${CONSOLE_WORKFLOW_REF}" in', dispatch)
-        self.assertIn('refs/tags/*) ;;', dispatch)
-        self.assertIn('workflow_tag="${CONSOLE_WORKFLOW_REF#refs/tags/}"', dispatch)
-        self.assertIn('gh api "repos/${CONSOLE_REPOSITORY}/commits/${workflow_tag}" --jq \'.sha\'', dispatch)
-        self.assertIn('[ "${workflow_sha}" != "${CONSOLE_SOURCE_SHA}" ]', dispatch)
-        self.assertIn('--ref "${workflow_tag}"', dispatch)
-        self.assertNotIn("--ref main", console_sidecar + dispatch)
 
 
 if __name__ == "__main__":

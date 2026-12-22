@@ -113,7 +113,7 @@ func TestReadStatementsHoldAnEpisodeCallerToItsOwnEpisodeAndPrincipal(t *testing
 	}{
 		"Get": {"FROM authority_effect_attempts WHERE tenant_id = $1 AND attempt_id = $2", loadClause,
 			func(svc *Service, _ *sql.DB, c Caller) error { _, err := svc.Get(ctx, c, id); return err }},
-		"GetContent": {"SELECT c.arguments FROM authority_attempt_contents", contentClause,
+		"GetContent": {"FROM authority_attempt_contents c", contentClause,
 			func(svc *Service, _ *sql.DB, c Caller) error { _, err := svc.GetContent(ctx, c, id); return err }},
 		"the lock that Dispatch, Observe and Cancel take": {"FOR UPDATE", lockClause,
 			func(_ *Service, db *sql.DB, c Caller) error {

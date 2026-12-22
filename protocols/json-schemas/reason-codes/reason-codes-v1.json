@@ -926,6 +926,13 @@
       "finality": "ungranted"
     },
     {
+      "code": "INFORMATION_FLOW_DENIED",
+      "applies_to": ["DENY"],
+      "domain": "policy",
+      "description": "A protected resource has no disclosure policy or a retained disclosure restriction excludes the proposed destination",
+      "since": "1.9.0"
+    },
+    {
       "code": "AUTHORITY_CHANGED",
       "applies_to": ["DENY"],
       "domain": "operations",

@@ -9,6 +9,9 @@ import unittest
 from unittest import mock
 
 import check_source_tree as guard
+import git_fixture
+
+setUpModule = git_fixture.isolate
 
 
 class SourceTreeTests(unittest.TestCase):

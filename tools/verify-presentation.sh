@@ -41,8 +41,16 @@ case "$presentation_status" in
     ;;
 esac
 
+# These two public TSA certificates are checked against the exact published
+# CA bytes, including PEM framing. A replacement or appended key fails here.
+tsa_root_sha256=bf6960b216d500905b7f71129be406a60a38a3dd34eea82fad5b36cc22dbb03f
+tsa_roots=(release/trust/sigstore-tsa-root.pem core/pkg/proofgraph/anchor/testdata/sigstore-root.crt)
+for root in "${tsa_roots[@]}"; do
+  printf '%s  %s\n' "$tsa_root_sha256" "$root" | shasum -a 256 -c - >/dev/null
+done
+
 set +e
-git ls-files | rg '\.(db|sqlite|log|tar|tar\.gz|zip|exe|dll|so|dylib|pem|key|crt|p12|pfx|env)$' | rg -v '^reference_packs/.*evidence-?pack\.tar$'
+git ls-files -- . ":(exclude)${tsa_roots[0]}" ":(exclude)${tsa_roots[1]}" | rg '\.(db|sqlite|log|tar|tar\.gz|zip|exe|dll|so|dylib|pem|key|crt|p12|pfx|env)$' | rg -v '^reference_packs/.*evidence-?pack\.tar$'
 pipeline_statuses=("${PIPESTATUS[@]}")
 set -e
 

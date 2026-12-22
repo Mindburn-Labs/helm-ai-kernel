@@ -72,15 +72,18 @@ outcomes to:
 
 - Article 9 risk management;
 - Article 11 technical documentation;
+- Article 12 automatic tamper-evident record-keeping;
 - Article 13 transparency;
 - Article 14 human oversight;
+- Article 26 deployer human oversight and runtime guardrails (observation-bound external action checks, destructive-command guardrails, and spend/token budget caps);
 - Annex III high-risk deployment areas.
 
 The mapping records evidence categories that can be relevant to high-risk
 agent deployments, including:
 
 - signed receipts and ProofGraph references;
-- EvidencePacks and audit-chain records;
+- EvidencePacks, audit-chain records, and tamper-evident log records (Article 12);
+- observation-binding, destructive-command guardrail, and spend/budget-cap records (Article 26);
 - AI-BOM and conformity records;
 - OAuth resource-binding and tool-scope records; and
 - an optional QTSP timestamp-anchor mapping.

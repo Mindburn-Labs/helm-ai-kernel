@@ -107,7 +107,8 @@ an agent can reach.
 | **Mandates** | `helm-gateway` admits an effect only under a live mandate of the caller's principal that names the effect type (CTL-052), and mints a GitHub credential only for a repository the tenant's installation entry allows (CTL-051) |
 | **Destination scoping** | The Guardian in `serve`, `proxy` and `mcp serve` denies every evaluation that names an egress destination; no configuration adds an allowlist (CTL-047) |
 | **Filesystem/network deny-by-default** | Sandbox grants declare deny-by-default I/O. Records only: the kernel runs no pack and has no sandbox runtime (`controls.yaml` CTL-044, retired) |
-| **Sandbox profiles** | `sandbox profiles` and `sandbox grant` list and seal backend profiles as records, and `sandbox exec` refuses every request. `helm-gateway` runs `sandbox.create`, `sandbox.exec` and `sandbox.terminate` through the provider an operator configures (CTL-062) |
+| **Sandbox profiles** | `sandbox profiles` and `sandbox grant` list and seal backend profiles as records, and `sandbox exec` refuses every request. `helm-gateway` runs `sandbox.create`, `sandbox.exec` and `sandbox.terminate` through the provider an operator configures. A Docker mandate can separately grant the fixed `sandbox.aggregate_tsv` operation (CTL-062) |
+| **Classified gateway results** | The operator binds a source to allowed destinations. Reading its result restricts later gateway effects for that principal or work. A governed Docker TSV read and a free-text draft PR exercise this check before the GitHub adapter. [Resource disclosure policy](architecture/gateway-effect-api.md#resource-disclosure-policy) |
 
 ### Architectural Property
 

@@ -263,6 +263,9 @@ pub const APPROVAL_REJECTED: &str = "APPROVAL_REJECTED";
 /// DENY: Approving a high-risk, irreversible or authority-widening effect needs a step-up assertion
 /// the request did not carry
 pub const STEP_UP_REQUIRED: &str = "STEP_UP_REQUIRED";
+/// DENY: A protected resource has no disclosure policy or a retained disclosure restriction
+/// excludes the proposed destination
+pub const INFORMATION_FLOW_DENIED: &str = "INFORMATION_FLOW_DENIED";
 /// DENY: An authority row the permit was issued under changed before the dispatch claim; the permit
 /// is voided and the effect must be proposed again
 pub const AUTHORITY_CHANGED: &str = "AUTHORITY_CHANGED";
@@ -404,6 +407,7 @@ pub const ALL: &[&str] = &[
     APPROVER_NOT_DISTINCT,
     APPROVAL_REJECTED,
     STEP_UP_REQUIRED,
+    INFORMATION_FLOW_DENIED,
     AUTHORITY_CHANGED,
     PERMIT_EXPIRED,
     STAGE_CEILING_EXCEEDED,

@@ -3,8 +3,7 @@ name: Release Rehearsal
 # HELM-745: rehearse the next release against main before anyone tags it.
 # scripts/release/rehearse.py works out the version the next tag would carry
 # and checks the pre-publish preconditions of release.yml: the contract gates
-# against the last tag, the contracts-catalog spec, the Console sidecar pin
-# and tag, version lockstep, registry and trusted-publisher readiness, the
+# against the last tag, the contracts-catalog spec, version lockstep, registry and trusted-publisher readiness, the
 # production chart render, deployment environments, and the presence of every
 # repository secret and variable release.yml reads. Advisory: it is not a
 # required check, and it fails only on a defect that would block any version.
@@ -50,11 +49,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           KUBE_HELM_CMD: helm
           # Presence booleans only: no other secret value enters this job.
-          REHEARSAL_HAS_CONSOLE_BUNDLE_TOKEN: ${{ secrets.CONSOLE_BUNDLE_TOKEN != '' }}
           REHEARSAL_HAS_DOWNSTREAM_FANOUT_TOKEN: ${{ secrets.DOWNSTREAM_FANOUT_TOKEN != '' }}
           REHEARSAL_HAS_HELM_RELEASE_EVIDENCE_PROFILE: ${{ vars.HELM_RELEASE_EVIDENCE_PROFILE != '' }}
           REHEARSAL_HAS_HELM_RELEASE_EVIDENCE_ANCHOR_TYPE: ${{ vars.HELM_RELEASE_EVIDENCE_ANCHOR_TYPE != '' }}
           REHEARSAL_HAS_HELM_RELEASE_EVIDENCE_ANCHOR_URI: ${{ vars.HELM_RELEASE_EVIDENCE_ANCHOR_URI != '' }}
+          REHEARSAL_HAS_HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT: ${{ vars.HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_ENDPOINT != '' }}
+          REHEARSAL_HAS_HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY: ${{ vars.HELM_RELEASE_EVIDENCE_STORAGE_WITNESS_PUBLIC_KEY != '' }}
           REHEARSAL_HAS_HELM_RELEASE_EVIDENCE_STORAGE_URI: ${{ vars.HELM_RELEASE_EVIDENCE_STORAGE_URI != '' }}
         run: |
           set -o pipefail

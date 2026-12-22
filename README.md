@@ -109,7 +109,7 @@ logo use is covered by [TRADEMARK.md](TRADEMARK.md).
 
 ## Source Build
 
-The source build uses Go 1.26.11 (the version pinned by `go.work` and
+The source build uses Go 1.26.12 (the version pinned by `go.work` and
 `mise.toml`). The supported reproducible recipe explicitly trusts the
 checked-out mise configuration and installs the pinned toolchain. If mise is
 unavailable, use a compatible native Go toolchain instead.
@@ -117,7 +117,7 @@ unavailable, use a compatible native Go toolchain instead.
 ```bash
 git clone https://github.com/Mindburn-Labs/helm-ai-kernel.git
 cd helm-ai-kernel
-git checkout v0.13.0
+git checkout v0.14.0
 mise trust
 mise install
 mise exec -- make build
@@ -125,16 +125,16 @@ bin/helm-ai-kernel setup claude-code --yes
 ```
 
 The [Quickstart delivery matrix](docs/QUICKSTART.md#delivery-surfaces) lists
-the released binaries, container images, OCI chart, release-only MCPB and
-Console bundles, and SDK package surfaces. SDKs are client libraries, not
+the released binaries, container images, OCI chart, release-only MCPB
+bundle, and SDK package surfaces. SDKs are client libraries, not
 Kernel executable installs.
 
 ## Project
 
 | Release target | SDK pointers after publication |
 | --- | --- |
-| `v0.13.0` | `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.13.0` |
-| `v0.13.0` | `io.github.mindburnlabs:helm-sdk:0.13.0` |
+| `v0.14.0` | `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.0` |
+| `v0.14.0` | `io.github.mindburnlabs:helm-sdk:0.14.0` |
 
 Apache-2.0. See [LICENSE](LICENSE), [SECURITY.md](SECURITY.md), and
 [CONTRIBUTING.md](CONTRIBUTING.md).

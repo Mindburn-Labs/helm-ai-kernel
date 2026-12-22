@@ -43,13 +43,15 @@ type CounterState struct {
 // decide does no I/O, reads no clock and draws no randomness (R7). Now is
 // the database time of the transaction.
 type Input struct {
-	Now             time.Time
-	PrincipalID     string
-	PrincipalFound  bool
-	PrincipalActive bool
-	Chain           []Link
-	EffectType      string
-	EffectTypeFound bool
+	Projection       string // descriptor digest established by the trusted evaluator
+	DisclosureDenied bool
+	Now              time.Time
+	PrincipalID      string
+	PrincipalFound   bool
+	PrincipalActive  bool
+	Chain            []Link
+	EffectType       string
+	EffectTypeFound  bool
 	// RiskClass is the effect type row's class raised by every link's
 	// RiskClasses entry for the effect type.
 	RiskClass mandates.RiskClass
@@ -144,6 +146,9 @@ func Decide(in Input) Decision {
 	if !in.PrincipalFound || !in.PrincipalActive {
 		return deny(contracts.ReasonPrincipalInactive)
 	}
+	if in.DisclosureDenied {
+		return deny(contracts.ReasonInformationFlowDenied)
+	}
 	if in.MandateFree {
 		// The requester is a registered service principal, never a person or an
 		// agent (an agent's authority is what a plan gives it).
@@ -182,14 +187,14 @@ func Decide(in Input) Decision {
 			return deny(contracts.ReasonPerCallLimit)
 		}
 		if m.Terms.Condition != "" {
+			attributes := map[string]any{"args": in.Args, "target": in.Target, "effect_type": in.EffectType}
+			if in.Projection != "" {
+				attributes["projection"] = in.Projection
+			}
 			d := authority.Decide(authority.Input{
-				Action: mandates.ConditionAction,
-				Attributes: map[string]any{
-					"args":        in.Args,
-					"target":      in.Target,
-					"effect_type": in.EffectType,
-				},
-				Time: in.Now,
+				Action:     mandates.ConditionAction,
+				Attributes: attributes,
+				Time:       in.Now,
 			}, link.Condition)
 			if d.Verdict != contracts.VerdictAllow {
 				return deny(d.ReasonCode)

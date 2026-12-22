@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"strings"
@@ -29,6 +30,11 @@ const (
 	emergencyStopCommandReplayKeyringVersion = "emergency-stop-fence-command-replay-keyring.v1"
 	emergencyStopFenceRequestMaxBytes        = 64 << 10
 	emergencyStopCommandMaxFutureSkew        = time.Minute
+	// emergencyStopFenceRetryAfter is the Retry-After value, in seconds, of a
+	// FENCE write that found the store locked. The lock is transient, so the
+	// Control Plane resends the identical command rather than treating the
+	// stop as conflicting or uncertain.
+	emergencyStopFenceRetryAfter = "1"
 )
 
 type emergencyStopCommandVerifier struct {
@@ -132,6 +138,12 @@ func registerEmergencyStopFenceRoutes(mux routeMux, svc *Services) {
 			switch {
 			case errors.Is(err, kernel.ErrScopedStopInvalid):
 				api.WriteBadRequest(w, "Invalid emergency-stop command")
+			case errors.Is(err, kernel.ErrScopedStopUnavailable):
+				// A lost commit acknowledgement leaves the outcome unknown.
+				// Retrying the identical command reconciles either outcome.
+				slog.WarnContext(r.Context(), "emergency-stop fence persistence unconfirmed", "error", err)
+				w.Header().Set("Retry-After", emergencyStopFenceRetryAfter)
+				api.WriteError(w, http.StatusServiceUnavailable, "Emergency stop persistence unconfirmed", "The Kernel could not confirm persistence of the fence. Resend the identical signed command.")
 			case errors.Is(err, kernel.ErrScopedStopStaleEpoch), errors.Is(err, kernel.ErrScopedStopConflict):
 				api.WriteConflict(w, "Emergency-stop command conflicts with the active fence")
 			default:

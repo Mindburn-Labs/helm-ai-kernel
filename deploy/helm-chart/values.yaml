@@ -375,6 +375,12 @@ helm:
 gateway:
   enabled: false
   replicaCount: 1
+  # JSON source and allowed-destination selectors for classified results.
+  informationFlowPolicyFile: ""
+  # The generation installed by the gateway schema owner.
+  policyGeneration: 1
+  # Optional existing claim with operator-staged projection descriptors and snapshots.
+  projectionExistingClaim: ""
   # Optional serving-only composition. Set repository, exactly one of tag or
   # digest, and an absolute executable together. Empty keeps the shared image
   # and /usr/local/bin/helm-gateway. The executable must accept the existing
@@ -408,6 +414,10 @@ gateway:
     maxTTLSeconds: 900
   models:
     # Existing route configuration only; never put provider keys in values.
+    # With routes set, the main listener serves the model endpoints to the
+    # Control Plane's workload (mTLS, its token profile); the worker and
+    # executor listeners are optional and add episode callers. Every call is
+    # still admitted against the caller's model.inference mandate and limits.
     routesConfigMap: ""
     routesKey: routes.json
     # Provider key_file paths use this gateway-only Secret mount:

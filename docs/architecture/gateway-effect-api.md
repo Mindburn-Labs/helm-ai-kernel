@@ -369,6 +369,15 @@ response, Observe finds the pull request by head and base. If the provider's
 answer was not definitive, the attempt stays UNKNOWN and is never
 re-dispatched blindly.
 
+A dedicated publisher can set `HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER=true`.
+It checks the head and existing open PR in parallel before creating a PR.
+GitHub App custody and the adapter share an HTTP/1.1 connection pool.
+The automatic readback uses the time left in `HELM_GATEWAY_DISPATCH_TIMEOUT`,
+then closes idle connections. Its diagnostic log records the public head,
+HTTP method, operation, status and request start and end times. The independent
+qualification proxy enforces the signed schedule and observes actual socket
+writes. A slow or inconclusive provider exchange can still return `UNKNOWN`.
+
 The read-back is SUCCEEDED only if `draft` matches the effect type (`true`
 for `create_draft`, `false` for `create`), `head_sha` equals the proposed value,
 `base_ref` equals `base`, and the title matches. Otherwise it
@@ -1597,10 +1606,136 @@ chain of three decisions and one outcome signed with a fixed key, keeps
 verifying; it pins receipt.v5 gateway receipts and both binding versions for
 the move to the next envelope (helm-tracker#53).
 
+## Resource disclosure policy
+
+The operator can classify gateway resources using the JSON file at
+`HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE`. Each rule names a source and the
+destinations permitted to receive information from it. Use `target` for one
+canonical resource or `target_prefix` for the resource and its slash-delimited
+descendants.
+
+```json
+[{
+  "source": {"target": "sandbox/docker/private-report"},
+  "allowed_destinations": [{"target": "private/review"}]
+}]
+```
+
+The gateway records the restriction in Postgres when it claims an effect on
+the classified target, before starting provider I/O. This covers streamed
+responses and can restrict a worker even if the operation later fails.
+Returning a retained result also restricts its recipient. Subsequent requests
+by the principal or for the same work must
+satisfy every applicable restriction as well as their mandate. The allowed
+destinations grant no authority of their own. A free-text draft can therefore
+pass before the read and receive `INFORMATION_FLOW_DENIED` afterward, even
+when the body is unrelated to the file. The decision uses the destination and
+the recorded disclosure history. It requires no text comparison or model.
+Rules already recorded survive a gateway restart. An empty destination list
+blocks all subsequent effect destinations for the affected principal or work.
+
+Choose destinations whose adapters bind the target to the actual recipient.
+An allowed external service must enforce its own readers and forwarding rules.
+The deployment must route the worker's effects through the gateway and keep
+provider credentials out of the worker. Correctly classifying input resources
+and isolating agent memory across identities are responsibilities of the
+operator. Data learned outside these mediated paths has no gateway read record.
+### Policy generation and rollout
+
+Postgres owns the active writer protocol, generation and digest of the parsed
+disclosure rules. Migration 19 starts at generation 1 with an empty rule list.
+Migration 23 raises the writer protocol from 1 to 2 while preserving the operator's
+generation and rule digest. A policy rollback requires a protocol-2 writer.
+Each replica pins its generation through `HELM_GATEWAY_POLICY_GENERATION`
+(default 1) and computes its digest from the rules it loaded. Every permit
+insert and consumption holds a shared lock on the active generation until
+commit. The database refuses older writers that omit this binding. An active
+replica cancels an outstanding permit from an earlier generation on claim,
+releases its reservation and requires a fresh proposal.
+
+1. For the first upgrade, remove pre-fence replicas from every listener, drain
+   active provider calls and result streams, then stop those processes. Retire
+   their database credential and close their existing sessions before admitting
+   classified work. A pre-fence replica can read retained results without
+   recording their disclosure. The database permit fence covers writes and
+   claims. Previously disclosed content cannot be recalled.
+2. Run `helm-gateway migrate` as the schema owner. To install a policy, set
+   `HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE` to the intended rules file on
+   the owner's command and the serving replicas. An unset file selects the
+   empty policy. Stage replicas with the next generation and the new rules.
+3. As the schema owner, run `helm-gateway activate-policy --expect-generation N`
+   against the gateway database, replacing `N` with the current generation.
+   The command advances the generation by one, under the same row lock used by
+   claims. A concurrent installer using the old value fails. The runtime role
+   has read-only access to the generation. Verify readiness on each replica.
+   A replica with a different protocol, epoch, or policy digest fails readiness,
+   admission, claim, and the guarded content-read paths.
+4. To roll back a policy, activate the previous rules using the current
+   generation as the precondition. Roll out replicas with the newly returned
+   generation. This leaves old instances and unconsumed permits fenced even
+   when the original rules are restored. An already committed claim may finish
+   its provider call, so drain active effects and streams before activation
+   when the cutover also requires provider I/O to have stopped.
+
+### Owner-authorized computed output
+
+A private worker keeps its existing destination restrictions after reading a
+classified result. An independently triggered service principal,
+`svc:release-scheduler`, can ask the same gateway to compute a single approved
+fact. Only the gateway reads the immutable source for this computation. Keep
+the scheduler credential, trigger and private source mount outside worker
+reach. Set the schedule and public metadata before exposing the source to the
+worker. A private worker able to suppress or time the trigger would control
+an observable part of the output.
+
+1. Mount an operator-controlled read-only `HELM_GATEWAY_PROJECTION_DIRECTORY`.
+   A canonical JSON descriptor lives at `plans/<descriptor SHA-256>.json`.
+   The source lives at `datasets/<stable dataset ID>/<source SHA-256>.tsv`.
+   The descriptor fixes the tenant, workspace, authenticated actor, organization,
+   catalog, task, computation, threshold, work reference, quote, effect,
+   recipient, output field and every other public argument. The descriptor
+   uses the `helm.projection.v1` schema. Keep it inside the trusted
+   boundary since it includes a commitment to the private input.
+2. The tenant owner signs the ordinary provision plan once. Its active leaf is
+   named `projection-v1:<descriptor SHA-256>`, belongs to the scheduler, and has
+   the exact CEL condition `input.projection == '<descriptor SHA-256>'`. The
+   gateway verifies the recorded signature came from the tenant's genesis
+   owner. Parent mandates can narrow the destination, amount and approval
+   requirements. A narrower replacement plan makes the computation ineligible
+   until the owner signs a new provision.
+3. The scheduler calls ordinary `Propose` with that leaf name as the idempotency
+   key, the signed effect and target, and the two bytes `{}` as arguments. The
+   gateway reserves the dataset and snapshot in Postgres, verifies the source
+   hash, computes the fact, and fills the adapter's declared text field.
+   GitHub draft creation declares `body`. Adapters that have not declared a
+   field refuse this operation. The ordinary admission, disclosure, cost,
+   approval and dispatch checks then apply to the exact rendered argument bytes.
+4. The scheduler dispatches the returned attempt. The ledger binds its exact
+   descriptor to the signed provision and the effect attempt. The receipt binds
+   the argument digest. After an interrupted acknowledgement, recover the
+   original attempt using `Get` and its normal reconciliation path. Retain the
+   descriptor and input if the caller needs to retry `Propose`.
+
+The first committed question consumes the dataset's disclosure allowance
+across work items and recipients, even when ordinary admission then denies
+the effect. A second question about identical snapshot bytes under another
+name also fails. The operator assigns one persistent dataset ID to related
+snapshots. This version cannot identify related private inputs that have both
+different IDs and different bytes. Ordinary free-text work after a classified
+read remains subject to its cumulative restrictions.
+
+The threshold catalog and its order of disclosure are proved in Lean. In the
+fixed-schedule model, equal eligible answers produce the same ordered public
+trace, including its recipient, occurrence and time bin. Operating-system
+timing, withdrawal of the trigger, production provider behavior, and unbounded
+harm lie outside that theorem.
+
 ## Sandbox effects (P17)
 
-`helm-gateway` performs three sandbox effects when an operator configures a
-sandbox provider: `sandbox.create`, `sandbox.exec` and `sandbox.terminate`.
+`helm-gateway` offers `sandbox.create`, `sandbox.exec` and `sandbox.terminate`
+for configured sandbox providers. Configuring Docker also enables
+`sandbox.aggregate_tsv` for a fixed tabular transformation and
+`sandbox.read_tsv` for reading its output.
 One adapter (`core/pkg/gateway/adapters/sandbox`) serves Docker, E2B, Daytona,
 OpenSandbox and Claude Managed Agents. With no provider configured the gateway
 has no sandbox effect type, and the catalog does not list one.
@@ -1608,14 +1743,29 @@ has no sandbox effect type, and the catalog does not list one.
 | Effect type | Target | Risk | Result schema (artifact) |
 | --- | --- | --- | --- |
 | `sandbox.create` | `sandbox/{provider}` | medium | `helm.sandbox.create.result.v1` |
+| `sandbox.aggregate_tsv` | `sandbox/docker/{sandbox_id}` | medium | `helm.sandbox.aggregate_tsv.result.v1` |
+| `sandbox.read_tsv` | `sandbox/docker/{sandbox_id}` | low | `helm.sandbox.read_tsv.result.v1` |
 | `sandbox.exec` | `sandbox/{provider}/{sandbox_id}` | high | `helm.sandbox.exec.result.v1` |
 | `sandbox.terminate` | `sandbox/{provider}/{sandbox_id}` | low | `helm.sandbox.terminate.result.v1` |
 
 The provider and the sandbox come only from the target. The arguments are
-closed schemas (`helm.sandbox.create.v1`, `helm.sandbox.exec.v1`,
+closed schemas (`helm.sandbox.create.v1`, `helm.sandbox.aggregate_tsv.v1`, `helm.sandbox.read_tsv.v1`, `helm.sandbox.exec.v1`,
 `helm.sandbox.terminate.v1`, served by `ListEffectTypes`): a create carries the
 runtime and resource limits; an exec carries a command as an argument vector, a
 working directory and a timeout, and **no environment and no secret**.
+
+The aggregation takes a `source_tsv` string with an `item<TAB>units` header.
+Its fixed program counts rows and totals signed units for each item in a
+tenant-owned sandbox running the pinned Alpine image. It creates a fresh
+directory and writes `source.tsv` and `totals.tsv`. Observation compares the
+actual file bytes with the admitted input and computed totals. A successful
+result contains both SHA-256 digests and has trust class `sandbox_reported`.
+A mandate can grant this effect separately from command execution.
+
+The typed read requires a disclosure rule matching its sandbox target. Its
+only argument is `{"schema":"helm.sandbox.read_tsv.v1"}`. It returns up to
+16 KiB of validated UTF-8 totals in `content_tsv` and their SHA-256 digest
+in `content_sha256`. The caller cannot select a path or supply a command.
 
 A create's limits and egress policy are applied by the provider or the create
 is refused; none is silently dropped. Docker applies memory, CPU and process
@@ -1645,7 +1795,7 @@ provider listed twice stop the gateway.
 ```
 
 **Tenants.** A sandbox the gateway creates carries a label with a digest of the
-creating tenant and one with the attempt. `sandbox.exec` and
+creating tenant and one with the attempt. `sandbox.aggregate_tsv`, `sandbox.read_tsv`, `sandbox.exec` and
 `sandbox.terminate` act only on a sandbox that carries the caller's tenant
 label; any other sandbox is refused (`NOT_SENT`, `PRECONDITION_FAILED`) as one
 that does not exist.

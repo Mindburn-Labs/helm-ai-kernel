@@ -64,8 +64,11 @@
 // and a reader of the file would take it for a checked receipt's. A file
 // nested deeper than 64 levels is refused before it is read further.
 //
+// A file that is not UTF-8 is refused, as JSON is UTF-8.
+//
 // key_id in the JSON verdict is the first receipt's own member, an unsigned
-// claim; key_id_note says so.
+// claim; key_id_note says so. Characters that do not print are written as JSON
+// escapes there.
 //
 // Exit codes: 0 verified, 1 verification failed, 2 no verdict reported (bad or
 // missing flags, no key, an unreadable receipt or key file, a receipt file that
@@ -80,6 +83,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/safejson"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
 )
 
@@ -207,7 +211,8 @@ func run(args []string, stdout, stderr *os.File) int {
 			fmt.Fprintf(stderr, "error: %v\n", merr)
 			return 2
 		}
-		fmt.Fprintln(stdout, string(out))
+		// The verdict repeats text of the file, key_id for one.
+		fmt.Fprintln(stdout, string(safejson.Escape(out)))
 	} else {
 		writeHuman(stdout, res)
 	}

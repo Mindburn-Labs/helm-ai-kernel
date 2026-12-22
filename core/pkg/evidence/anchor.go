@@ -1,5 +1,7 @@
 package evidence
 
+// quantum_posture: external timestamp trust uses an operator-pinned classical TSA CA.
+
 import (
 	"context"
 	"errors"
@@ -32,7 +34,11 @@ func createEvidenceAnchorReceipts(ctx context.Context, subjectRoot string, cfg *
 		if endpoint == "" {
 			return nil, errors.New("rfc3161 anchor URL is required")
 		}
-		return anchorEvidenceRoot(ctx, proofanchor.NewRFC3161Backend(endpoint), subjectRoot)
+		backend, err := evidenceTSABackend(endpoint, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return anchorEvidenceRoot(ctx, backend, subjectRoot)
 	default:
 		return nil, fmt.Errorf("unsupported evidence anchor %q", anchorType)
 	}
@@ -109,10 +115,25 @@ func verifyEvidenceAnchorReceipt(ctx context.Context, receipt *proofanchor.Ancho
 	case "rekor-v2":
 		return proofanchor.NewRekorBackend(proofanchor.WithRekorURL(strings.TrimRight(endpoint, "/"))).Verify(ctx, receipt)
 	case "rfc3161":
-		return proofanchor.NewRFC3161Backend(endpoint).Verify(ctx, receipt)
+		backend, err := evidenceTSABackend(endpoint, cfg)
+		if err != nil {
+			return err
+		}
+		return backend.Verify(ctx, receipt)
 	default:
 		return fmt.Errorf("unsupported configured anchor backend %q", configuredBackend)
 	}
+}
+
+func evidenceTSABackend(endpoint string, cfg *EvidencePackTrustConfig) (*proofanchor.RFC3161Backend, error) {
+	if cfg == nil || cfg.TSACAPEM == "" {
+		return proofanchor.NewRFC3161Backend(endpoint), nil
+	}
+	roots, err := proofanchor.ParseTSARootsPEM([]byte(cfg.TSACAPEM))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", proofanchor.ErrVerificationUnavailable, err)
+	}
+	return proofanchor.NewRFC3161Backend(endpoint, proofanchor.WithTSARoots(roots)), nil
 }
 
 func anchorTypeFromConfig(cfg *EvidencePackTrustConfig) string {

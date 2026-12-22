@@ -280,6 +280,18 @@ func notRegular(name string, mode fs.FileMode) error {
 	return &fs.PathError{Op: "open", Path: name, Err: fmt.Errorf("%w: it is %s, which is never read", ErrNotRegular, kind)}
 }
 
+// ReadPathLimit reads a file selected by the operator. Opening its parent as
+// an os.Root bounds link resolution, and ReadFileLimit checks the open file
+// without blocking on pipes. Never pass a path supplied by pack content.
+func ReadPathLimit(filePath string, limit int64) ([]byte, error) {
+	parent, err := Open(filepath.Dir(filePath))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = parent.Close() }()
+	return parent.ReadFileLimit(filepath.Base(filePath), limit)
+}
+
 // ReadFile reads the regular file name whole, up to MaxFileBytes.
 func (p *FS) ReadFile(name string) ([]byte, error) {
 	return p.ReadFileLimit(name, MaxFileBytes)

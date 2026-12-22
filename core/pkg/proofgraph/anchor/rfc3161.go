@@ -1,9 +1,12 @@
 package anchor
 
+// quantum_posture: RFC 3161 receipts use classical CMS signatures and SHA-256 imprints.
+
 import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
@@ -11,6 +14,9 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"github.com/github/smimesign/ietf-cms/protocol"
+	"github.com/github/smimesign/ietf-cms/timestamp"
 )
 
 const rfc3161BackendName = "rfc3161"
@@ -19,11 +25,17 @@ const rfc3161BackendName = "rfc3161"
 // This provides a standards-based fallback when Sigstore Rekor is unavailable.
 type RFC3161Backend struct {
 	tsaURL string
+	roots  *x509.CertPool
 	client *http.Client
 }
 
 // RFC3161Option configures the RFC 3161 backend.
 type RFC3161Option func(*RFC3161Backend)
+
+// WithTSARoots pins the trust anchors supplied by the verifier's operator.
+func WithTSARoots(roots *x509.CertPool) RFC3161Option {
+	return func(r *RFC3161Backend) { r.roots = roots }
+}
 
 // WithTSAURL sets the TSA endpoint URL.
 func WithTSAURL(url string) RFC3161Option {
@@ -80,8 +92,8 @@ var oidSHA256 = asn1.ObjectIdentifier{2, 16, 840, 1, 101, 3, 4, 2, 1}
 func (r *RFC3161Backend) Anchor(ctx context.Context, req AnchorRequest) (*AnchorReceipt, error) {
 	// Compute SHA-256 of the Merkle root for the timestamp request.
 	rootBytes, err := hex.DecodeString(req.MerkleRoot)
-	if err != nil {
-		return nil, fmt.Errorf("rfc3161: decode merkle root: %w", err)
+	if err != nil || len(rootBytes) != sha256.Size {
+		return nil, fmt.Errorf("rfc3161: invalid SHA-256 merkle root")
 	}
 	digest := sha256.Sum256(rootBytes)
 
@@ -114,7 +126,7 @@ func (r *RFC3161Backend) Anchor(ctx context.Context, req AnchorRequest) (*Anchor
 	}
 	defer resp.Body.Close()
 
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTimestampResponse+1))
 	if err != nil {
 		return nil, fmt.Errorf("rfc3161: read response: %w", err)
 	}
@@ -123,13 +135,22 @@ func (r *RFC3161Backend) Anchor(ctx context.Context, req AnchorRequest) (*Anchor
 		return nil, fmt.Errorf("rfc3161: unexpected status %d", resp.StatusCode)
 	}
 
-	// Store the raw TSA response as the receipt signature.
+	token, err := parseTimestamp(respBody, req.MerkleRoot)
+	if err != nil {
+		return nil, err
+	}
+	if r.roots != nil {
+		if err := token.verify(r.roots); err != nil {
+			return nil, err
+		}
+	}
+	// Retain the exact response and the time actually issued by the TSA.
 	receipt := &AnchorReceipt{
 		Backend:        rfc3161BackendName,
 		Request:        req,
 		LogID:          r.tsaURL,
 		LogIndex:       0, // RFC 3161 doesn't have log indices
-		IntegratedTime: time.Now().UTC(),
+		IntegratedTime: token.info.GenTime.UTC(),
 		// The DER token lives base64-encoded in Signature; raw DER must never
 		// enter RawResponse (json.RawMessage), or seal canonicalization fails.
 		Signature: base64.StdEncoding.EncodeToString(respBody),
@@ -139,89 +160,79 @@ func (r *RFC3161Backend) Anchor(ctx context.Context, req AnchorRequest) (*Anchor
 	return receipt, nil
 }
 
-// Verify binds the RFC 3161 timestamp token to the anchored root: the response
-// must be granted, carry a TSTInfo, and its SHA-256 message imprint must equal
-// the digest Anchor submitted for receipt.Request.MerkleRoot.
-//
-// It does not validate the TSA's CMS signature or certificate chain, so it
-// returns ErrVerificationUnavailable after those consistency checks pass.
-// A matching imprint alone never establishes that a trusted TSA issued it.
+// Verify authenticates the timestamp, its Merkle-root imprint and its issuance
+// time using only verifier-owned trust anchors. It does not contact the TSA.
 func (r *RFC3161Backend) Verify(_ context.Context, receipt *AnchorReceipt) error {
-	if receipt.Backend != rfc3161BackendName {
-		return fmt.Errorf("rfc3161: receipt backend mismatch: got %s", receipt.Backend)
+	if receipt == nil || receipt.Backend != rfc3161BackendName {
+		return fmt.Errorf("rfc3161: receipt backend mismatch")
 	}
-
-	if receipt.Signature == "" {
-		return fmt.Errorf("rfc3161: empty timestamp token")
+	if receipt.Signature == "" || len(receipt.Signature) > base64.StdEncoding.EncodedLen(maxTimestampResponse) {
+		return fmt.Errorf("rfc3161: empty or oversized timestamp token")
 	}
-
-	tsaResp, err := base64.StdEncoding.DecodeString(receipt.Signature)
+	der, err := base64.StdEncoding.DecodeString(receipt.Signature)
 	if err != nil {
 		return fmt.Errorf("rfc3161: decode timestamp token: %w", err)
 	}
-	imprint, err := rfc3161MessageImprint(tsaResp)
+	token, err := parseTimestamp(der, receipt.Request.MerkleRoot)
 	if err != nil {
 		return err
 	}
-	rootBytes, err := hex.DecodeString(receipt.Request.MerkleRoot)
-	if err != nil {
-		return fmt.Errorf("rfc3161: decode merkle root: %w", err)
+	if r.roots == nil {
+		return fmt.Errorf("%w: RFC 3161 TSA root not configured; signature and trust NOT CHECKED", ErrVerificationUnavailable)
 	}
-	want := sha256.Sum256(rootBytes)
-	if !imprint.HashAlgorithm.Algorithm.Equal(oidSHA256) || !bytes.Equal(imprint.HashedMessage, want[:]) {
-		return fmt.Errorf("rfc3161: timestamp token does not bind merkle root %s", receipt.Request.MerkleRoot)
+	if receipt.LogID != r.tsaURL || !receipt.IntegratedTime.Equal(token.info.GenTime) {
+		return fmt.Errorf("rfc3161: receipt endpoint or integrated_time does not match the configured TSA and token")
 	}
-	return fmt.Errorf("%w: rfc3161 TSA CMS signature and certificate chain NOT CHECKED", ErrVerificationUnavailable)
+	return token.verify(r.roots)
 }
 
-var (
-	oidSignedData = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}
-	oidTSTInfo    = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 4}
-)
+const maxTimestampResponse = 1 << 20
 
-// encapsulatedContentInfo is the CMS EncapsulatedContentInfo (RFC 5652 §5.2).
-type encapsulatedContentInfo struct {
-	EContentType asn1.ObjectIdentifier
-	EContent     []byte `asn1:"explicit,optional,tag:0"`
+type timestampToken struct {
+	cms  *protocol.SignedData
+	info timestamp.Info
 }
 
-// tstInfoImprint reads TSTInfo (RFC 3161 §2.4.2) up to its message imprint.
-type tstInfoImprint struct {
-	Version        int
-	Policy         asn1.ObjectIdentifier
-	MessageImprint messageImprint
-}
-
-// rfc3161MessageImprint extracts the TSTInfo message imprint from a
-// TimeStampResp, or from a bare TimeStampToken, and rejects any response
-// whose status is not granted.
-func rfc3161MessageImprint(der []byte) (messageImprint, error) {
-	token := der
+func parseTimestamp(der []byte, root string) (timestampToken, error) {
+	var token timestampToken
+	if len(der) > maxTimestampResponse {
+		return token, fmt.Errorf("rfc3161: oversized timestamp response")
+	}
 	var resp timeStampResp
 	if rest, err := asn1.Unmarshal(der, &resp); err == nil && len(rest) == 0 {
 		if resp.Status.Status != 0 && resp.Status.Status != 1 {
-			return messageImprint{}, fmt.Errorf("rfc3161: timestamp response not granted (status %d)", resp.Status.Status)
+			return token, fmt.Errorf("rfc3161: timestamp response not granted (status %d)", resp.Status.Status)
 		}
-		if len(resp.TimeStampToken.FullBytes) == 0 {
-			return messageImprint{}, fmt.Errorf("rfc3161: timestamp response carries no token")
+		der = resp.TimeStampToken.FullBytes
+	}
+	var ci protocol.ContentInfo
+	if rest, err := asn1.Unmarshal(der, &ci); err != nil || len(rest) != 0 {
+		return token, fmt.Errorf("rfc3161: malformed timestamp token")
+	}
+	sd, err := ci.SignedDataContent()
+	if err != nil {
+		return token, fmt.Errorf("rfc3161: parse CMS SignedData: %w", err)
+	}
+	info, err := timestamp.ParseInfo(sd.EncapContentInfo)
+	if err != nil {
+		return token, fmt.Errorf("rfc3161: parse TSTInfo: %w", err)
+	}
+	if info.Version != 1 || info.GenTime.IsZero() {
+		return token, fmt.Errorf("rfc3161: invalid TSTInfo version or generation time")
+	}
+	for _, extension := range info.Extensions {
+		if extension.Critical {
+			return token, fmt.Errorf("rfc3161: unsupported critical TSTInfo extension %s", extension.Id)
 		}
-		token = resp.TimeStampToken.FullBytes
 	}
-	var ci contentInfo
-	if rest, err := asn1.Unmarshal(token, &ci); err != nil || len(rest) != 0 || !ci.ContentType.Equal(oidSignedData) {
-		return messageImprint{}, fmt.Errorf("rfc3161: timestamp token is not CMS SignedData")
+	rootBytes, err := hex.DecodeString(root)
+	if err != nil || len(rootBytes) != sha256.Size {
+		return token, fmt.Errorf("rfc3161: invalid SHA-256 merkle root")
 	}
-	var sd signedData
-	if _, err := asn1.Unmarshal(ci.Content.Bytes, &sd); err != nil {
-		return messageImprint{}, fmt.Errorf("rfc3161: parse SignedData: %w", err)
+	digest := sha256.Sum256(rootBytes)
+	imprint := info.MessageImprint
+	if !imprint.HashAlgorithm.Algorithm.Equal(oidSHA256) || !bytes.Equal(imprint.HashedMessage, digest[:]) {
+		return token, fmt.Errorf("rfc3161: timestamp token does not bind merkle root %s", root)
 	}
-	var eci encapsulatedContentInfo
-	if _, err := asn1.Unmarshal(sd.EncapContentInfo.FullBytes, &eci); err != nil || !eci.EContentType.Equal(oidTSTInfo) {
-		return messageImprint{}, fmt.Errorf("rfc3161: timestamp token does not carry a TSTInfo")
-	}
-	var info tstInfoImprint
-	if _, err := asn1.Unmarshal(eci.EContent, &info); err != nil {
-		return messageImprint{}, fmt.Errorf("rfc3161: parse TSTInfo: %w", err)
-	}
-	return info.MessageImprint, nil
+	return timestampToken{cms: sd, info: info}, nil
 }

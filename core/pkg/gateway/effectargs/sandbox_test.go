@@ -12,6 +12,12 @@ func TestSandboxTargetsComeOnlyFromTheTarget(t *testing.T) {
 		{SandboxCreate, "sandbox/claude-managed-agents", &want{"claude-managed-agents", ""}},
 		{SandboxExec, "sandbox/docker/helm-sbx-0123456789abcdef", &want{"docker", "helm-sbx-0123456789abcdef"}},
 		{SandboxTerminate, "sandbox/daytona/i3x9k2.m", &want{"daytona", "i3x9k2.m"}},
+		{SandboxAggregateTSV, "sandbox/docker/sbx-1", &want{"docker", "sbx-1"}},
+		{SandboxAggregateTSV, "sandbox/e2b/sbx-1", nil},
+		{SandboxAggregateTSV, "sandbox/docker", nil},
+		{SandboxReadTSV, "sandbox/docker/sbx-1", &want{"docker", "sbx-1"}},
+		{SandboxReadTSV, "sandbox/e2b/sbx-1", nil},
+		{SandboxReadTSV, "sandbox/docker", nil},
 		{SandboxCreate, "sandbox/e2b/sbx-1", nil},
 		{SandboxExec, "sandbox/e2b", nil},
 		{SandboxExec, "sandbox/e2b/", nil},
@@ -45,12 +51,12 @@ func TestValidateChecksASandboxEffectsTargetBeforeAdmission(t *testing.T) {
 			t.Errorf("target %q was accepted", target)
 		}
 	}
-	for _, effectType := range []string{SandboxCreate, SandboxExec, SandboxTerminate} {
+	for _, effectType := range []string{SandboxCreate, SandboxExec, SandboxAggregateTSV, SandboxReadTSV, SandboxTerminate} {
 		if !IsSandboxEffect(effectType) {
 			t.Errorf("%s is a sandbox effect", effectType)
 		}
 	}
 	if IsSandboxEffect("github.git.push") || IsSandboxEffect("sandbox.other") {
-		t.Error("only the three sandbox effects are sandbox effects")
+		t.Error("only known sandbox effects are sandbox effects")
 	}
 }

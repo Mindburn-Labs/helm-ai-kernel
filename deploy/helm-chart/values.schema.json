@@ -1329,6 +1329,22 @@
             }
           }
         },
+        "policyGeneration": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 1,
+          "description": "Generation installed by helm-gateway activate-policy."
+        },
+        "informationFlowPolicyFile": {
+          "type": "string",
+          "default": "",
+          "description": "JSON resource disclosure rules loaded by helm-gateway."
+        },
+        "projectionExistingClaim": {
+          "type": "string",
+          "default": "",
+          "description": "Existing operator-controlled claim with immutable projection descriptors and source snapshots, mounted read-only into the gateway."
+        },
         "github": {
           "type": "object",
           "additionalProperties": false,

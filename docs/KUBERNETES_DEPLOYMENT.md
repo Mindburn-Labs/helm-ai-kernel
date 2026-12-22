@@ -70,14 +70,14 @@ helm upgrade --install helm-ai-kernel deploy/helm-chart \
 | Value | Default | Source-backed behavior |
 | --- | --- | --- |
 | `image.repository` | `ghcr.io/mindburn-labs/helm-ai-kernel` | Container image used by the Deployment. |
-| `image.tag` | chart `appVersion` | The source target is `v0.13.0` from `Chart.yaml`. It is not a published image until the tag-driven release workflow publishes and verifies it; use only a source-owned image tag (or local override) you can verify. |
+| `image.tag` | chart `appVersion` | The source target is `v0.14.0` from `Chart.yaml`. It is not a published image until the tag-driven release workflow publishes and verifies it; use only a source-owned image tag (or local override) you can verify. |
 | `helm.bindAddr` | `0.0.0.0` | Required because the pod must bind beyond loopback. |
 | `service.port` | `8080` | Runtime HTTP port passed to `helm-ai-kernel serve --port`. |
 | `service.healthPort` | `8081` | Health probe port via `HELM_HEALTH_PORT`. |
 | `helm.dataDir` | `/data` | Mounted from the chart PVC or `emptyDir`. |
 | `helm.proxy.enabled` | `true` | Sets `HELM_ENABLE_OPENAI_PROXY=1` and `HELM_UPSTREAM_URL`. |
 | `helm.storage.type` | `sqlite` | Uses local SQLite unless another supported store is configured. |
-| `persistence.enabled` | `true` | Creates or reuses a PVC for receipts, state, and artifacts. |
+| `persistence.enabled` | `true` | Creates or reuses a PVC for receipts, state, and artifacts. A chart-created PVC is annotated `helm.sh/resource-policy: keep` and survives `helm uninstall`. |
 | `ingress.enabled` | `false` | Optional ingress; provide TLS and ingress class explicitly. |
 | `helm.tls.existingSecret` | empty | `kubernetes.io/tls` Secret whose `tls.crt` and `tls.key` serve the API listener over HTTPS (`HELM_TLS_CERT_FILE`, `HELM_TLS_KEY_FILE`). Empty keeps plain HTTP. |
 | `helm.tls.clientAuth` | empty | `require` or `verify-if-given` client certificates against the Secret's `ca.crt` (`HELM_TLS_CLIENT_AUTH`, `HELM_TLS_CLIENT_CA_FILE`). Needs `helm.tls.existingSecret`. |
@@ -174,10 +174,32 @@ commit. The migrate hook runs before the new Pods start. Until the previous
 Pods are replaced, their decisions fail with `decision_receipt_missing`, and
 callers retry.
 
-Without `gateway.database.bootstrap`, grant the runtime role two privileges
+Upgrading to the schema with disclosure rules (migrations 18 to 23) fences the
+permits of older gateway replicas, and there is no down migration. Scale the
+gateway Deployment to 0, wait until its Pods are gone, back up the database, and
+then run `helm upgrade`. If `gateway.serving.image` is set, point it at a build
+of the new version in the same upgrade. These migrations need PostgreSQL 14 or
+newer.
+
+A permit that was not used before the migration is refused. Cancel its attempt,
+or its hold keeps counting against your budgets, and propose the effect again
+with a new idempotency key.
+
+To roll back, stop the new gateway, restore the backup into an empty database,
+and reinstall the previous chart with any earlier `gateway.serving.image`. Do
+not restore over the migrated database: its new tables and later rows stay, and
+the next upgrade fails. A rollback loses every attempt, receipt and budget entry
+made since the backup, so reconcile those effects with their providers before
+you resend anything.
+
+Without `gateway.database.bootstrap`, grant the runtime role these privileges
 after migrating:
 
 - `SELECT, INSERT` on `authority_receipts`;
+- `SELECT, INSERT` on `authority_disclosure_sources`,
+  `authority_disclosure_restrictions`, `authority_projection_scopes` and
+  `authority_projection_bindings`;
+- `SELECT` on `gateway_policy_generation`;
 - `SELECT, INSERT, UPDATE` on `authority_receipt_chains`. Verification is described in
 [the gateway effect API note](architecture/gateway-effect-api.md#signed-decision-receipts).
 
@@ -191,7 +213,7 @@ table owner can turn row-level security off. So migrate runs as the owner and
 | Role | Attributes | Does |
 | --- | --- | --- |
 | `helm_owner` | NOLOGIN | Owns the `helm_gateway` schema and every table. The migrate and grant steps `SET ROLE` to it through `PGOPTIONS`. |
-| `helm_gateway` | LOGIN | The runtime DSN. `SELECT, INSERT, UPDATE` on the `authority_*` tables; only `SELECT, INSERT` on `authority_postings`, `authority_distinct_values` and `authority_receipts` (signed receipts are append-only); `SELECT, INSERT, DELETE` on `authority_token_replay`; `SELECT` on `gateway_schema_migrations`. River's job tables, once `helm-gateway migrate` has created them: `SELECT, INSERT, UPDATE, DELETE` on `river_job`, `river_leader`, `river_queue` and `river_notification`, `SELECT` on `river_migration`, and `USAGE` on the `river_*` sequences. |
+| `helm_gateway` | LOGIN | The runtime DSN. `SELECT, INSERT, UPDATE` on the `authority_*` tables; only `SELECT, INSERT` on `authority_postings`, `authority_provision_limits`, `authority_distinct_values`, `authority_receipts` (signed receipts are append-only), `authority_disclosure_sources`, `authority_disclosure_restrictions`, `authority_projection_scopes`, `authority_projection_bindings`, `authority_recovery_fences`, `authority_recovery_members` and `authority_recovery_checkpoints`; `SELECT, INSERT, DELETE` on `authority_token_replay`; `SELECT` on `gateway_schema_migrations` and `gateway_policy_generation`. River's job tables, once `helm-gateway migrate` has created them: `SELECT, INSERT, UPDATE, DELETE` on `river_job`, `river_leader`, `river_queue` and `river_notification`, `SELECT` on `river_migration`, and `USAGE` on the `river_*` sequences. |
 
 Neither role has SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION,
 and the runtime role must not be a member of the owner role.

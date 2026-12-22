@@ -10,7 +10,7 @@ registries, or the workflow context, then prints one Markdown table.
 Statuses:
   PASS           the precondition was checked and holds.
   FAIL           a defect that blocks the release whatever version is chosen.
-  ACTION-NEEDED  a per-release step with a known remedy (bump, sync, pin, tag).
+  ACTION-NEEDED  a per-release step with a known remedy (bump, sync, tag).
   UNKNOWN        the precondition could not be read here; it is never a PASS.
 
 Exit codes: 1 when any check FAILs (or, with --strict, is ACTION-NEEDED);
@@ -40,7 +40,6 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_version_drift as drift  # noqa: E402
-import console_local_sidecar as sidecar  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 REPOSITORY = "Mindburn-Labs/helm-ai-kernel"
@@ -50,8 +49,6 @@ CATALOG_URL = (
     "api/specs/helm.openapi.yaml?ref=main"
 )
 ENVIRONMENTS_URL = f"https://api.github.com/repos/{REPOSITORY}/environments"
-CONSOLE_REMOTE = "https://github.com/Mindburn-Labs/app-helm-console.git"
-PINS = "release/console-local-sidecar-pins.json"
 SEMVER_TAG = re.compile(r"^v([0-9]+)\.([0-9]+)\.([0-9]+)$")
 TIMEOUT = 20
 SECRET_REFERENCE = re.compile(
@@ -156,7 +153,9 @@ def minimal_bump(base: str, broke: bool, root: Path = ROOT) -> str:
 
 
 def latest_tag(root: Path) -> str | None:
-    tags = run(["git", "tag", "--list", "v*"], cwd=root).stdout.split()
+    # The next release follows the last one on this branch; a tag elsewhere,
+    # such as the stray v1.2.3, is not its predecessor.
+    tags = run(["git", "tag", "--merged", "HEAD", "--list", "v*"], cwd=root).stdout.split()
     versions = [(parse_semver(tag), tag) for tag in tags if parse_semver(tag)]
     return max(versions)[1] if versions else None
 
@@ -302,49 +301,6 @@ def check_catalog(root: Path, would_be: str, fetch: Fetch = http_get, token: str
         name, ACTION, f"catalog blob {catalog_sha[:12]} != v{would_be} spec blob {expected_sha[:12]}: {summary}",
         f"sync PR needed before tagging: copy {KERNEL_SPEC} (at v{would_be}) to contracts-catalog api/specs/helm.openapi.yaml and merge",
     )
-
-
-def check_console_pin(root: Path, would_be: str, ls_remote: Callable[[str], subprocess.CompletedProcess[str]] | None = None) -> list[Check]:
-    tag = f"v{would_be}"
-    row = "(c) console sidecar pin row"
-    pin: dict | None = None
-    try:
-        pin = sidecar.resolve_pin(root / PINS, tag)
-        checks = [Check(row, PASS, f"{tag} -> {pin['source']['commit'][:12]} ({pin['workflow_ref']})")]
-    except ValueError as exc:
-        if "found 0" not in str(exc):
-            return [Check(row, FAIL, str(exc), f"repair {PINS}")]
-        checks = [Check(
-            row, ACTION, f"{PINS} has no row for {tag}",
-            f"add a {tag} row naming the reviewed app-helm-console commit, tree, version and package-lock sha256",
-        )]
-
-    # Without a row, still report the conventional tag the row would name.
-    ref = pin["workflow_ref"] if pin else f"refs/tags/helm-console-sidecar-{tag}"
-    commit = pin["source"]["commit"] if pin else None
-    name = f"(c) console tag {ref.removeprefix('refs/tags/')}"
-    ls_remote = ls_remote or (lambda r: run(
-        ["git", "ls-remote", CONSOLE_REMOTE, r, f"{r}^{{}}"], cwd=root,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=60,
-    ))
-    result = ls_remote(ref)
-    if result.returncode != 0:
-        return checks + [Check(name, UNKNOWN, f"git ls-remote failed: {result.stderr.strip()[:200]}")]
-    refs: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        sha, _, refname = line.partition("\t")
-        refs[refname] = sha
-    create = f"in app-helm-console: git tag -a {ref.removeprefix('refs/tags/')} {commit or '<reviewed commit>'} -m '...' and push it"
-    if ref not in refs:
-        return checks + [Check(name, ACTION, "tag does not exist", create)]
-    peeled = refs.get(f"{ref}^{{}}")
-    if peeled is None:
-        return checks + [Check(name, ACTION, "tag is lightweight; the release needs an annotated tag", create)]
-    if commit is None:
-        return checks + [Check(name, PASS, f"annotated, peels to {peeled[:12]}; the pin row must name that commit")]
-    if peeled != commit:
-        return checks + [Check(name, ACTION, f"tag peels to {peeled[:12]}, pin names {commit[:12]}", "pin the commit the tag names, or tag the pinned commit under a new name")]
-    return checks + [Check(name, PASS, f"annotated, peels to pinned commit {peeled[:12]}")]
 
 
 def check_version_drift(root: Path, plan: Plan) -> Check:
@@ -618,7 +574,6 @@ def rehearse(root: Path = ROOT, env: dict[str, str] | None = None) -> Plan:
     token = env.get("DOWNSTREAM_FANOUT_TOKEN") or None
     catalog = check_catalog(root, plan.would_be, token=token or env.get("GITHUB_TOKEN") or None)
     plan.checks.append(catalog)
-    plan.checks += check_console_pin(root, plan.would_be)
     plan.checks.append(check_version_drift(root, plan))
     plan.checks += check_registries(root, workflow, plan.would_be)
     plan.checks += check_chart(root)

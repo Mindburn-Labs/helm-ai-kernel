@@ -67,5 +67,31 @@ PYNAMES
 expect_gateway_render_failure executor-too-long 'gateway.executor.maxTTLSeconds' "${episode_args[@]}" --set gateway.executor.maxTTLSeconds=901
 expect_gateway_render_failure worker-too-long 'gateway.worker.maxTTLSeconds' "${episode_args[@]}" --set gateway.worker.maxTTLSeconds=3601
 expect_gateway_render_failure executor-audience-only 'requires that listener' "${GATEWAY_ARGS[@]}" --set gateway.executor.audience=helm-gateway-executor:smoke
-expect_gateway_render_failure model-routes-no-listener 'requires a worker or executor listener' "${GATEWAY_ARGS[@]}" --set gateway.models.routesConfigMap=gw-model-routes
+# Model routes on the main listener alone: the Control Plane's workload calls
+# the routes over mTLS; no episode listener, Service or peer is rendered, and
+# the provider keys still mount only on the gateway Deployment.
+main_models_rendered="$RENDER_DIR/rendered-gateway-main-models.yaml"
+helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARGS[@]}" \
+    --set gateway.models.routesConfigMap=gw-model-routes \
+    --set gateway.models.credentialsSecret=gw-model-providers >"$main_models_rendered"
+assert_contains "$main_models_rendered" 'HELM_GATEWAY_MODEL_ROUTES_FILE'
+for value in '--worker-listen' '--executor-listen' 'HELM_GATEWAY_WORKER_AUDIENCE' 'HELM_GATEWAY_EXECUTOR_AUDIENCE' 'targetPort: worker' 'targetPort: executor'; do
+    assert_not_contains "$main_models_rendered" "$value"
+done
+assert_equals_count "$main_models_rendered" 'secretName: "gw-model-providers"' 1
+assert_equals_count "$main_models_rendered" 'mountPath: /var/run/secrets/helm-gateway-model-providers' 1
+python3 - "$main_models_rendered" "$GATEWAY_NAME" <<'PYMAIN'
+import sys, re
+objects=open(sys.argv[1]).read().split('\n---\n')
+name=sys.argv[2]
+def obj(kind, resource):
+    return next(x for x in objects if re.search(r'^kind: '+kind+r'$',x,re.M) and re.search(r'^  name: '+re.escape(resource)+r'$',x,re.M))
+for value in objects:
+    if 'gw-model-providers' in value or 'gw-model-routes' in value:
+        assert value==obj('Deployment',name), value[:200]
+services=[x for x in objects if re.search(r'^kind: Service$',x,re.M)]
+assert not any(re.search(r'^  name: '+re.escape(name)+r'-(worker|executor)$',x,re.M) for x in services)
+np=obj('NetworkPolicy',name)
+assert 'port: 8444' not in np and 'port: 8445' not in np
+PYMAIN
 expect_gateway_render_failure model-secret-no-routes 'requires gateway.models.routesConfigMap' "${GATEWAY_ARGS[@]}" --set gateway.models.credentialsSecret=gw-model-providers

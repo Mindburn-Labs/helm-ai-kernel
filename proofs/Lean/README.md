@@ -1,15 +1,9 @@
 # HELM AI Kernel Lean proofs
 
-Machine-checked proofs of HELM kernel invariants. The current scope is
-the **ceiling-precedence** theorem (also called *EffectPermitSoundness*):
-no P1 policy bundle, however constructed, can cause `Decide` to return
-ALLOW for a request a P0 ceiling forbids.
-
-Workstream F / F2 + F3 — Phase 3 of the helm-ai-kernel formal proof execution
-plan. Companion to the TLA+ spec `proofs/GuardianPipeline.tla`, an abstract
-safety model of the six-gate pipeline (the other TLA+ specs were retired in
-HELM-756); the Lean proof targets the single safety property that admits a
-clean function-level statement.
+Lean checks two kernel models. `EffectPermitSoundness.lean` proves that a P0
+ceiling denial takes precedence over any P1 policy bundle. `LeastDisclosure.lean`
+proves which answer the public threshold task requires and what its recipient
+can distinguish. The TLA+ pipeline model is in `proofs/GuardianPipeline.tla`.
 
 ## Local validation
 
@@ -26,15 +20,48 @@ cd proofs/Lean
 lake build
 ```
 
-A green build means the kernel of Lean accepted every theorem in
-`proofs/EffectPermitSoundness.lean`. A red build either means the
-toolchain mismatched (`lean-toolchain` pins `leanprover/lean4:v4.15.0`)
-or a tactic failed — neither is silent.
+The default build checks all three models with the toolchain pinned in
+`lean-toolchain`. From the repository root, `scripts/ci/lean_proof_gate.sh` also
+checks that a proof containing an unfinished theorem fails the build.
 
-CI runs the same command (see `.github/workflows/lean.yml`); local
-parity is a hard requirement when adding theorems.
+## Least disclosure for a public threshold
 
-## What the proof proves
+A public mandate fixes a threshold and asks whether the signed sum of units
+reaches it. For each value of that predicate and each parity of the sum, the
+finite catalog permits observing a constant, parity alone, the predicate
+alone, or the pair. An observation `a` factors through `b` when two
+inputs with the same `b` always give the same `a`. On this finite domain a
+recipient of `b` can then recover `a` by table lookup.
+
+`threshold_least` and `unique_least` show that the predicate is the unique
+least sufficient observation among those four. A constant or parity alone
+cannot distinguish all true answers from false ones. The pair distinguishes
+even and odd sums that share the same answer. `threshold_and_parity_strict`
+checks this strict distinction. For every integer threshold and sum,
+`recover_answer` shows that the recipient can recover the predicate from the
+sentence and `two_run` shows that equal answers yield equal sentences.
+
+The gateway catalog applies the information ordering of Landauer and Redmond
+and the two-run declassification criterion of Sabelfeld and Myers.
+[A lattice of information](https://doi.org/10.1109/CSFW.1993.246638).
+[A Model for Delimited Information Release](https://www.cs.cornell.edu/andru/papers/isss03.pdf).
+
+The Go tests in `core/pkg/gateway/disclosure` check selection, the hash-bound
+TSV parser and the two exact sentences. Each accepted threshold admits all
+four predicate/parity combinations in the parser's domain. The proof covers
+the published sentence for one authorized evaluation. Transport timing,
+whether an effect occurs, disclosure through the mandate itself and the
+composition of multiple independently authorized thresholds require separate
+analysis. Lean does not verify the Go implementation, ledger or adapter.
+
+`ScheduledDisclosure.lean` lifts the two-run result to an entire list of
+publicly scheduled deliveries, errors and silent slots. Recipient, title,
+logical time bin and event order remain identical at equal authorized answers.
+A second theorem exhibits distinguishable traces when private code chooses
+between delivery and silence. Both the schedule and provider response pattern
+are shared inputs in this proof. Actual network timing is unmeasured.
+
+## Ceiling precedence
 
 Given the abstract model in `EffectPermitSoundness.lean`:
 
@@ -88,10 +115,6 @@ It does **not** verify the following:
    here. Obligation-handling soundness (e.g. the kernel must apply
    every obligation a permitted decision carries) is a separate axis
    not yet modeled.
-
-These omissions are deliberate. The ceiling-precedence theorem, in this
-minimal form, is the **single** property the kernel must preserve to be
-sound — anything else is defense in depth.
 
 ## Adding theorems
 

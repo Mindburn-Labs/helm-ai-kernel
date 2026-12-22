@@ -30,8 +30,10 @@ import (
 // only from the escaping: the string A, line break, B prints as `A\nB`, and
 // the four characters A, backslash, n, B print as `A\\nB`.
 //
-// JSON output does not use it: encoding/json already escapes these characters,
-// and a consumer needs the value as the pack states it.
+// JSON output does not use it, because a consumer needs the value as the pack
+// states it. cliui.WriteJSON writes the characters that do not print as JSON
+// escapes, which keeps the value; encoding/json alone escapes only those below
+// U+0020 and the line and paragraph separators.
 func textSafe(s string) string {
 	if textSafeClean(s) {
 		return s

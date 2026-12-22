@@ -69,10 +69,13 @@ tests run and pass, and deleting the control makes its removal tests fail. A
 `build` entry is held by CI gates that block pull requests. Everything else
 is `observed-only` or `unmanaged`, with the reason.
 
-93 controls: 57 enforced (1 of them by CI gates), 20 observed-only, 16 unmanaged (15 of them retired invariants).
+97 controls: 61 enforced (1 of them by CI gates), 20 observed-only, 16 unmanaged (15 of them retired invariants).
 
 | Id | Control | Status | Why it is not enforced |
 | --- | --- | --- | --- |
+| CTL-070 | Classified results restrict subsequent gateway destinations | enforced | — |
+| CTL-071 | Permit issuance and consumption follow the active disclosure policy generation | enforced | — |
+| CTL-072 | A signed projection binds the scheduler, computation and delivery field | enforced | — |
 | INV-001 | Every hashed structure is JCS-canonical first | enforced | — |
 | INV-002 | ProofGraph ordering and node hashes are wall-clock independent | enforced | — |
 | INV-003 | EvidencePack roots are deterministic and inclusion is tamper-evident | enforced | — |
@@ -166,6 +169,7 @@ is `observed-only` or `unmanaged`, with the reason.
 | CTL-064 | Receipt verifiers match member names exactly and do not check unversioned receipts | enforced | — |
 | CTL-065 | A Skill Pack is first party only by a digest compiled into the binary | enforced | — |
 | CTL-066 | A model call's hold bounds what the provider can bill | enforced | — |
+| CTL-069 | Verify the timestamp and retained S3 version of an archived EvidencePack | enforced | — |
 
 ---
 

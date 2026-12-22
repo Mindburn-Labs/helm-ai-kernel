@@ -1,6 +1,6 @@
 package sandbox
 
-// The argument and result schemas of the three sandbox effects. They are closed
+// The argument and result schemas shared by all sandbox providers. They are closed
 // (additionalProperties false) JSON Schema documents, draft 2020-12; the
 // gateway compiles them once (adapters.CompileArgumentSchema and
 // CompileResultSchema) and checks every proposal and every observation

@@ -12,6 +12,9 @@ import sys
 import tempfile
 import unittest
 
+import git_fixture
+
+setUpModule = git_fixture.isolate
 SCRIPT = pathlib.Path(__file__).resolve().parent / "gate_base_check.py"
 
 

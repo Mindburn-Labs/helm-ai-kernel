@@ -125,7 +125,7 @@ flowchart TD
 | `helm.policy.runtimeActions` | `[]` | Explicit mounted-file rules compiled into the chart-managed reference pack; empty remains fail-closed. Prefer signed control-plane/CRD policy in production. |
 | `helm.policy.reloadHints.httpWakeEndpoint` | `/internal/policy/reconcile` | Wake-only internal endpoint for sidecars/operators. |
 | `helm.policy.reloadHints.configReloaderSidecar.enabled` | `false` | Optional mounted-file wake hint; disabled by default. |
-| `persistence.enabled` | `true` | Creates or uses a PVC for `/data`; required in production so policy replay watermarks survive restarts. |
+| `persistence.enabled` | `true` | Creates or uses a PVC for `/data`; required in production so policy replay watermarks survive restarts. A chart-created claim carries `helm.sh/resource-policy: keep`, so `helm uninstall` leaves it and its receipts in place; delete it yourself once a backup exists. |
 | `ingress.enabled` | `false` | Enables Kubernetes ingress. |
 | `helm.metrics.enabled` | `false` | Enables `/metrics` on `service.metricsPort`. |
 | `helm.metrics.bearerTokenSecret.name` | empty | Existing Secret holding the `/metrics` bearer token, rendered as `HELM_METRICS_BEARER_TOKEN`. Empty keeps `/metrics` loopback-only. |
@@ -197,6 +197,9 @@ does not configure its adapters or activate a native profile.
 | `gateway.github.appIdKey` / `privateKeyKey` | `app-id` / `private-key.pem` | Keys in `gateway.github.existingSecret`. |
 | `gateway.github.installationsFile` | empty | JSON, rendered into a ConfigMap and mounted at `/etc/helm-gateway/github/installations.json`. Shape below; any other field fails the render. |
 | `gateway.github.apiURL` | empty | `HELM_GATEWAY_GITHUB_API_URL`, a GitHub Enterprise Server API root (https); empty uses `https://api.github.com`. Needs the two values above. |
+| `gateway.policyGeneration` | `1` | Cluster policy generation pinned on serving pods. Use the schema owner's `helm-gateway activate-policy --expect-generation N` to install rule changes. |
+| `gateway.informationFlowPolicyFile` | empty | JSON resource disclosure policy. Mounted read-only into the gateway at `/etc/helm-gateway/information-flow/policy.json`. [Policy format and enforcement](../../docs/architecture/gateway-effect-api.md#resource-disclosure-policy). |
+| `gateway.projectionExistingClaim` | empty | Operator-managed claim of projection descriptors and snapshots. Mounted read-only into the gateway at `/var/run/helm-gateway-projection`. [Owner-authorized computed output](../../docs/architecture/gateway-effect-api.md#owner-authorized-computed-output). |
 | `gateway.activity.sourcesFile` | empty | JSON with `sources` entries containing `tenant_id`, `workspace_id`, canonical `repository`, and explicit `enabled`. Mounted into the gateway for provider polling. |
 | `gateway.activity.pollInterval` | `1m` | Poll interval, from `15s` to `1h`. |
 | `gateway.activity.webhookSecretKey` | empty | Optional key in the GitHub App Secret used to verify signed push deliveries at `/internal/github/activity`. |

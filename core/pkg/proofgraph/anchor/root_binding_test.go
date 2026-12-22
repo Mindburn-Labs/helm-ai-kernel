@@ -124,6 +124,16 @@ func rfc3161ImprintForRoot(t testing.TB, root string) []byte {
 	return digest[:]
 }
 
+var (
+	oidSignedData = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 7, 2}
+	oidTSTInfo    = asn1.ObjectIdentifier{1, 2, 840, 113549, 1, 9, 16, 1, 4}
+)
+
+type encapsulatedContentInfo struct {
+	EContentType asn1.ObjectIdentifier
+	EContent     []byte `asn1:"explicit,optional,tag:0"`
+}
+
 // rfc3161TestToken builds an unsigned TimeStampToken whose TSTInfo carries
 // hashed as its SHA-256 message imprint.
 func rfc3161TestToken(t testing.TB, hashed []byte) []byte {

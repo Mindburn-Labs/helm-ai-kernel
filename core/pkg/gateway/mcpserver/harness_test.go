@@ -279,15 +279,23 @@ func newEnv(t *testing.T) *env {
 		tokenNoEp:    claims(tenantA, "agt:seat-1", server.ScopePropose, nil),
 	}}
 	e.auth = auth
-	e.srv = httptest.NewServer(&Handler{Backend: gw, Version: "test", Authenticate: func(ctx context.Context, header http.Header) (Caller, error) {
-		id, err := auth.Authenticate(ctx, header, server.ScopePropose, server.ScopeRead)
+	e.serveGateway()
+	return e
+}
+
+func (e *env) serveGateway() {
+	e.t.Helper()
+	if e.srv != nil {
+		e.srv.Close()
+	}
+	e.srv = httptest.NewServer(&Handler{Backend: e.gw, Version: "test", Authenticate: func(ctx context.Context, header http.Header) (Caller, error) {
+		id, err := e.auth.Authenticate(ctx, header, server.ScopePropose, server.ScopeRead)
 		if err != nil {
 			return Caller{}, err
 		}
 		return Caller{Caller: id.Caller, Scope: id.Scope}, nil
 	}})
-	t.Cleanup(e.srv.Close)
-	return e
+	e.t.Cleanup(e.srv.Close)
 }
 
 // seed creates both tenants. In tenant A seat 1 may read the repository and

@@ -250,6 +250,9 @@ func (s *Service) retainedAttemptChecked(ctx context.Context, tx *sql.Tx, caller
 	if err := reassignmentStops(ctx, tx, caller, a); err != nil {
 		return Attempt{}, err
 	}
+	if err := s.discloseAttempt(ctx, tx, caller, a, a.LatestObservation != nil); err != nil {
+		return Attempt{}, err
+	}
 	return a, nil
 }
 

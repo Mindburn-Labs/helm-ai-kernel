@@ -3,10 +3,9 @@ package main
 import "strings"
 
 var (
-	version                           = "0.0.0-dev"
-	commit                            = "unknown"
-	buildTime                         = "unknown"
-	consoleLocalSidecarManifestSHA256 = ""
+	version   = "0.0.0-dev"
+	commit    = "unknown"
+	buildTime = "unknown"
 )
 
 func displayVersion() string {

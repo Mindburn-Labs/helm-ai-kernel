@@ -99,6 +99,9 @@ func newProviderRequest(ctx context.Context, p *Provider, c *call, key string, i
 	if err != nil {
 		return nil, nil, err
 	}
+	if c.Route != nil && c.Route.OpenRouterUpstream != nil {
+		req.Header.Set("X-OpenRouter-Metadata", "enabled")
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "helm-model-gateway")
 	for _, name := range forwardedRequestHeaders {

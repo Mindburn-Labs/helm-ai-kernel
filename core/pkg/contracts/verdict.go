@@ -104,6 +104,7 @@ const (
 	ReasonApproverNotDistinct    ReasonCode = "APPROVER_NOT_DISTINCT"
 	ReasonApprovalRejected       ReasonCode = "APPROVAL_REJECTED"
 	ReasonStepUpRequired         ReasonCode = "STEP_UP_REQUIRED"
+	ReasonInformationFlowDenied  ReasonCode = "INFORMATION_FLOW_DENIED"
 	ReasonAuthorityChanged       ReasonCode = "AUTHORITY_CHANGED"
 	ReasonPermitExpired          ReasonCode = "PERMIT_EXPIRED"
 

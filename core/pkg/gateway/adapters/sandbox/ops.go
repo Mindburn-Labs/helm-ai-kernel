@@ -199,8 +199,8 @@ func (o *op) observeCreate(a *Adapter, args createArgs) adapters.ObserveResult {
 
 // ── sandbox.exec ───────────────────────────────────────────────────────
 
-func (o *op) dispatchExec(args execArgs) adapters.DispatchResult {
-	info, r := o.owned()
+func (o *op) dispatchExec(effectType string, args execArgs) adapters.DispatchResult {
+	info, r := o.ownedForEffect(effectType)
 	if r != nil {
 		return notSent(r)
 	}
@@ -245,7 +245,9 @@ func (o *op) readRecord(argv []string) ([]byte, *adapters.Refusal) {
 		return nil, providerRefusal(err)
 	case res == nil:
 		return nil, adapters.Refuse(contracts.ReasonConnectorContractDrift, "the provider answered a read with no result")
-	case res.TimedOut || res.ExitCode != 0:
+	case res.StdoutTruncated:
+		return nil, adapters.Refuse(contracts.ReasonProviderResponseTooLarge, "the provider truncated its read of the sandbox record")
+	case !res.Success():
 		return nil, adapters.Refuse(contracts.ReasonProviderError, "reading the sandbox's record failed (status %d)", res.ExitCode)
 	}
 	return res.Stdout, nil

@@ -18,6 +18,9 @@ spec:
   template:
     metadata:
       annotations:
+        {{- if $g.informationFlowPolicyFile }}
+        checksum/information-flow: {{ $g.informationFlowPolicyFile | sha256sum }}
+        {{- end }}
         {{- if $g.github.installationsFile }}
         checksum/github-installations: {{ $g.github.installationsFile | sha256sum }}
         {{- end }}
@@ -170,6 +173,16 @@ spec:
             - name: HELM_GATEWAY_GITHUB_API_URL
               value: {{ $g.github.apiURL | quote }}
             {{- end }}
+            - name: HELM_GATEWAY_POLICY_GENERATION
+              value: {{ $g.policyGeneration | int64 | quote }}
+            {{- if $g.informationFlowPolicyFile }}
+            - name: HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE
+              value: "/etc/helm-gateway/information-flow/policy.json"
+            {{- end }}
+            {{- if $g.projectionExistingClaim }}
+            - name: HELM_GATEWAY_PROJECTION_DIRECTORY
+              value: /var/run/helm-gateway-projection
+            {{- end }}
             {{- if $g.activity.sourcesFile }}
             - name: HELM_GATEWAY_ACTIVITY_SOURCES_FILE
               value: "/etc/helm-gateway/activity/sources.json"
@@ -232,6 +245,16 @@ spec:
               mountPath: /etc/helm-gateway/activity
               readOnly: true
             {{- end }}
+            {{- if $g.informationFlowPolicyFile }}
+            - name: information-flow
+              mountPath: /etc/helm-gateway/information-flow
+              readOnly: true
+            {{- end }}
+            {{- if $g.projectionExistingClaim }}
+            - name: projection
+              mountPath: /var/run/helm-gateway-projection
+              readOnly: true
+            {{- end }}
             {{- if $g.models.routesConfigMap }}
             - name: model-routes
               mountPath: /etc/helm-gateway/models
@@ -243,6 +266,17 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
+        {{- if $g.projectionExistingClaim }}
+        - name: projection
+          persistentVolumeClaim:
+            claimName: {{ $g.projectionExistingClaim | quote }}
+            readOnly: true
+        {{- end }}
+        {{- if $g.informationFlowPolicyFile }}
+        - name: information-flow
+          configMap:
+            name: {{ include "helm-ai-kernel.gatewayName" . }}-information-flow
+        {{- end }}
         {{- if $g.models.routesConfigMap }}
         - name: model-routes
           configMap:

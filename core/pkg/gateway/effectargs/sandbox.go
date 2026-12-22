@@ -5,15 +5,16 @@ import (
 	"strings"
 )
 
-// The sandbox effect types (P17): create, run a command in, and terminate a
-// sandbox of a configured provider. Their closed argument schemas are declared
+// The sandbox effect types create, operate on, and terminate sandboxes. Their closed argument schemas are declared
 // by the sandbox adapter (core/pkg/gateway/adapters/sandbox) and checked by
 // admission; this file owns the one thing admission must know of them without
 // the adapter: what a target looks like.
 const (
-	SandboxCreate    = "sandbox.create"
-	SandboxExec      = "sandbox.exec"
-	SandboxTerminate = "sandbox.terminate"
+	SandboxCreate       = "sandbox.create"
+	SandboxExec         = "sandbox.exec"
+	SandboxAggregateTSV = "sandbox.aggregate_tsv"
+	SandboxReadTSV      = "sandbox.read_tsv"
+	SandboxTerminate    = "sandbox.terminate"
 )
 
 // SandboxProviders are the provider names a sandbox target may carry. Whether
@@ -24,7 +25,7 @@ var sandboxTargetPattern = regexp.MustCompile(`^sandbox/([a-z][a-z0-9-]{1,31})(?
 
 // IsSandboxEffect reports whether effectType is one of the sandbox effects.
 func IsSandboxEffect(effectType string) bool {
-	return effectType == SandboxCreate || effectType == SandboxExec || effectType == SandboxTerminate
+	return effectType == SandboxCreate || effectType == SandboxExec || effectType == SandboxAggregateTSV || effectType == SandboxReadTSV || effectType == SandboxTerminate
 }
 
 // SandboxTarget splits a sandbox effect's target: "sandbox/{provider}" for
@@ -48,6 +49,8 @@ func SandboxTarget(effectType, target string) (provider, sandboxID string, err e
 		return "", "", invalid("target %q names provider %q, which is not one of %s", target, provider, strings.Join(SandboxProviders, ", "))
 	}
 	switch {
+	case (effectType == SandboxAggregateTSV || effectType == SandboxReadTSV) && provider != "docker":
+		return "", "", invalid("%s requires a Docker sandbox", effectType)
 	case effectType == SandboxCreate && sandboxID != "":
 		return "", "", invalid("%s targets sandbox/{provider}, not a sandbox", effectType)
 	case effectType != SandboxCreate && sandboxID == "":

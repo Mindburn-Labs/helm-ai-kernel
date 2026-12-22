@@ -3,6 +3,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# shellcheck source=scripts/ci/git_fixture.sh
+source "$root/scripts/ci/git_fixture.sh"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
@@ -60,6 +62,7 @@ git init --bare "$origin" >/dev/null
 git clone "$origin" "$seed" >/dev/null
 (
   cd "$seed"
+  python3 "$root/scripts/ci/git_fixture.py" "$work"
   git config user.name 'HELM contract gate test'
   git config user.email 'contract-gate-test@example.invalid'
   write_openapi api/openapi/helm.openapi.yaml

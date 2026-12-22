@@ -15,7 +15,6 @@ specific GitHub release attached a matching asset.
 | `generate_vex.sh` | Emits `release/vex/v<version>.openvex.json` from the current `sbom.json` baseline. | `make vex`, release workflow. |
 | `homebrew_formula.rb` | Generates a Homebrew formula from version and checksum inputs. | release workflow. |
 | `pin_benchmarks.sh` | Pins a benchmark snapshot for a release tag. | `make bench-pin`, release workflow. |
-| `console_local_sidecar.py` | Resolves an exact Console source pin, verifies its signed aggregate manifest and each native closure, then stages the verified files. | Kernel tag release only. |
 | `check_receipt_verify_assets.py` | Fails when a directory lacks any of the five `receipt_verify-*` assets, when one is smaller than a real build or its executable header names a different OS or CPU architecture than its file name, or when the build for the running host does not verify the frozen receipt chain and reject a wrong key and a tampered receipt. The success line names the executed asset and the four header-checked ones. | `stage_release_assets.sh`, `release.yml` `binaries` job, `scripts/ci/release_smoke.sh`. |
 | `check_receipt_verify_assets_test.py` | Self-test: real builds for all five targets pass; a missing, empty, tiny, wrong-format, wrong-architecture, unrunnable, hanging or constant-verdict asset fails. Under `CI`, a missing Go toolchain fails the run instead of skipping it. | `make release-smoke`. |
 | `stage_release_assets.sh` | Stages the complete release asset directory, including exact tag OpenVEX, verified EvidencePack, sample policy material, attestation, Homebrew formula, and checksums. | `make release-assets`, release workflow. |
@@ -24,7 +23,7 @@ specific GitHub release attached a matching asset.
 | `check_version_drift.py` | Checks local source versions and published release channels with bounded per-surface requests. | `make version-drift`, `make version-drift-published`, scheduled monitor. |
 | `check_version_drift_test.py` | Self-test for required published-channel coverage and drift-monitor error shaping. | Manual validation for release monitor edits. |
 | `rehearse.py` | Computes the version the next tag would carry and checks the pre-publish preconditions of `release.yml`; prints PASS / FAIL / ACTION-NEEDED / UNKNOWN rows. | `make release-rehearsal`, `release-rehearsal.yml`. |
-| `rehearse_test.py` | Hermetic self-test for the rehearsal: version computation through the real contract gate, catalog and pin outcomes, planted chart defects and unprotected release environments. | `make test-release-rehearsal`, `release-rehearsal-self-test` gate. |
+| `rehearse_test.py` | Hermetic self-test for the rehearsal: version computation through the real contract gate, catalog outcomes, planted chart defects and unprotected release environments. | `make test-release-rehearsal`, `release-rehearsal-self-test` gate. |
 
 The rehearsal reads live deployment policies for every environment declared by
 `release.yml`. Each must allow exactly `tag:v*` and have no required reviewers.
@@ -62,7 +61,7 @@ make quality-merge
 make quality-release
 make release-readiness
 make release-assets
-make verify-cosign COSIGN_ARTIFACT_DIR=./downloaded-release
+KERNEL_RELEASE_TAG=vX.Y.Z make verify-cosign COSIGN_ARTIFACT_DIR=./downloaded-release
 python3 scripts/release/check_version_drift_test.py
 make docs-coverage docs-truth
 make version-drift-published
@@ -74,52 +73,6 @@ release attestation all match the tag. `stage_release_assets.sh` requires the
 matching OpenVEX file, generates a non-seeded release EvidencePack from release
 build inputs, verifies `evidence-pack.tar`, and writes the final checksum
 manifest.
-
-The local Console browser sidecar is a standalone-release asset, never a
-Homebrew resource. A tag release first dispatches the Console's native closure
-builder from a checked-in exact source pin. The producer workflow runs from the
-pin's immutable `refs/tags/...` ref, which must resolve to the pinned source
-commit. Its keyless signature identity must name that same ref; a Console
-`main` workflow identity is rejected. `console_local_sidecar.py`
-requires the Console keyless manifest signature, all four native targets,
-archive and inventory integrity, and source/provenance agreement before the
-files enter `dist/release-assets/`. The Kernel release signs that manifest once
-for its exact tag before staging the closure; the same `.kernel.cosign.bundle`
-is kept in `release-assets`, its standalone layouts, `SHA256SUMS.txt`, and the
-GitHub release. The later generic signing job verifies rather than rewrites it.
-The Console producer bundle remains alongside the separate Kernel bundle, so
-public verification derives the exact tag from the signed Console manifest and
-cannot fall back to a Kernel `main` workflow identity.
-
-Before building any Console-enabled release binary, the workflow re-verifies the signed
-Console input and passes the aggregate manifest SHA-256 through
-`CONSOLE_LOCAL_SIDECAR_MANIFEST_SHA256` to both normal and reproducible linker
-flags as `main.consoleLocalSidecarManifestSHA256`. The local launcher uses that
-compiled digest as its trust root: it must match manifest bytes and verify the
-manifest's pinned source, host target, archive, checksum, inventory, and
-provenance relations before creating a session or executing bundled Node. This
-runtime path needs neither host `cosign` nor network access; the producer and
-Kernel Cosign bundles remain release-assembly and audit evidence.
-
-Each matching `helm-ai-kernel-<os>-<arch>-console.tar.gz` release asset
-deterministically extracts to this runnable layout:
-
-```text
-<executable-dir>/
-  helm-ai-kernel
-  console/
-    helm-console-local-sidecar-release-manifest.json
-    helm-console-local-sidecar-release-manifest.json.cosign.bundle
-    helm-console-local-sidecar-release-manifest.json.kernel.cosign.bundle
-    helm-console-local-sidecar-<os>-<arch>.tar.gz
-    helm-console-local-sidecar-<os>-<arch>.tar.gz.sha256
-    helm-console-local-sidecar-<os>-<arch>.tar.gz.inventory.sha256
-    helm-console-local-sidecar-<os>-<arch>.tar.gz.provenance.json
-    helm-console-local-sidecar-<os>-<arch>/
-```
-
-All four target sets of raw evidence remain in `console/`; only the host target
-is extracted there. Homebrew never installs this directory.
 
 The Makefile uses `SOURCE_DATE_EPOCH` for reproducible binary builds, defaulting
 to the current `HEAD` commit timestamp unless overridden. For `make vex`, an

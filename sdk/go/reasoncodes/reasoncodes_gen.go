@@ -476,6 +476,10 @@ const ApprovalRejected = "APPROVAL_REJECTED"
 // widening effect needs a step-up assertion the request did not carry
 const StepUpRequired = "STEP_UP_REQUIRED"
 
+// InformationFlowDenied DENY: A protected resource has no disclosure policy or
+// a retained disclosure restriction excludes the proposed destination
+const InformationFlowDenied = "INFORMATION_FLOW_DENIED"
+
 // AuthorityChanged DENY: An authority row the permit was issued under changed
 // before the dispatch claim; the permit is voided and the effect must be
 // proposed again
@@ -624,6 +628,7 @@ var all = [...]string{
 	ApproverNotDistinct,
 	ApprovalRejected,
 	StepUpRequired,
+	InformationFlowDenied,
 	AuthorityChanged,
 	PermitExpired,
 	StageCeilingExceeded,

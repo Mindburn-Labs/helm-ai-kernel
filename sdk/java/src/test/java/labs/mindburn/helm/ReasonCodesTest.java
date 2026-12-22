@@ -9,7 +9,9 @@ import org.junit.jupiter.api.Test;
 class ReasonCodesTest {
     @Test
     void namesEveryRegistryCodeAsItsWireString() {
-        assertEquals(127, ReasonCodes.ALL.size());
+        assertEquals(128, ReasonCodes.ALL.size());
+        assertEquals("INFORMATION_FLOW_DENIED", ReasonCodes.INFORMATION_FLOW_DENIED);
+        assertTrue(ReasonCodes.isRegistered(ReasonCodes.INFORMATION_FLOW_DENIED));
         assertEquals("EMERGENCY_STOP_FENCED", ReasonCodes.EMERGENCY_STOP_FENCED);
         assertTrue(ReasonCodes.isRegistered(ReasonCodes.EMERGENCY_STOP_FENCED));
         assertFalse(ReasonCodes.isRegistered("NOT_A_REGISTERED_CODE"));

@@ -43,14 +43,13 @@ type serverOptions struct {
 	PolicyPath         string
 	DesktopTransportV1 bool
 	Quickstart         *quickstartRuntime
-	ConsoleMode        bool
-	ConsolePeerProof   *localConsolePeerProof
 	OnReady            func(bindAddr string, port int) error
-	OnShutdown         func()
-	RuntimeExit        <-chan struct{}
-	JSON               bool
-	Stdout             io.Writer
-	Stderr             io.Writer
+	// RuntimeExit stops the server when closed. Only in-process tests set it,
+	// because they cannot send the process a signal.
+	RuntimeExit <-chan struct{}
+	JSON        bool
+	Stdout      io.Writer
+	Stderr      io.Writer
 }
 
 // utcRuntimeClock is the shared runtime clock for reconciliation and Guardian.
@@ -497,9 +496,6 @@ func runServerWithOptions(opts serverOptions) error {
 	}
 
 	shutdown := func() {
-		if opts.OnShutdown != nil {
-			opts.OnShutdown()
-		}
 		runtimeCancel()
 
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -541,17 +537,15 @@ func runServerWithOptions(opts serverOptions) error {
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
 	defer signal.Stop(sigChan)
-	var runtimeErr error
 	select {
 	case <-sigChan:
 		log.Println("[helm] shutting down...")
 	case <-opts.RuntimeExit:
-		runtimeErr = fmt.Errorf("local Console exited")
-		log.Println("[helm] local Console exited; shutting down...")
+		log.Println("[helm] stop requested; shutting down...")
 	}
 	shutdown()
 	log.Println("[helm] shutdown complete")
-	return runtimeErr
+	return nil
 }
 
 // metricsHandler composes the provider-local OTel scrape surface with the
@@ -608,7 +602,7 @@ type observabilityFlusher interface {
 // The drain and the flush cannot share a deadline. /api/v1/receipts/tail
 // (registered in receipt_routes.go) is an unbounded SSE loop whose only exit is
 // <-r.Context().Done(), and http.Server.Shutdown does not cancel in-flight
-// request contexts — it waits. One Console tailing receipts therefore burns the
+// request contexts — it waits. One client tailing receipts therefore burns the
 // whole drain budget, and sdktrace.TracerProvider.Shutdown then returns
 // ctx.Err() BEFORE it stops the span processor (otel/sdk trace/provider.go), so
 // nothing is exported: zero spans in precisely the shutdown the hook was added

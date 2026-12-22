@@ -37,8 +37,9 @@ helm-ai-kernel receipts status --format json
 helm-ai-kernel receipts list --format json
 ```
 
-For a Kernel evaluate `receipt.v5` file copied off-box (Foundation/offline
-verify, not AI OS live, not #859, not self-attested EvidencePack):
+For a Kernel evaluate `receipt.v5` file copied off-box, or a chain of them as
+a JSON array or a `{"receipts": [...]}` bundle (Foundation/offline verify, not
+AI OS live, not #859, not self-attested EvidencePack):
 
 ```bash
 helm-ai-kernel verify receipt \
@@ -46,16 +47,31 @@ helm-ai-kernel verify receipt \
   --trusted-public-key-file <expected-ed25519.pub>
 ```
 
-Exit 0 only when integrity and signer trust both hold against the
-caller-supplied key. Hop fixtures are labeled DENY / no permit.
+Exit 0 means `ADMISSIBLE`: every signature verifies under the caller-supplied
+key, none contradicts the key the file carries for that receipt, and the
+receipts of a chain link without a gap. A receipt need not carry a key of its own. If it does not
+and its signature fails under your key, the answer is `UNVERIFIED`;
+`TAMPERED` needs a key in the file that its signature does not match. The
+[CLI reference](reference/cli.md#receipts) lists every outcome. Hop fixtures
+are labeled DENY / no permit.
 
 Integrity here is the `receipt.v5` signature over its 13 signed members, not
 the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
-`unsigned_members`: no signature covers them, and rewriting them changes
-neither `integrity_valid` nor the exit status. The file is read by the parser
-`receipt_verify` uses, so the rules under
-[Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
+`unsigned_members`. The signature does not cover those, so `integrity_valid`
+does not establish them. It does not establish the key it is checked under
+either: the receipt's `public_key_set.ed25519`, or else the bundle's
+`public_key_hex`.
+
+In an unbroken chain, the signed `prev_hash` of a receipt pins the receipt
+before it: the members the receipt format defines, as the verifier decodes
+them, except `transparency`, `log_id` and `leaf_index`. It pins neither the last
+receipt nor the members beside the receipts in a bundle.
+
+The parser is the one `receipt_verify` uses. A file that does not parse under
+[Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) is refused
+here too, with exit 1 instead of 2. `--allow-legacy-v4` is not a flag of this
+command: it refuses a legacy receipt.
 
 For a single workstation receipt:
 
@@ -402,17 +418,17 @@ decisions.
 
 ## Release Evidence
 
-Current source release target: `v0.13.0`.
+Current source release target: `v0.14.0`.
 
-The `v0.13.0` release is complete only after the listed local verification
+The `v0.14.0` release is complete only after the listed local verification
 assets appear on the GitHub release and verify locally.
 
 Check the GitHub release and local verification artifacts together:
 
-- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.0`
-- v0.13.0 Asset Contract
-- `v0.13.0.openvex.json`
-- `v0.13.0.json`
+- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.14.0`
+- v0.14.0 Asset Contract
+- `v0.14.0.openvex.json`
+- `v0.14.0.json`
 
 ### Verify Release Assets Locally
 
@@ -478,6 +494,14 @@ These rules decide whether a file is checked at all:
   file that carries one does not parse (exit `2`). The bundle's own members
   (`key_id`, `public_key_hex`, `permits`, `gateway_bindings`) and names that
   are not receipt members, such as a `comment`, are accepted.
+- **Only JSON whitespace may surround the document.** Space, tab, line feed
+  and carriage return are accepted. A file that starts or ends with another
+  space character, such as a no-break space, does not parse (exit `2`), as in
+  `jq` and `JSON.parse`.
+- **The file must be UTF-8.** A file with a byte that is not UTF-8 does not
+  parse (exit `2`), even if the byte is in a member the signature does not
+  cover. JSON readers replace such a byte with U+FFFD or refuse the file, so
+  they would not agree on what it says.
 - **Nesting is limited to 64 levels.** A file nested deeper is refused before
   it is read further (exit `2`).
 - **A legacy receipt needs `--allow-legacy-v4`.** A receipt with no

@@ -331,6 +331,9 @@ func newCollector(cwd string, opts []Option) *collector {
 }
 
 func (c *collector) result() Result {
+	if c.quotedEndpoint && c.nameReference {
+		c.decide(ghComputedArgument)
+	}
 	effectFacts, factCrossesIndirection := classifyEffectFacts(c.commands, c.facts, c.env)
 	if len(effectFacts) > 0 && (c.hasIndirection || factCrossesIndirection) {
 		// Parsed syntax can identify a potential effect, but it cannot prove
@@ -723,6 +726,11 @@ type collector struct {
 	// where a network client connects.
 	facts []EffectFact
 	env   []envOverride
+
+	// quotedEndpoint is set when "gh api" passed because its only computed
+	// argument is quoted, and nameReference when a name may stand for a list,
+	// quoted or not. Together they need a decision, in whatever order.
+	quotedEndpoint, nameReference bool
 }
 
 func (c *collector) decide(reason string) {

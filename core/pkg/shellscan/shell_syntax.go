@@ -67,6 +67,12 @@ func (c *collector) classifyString(src, via string, depth int) {
 			}
 		case *syntax.FuncDecl:
 			c.hasIndirection = true
+		case *syntax.DeclClause:
+			for _, arg := range n.Args {
+				if arg.Name == nil && arg.Value != nil { // an option
+					c.recordNameReference([]wordTok{resolveWord(arg.Value)})
+				}
+			}
 		case *syntax.Redirect:
 			c.markLiteralWord(n.Hdoc)
 			c.classifyRedirect(n)

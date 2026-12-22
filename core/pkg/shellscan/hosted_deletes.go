@@ -229,8 +229,20 @@ func (c *collector) matchGHAPI(line commandLine, args []wordTok) {
 	case isComputed(method):
 		c.decide("gh api with a method that cannot be resolved statically (fail-closed)")
 	case line.unresolved && !onlyEndpointComputed(args):
-		c.decide("gh api with an argument that cannot be resolved statically and may be -X DELETE (fail-closed)")
+		c.decide(ghComputedArgument)
+	case line.unresolved:
+		c.quotedEndpoint = true
 	}
+}
+
+const ghComputedArgument = "gh api with an argument that cannot be resolved statically and may be -X DELETE (fail-closed)"
+
+// recordNameReference notes a "declare -n", which can make "$name" stand for a
+// whole list. An option computed at run time may be one.
+func (c *collector) recordNameReference(args []wordTok) {
+	c.nameReference = c.nameReference || slices.ContainsFunc(args, func(tok wordTok) bool {
+		return tok.dynamic || strings.HasPrefix(tok.text, "-") && strings.Contains(tok.text, "n")
+	})
 }
 
 // onlyEndpointComputed reports that the arguments of "gh api" hold one operand
@@ -307,6 +319,10 @@ func (c *collector) matchVolumes(name, group string, args []wordTok) {
 	switch {
 	case name == "podman-compose":
 		spec = podmanComposeSpec
+	case name == "podman compose":
+		// Podman runs podman-compose or docker-compose: read for either.
+		spec = podmanComposeSpec
+		spec.pflag = true
 	case group == "compose":
 		spec = composeSpec
 	}

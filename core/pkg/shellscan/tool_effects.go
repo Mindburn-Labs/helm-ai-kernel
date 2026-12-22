@@ -107,6 +107,8 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 		c.matchVolumes(cmd.Name, "compose", args[1:])
 	case cmd.Name == "gh":
 		c.matchGH(args[1:])
+	case cmd.Name == "declare" || cmd.Name == "typeset" || cmd.Name == "local":
+		c.recordNameReference(args[1:])
 	case cmd.Name == "find":
 		c.matchFind(args, via, depth)
 	case cmd.Name == "awk" || cmd.Name == "gawk" || cmd.Name == "mawk" || cmd.Name == "nawk":

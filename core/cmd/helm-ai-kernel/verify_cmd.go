@@ -9,11 +9,9 @@ import (
 	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -484,11 +482,10 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 		}}
 	}
 	defer func() { _ = pack.Close() }()
-	receiptsDir := filepath.Join(bundleRoot, "receipts")
-	entries, err := pack.ReadDir("receipts")
+	files, _, err := verifier.ReceiptFiles(pack)
 
 	var results []verifier.CheckResult
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
 		results = append(results, verifier.CheckResult{
 			Name:   "tee:read_receipt",
 			Pass:   false,
@@ -499,32 +496,33 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 	receiptsWithTEE := 0
 	receiptsWrongPlatform := 0
 
-	for _, ent := range entries {
-		if ent.IsDir() || !strings.HasSuffix(ent.Name(), ".json") {
-			continue
-		}
-		path := filepath.Join(receiptsDir, ent.Name())
-		data, err := pack.ReadFile("receipts/" + ent.Name())
+	for _, name := range files {
+		data, err := pack.ReadFile(name)
 		if err != nil {
 			results = append(results, verifier.CheckResult{
 				Name:   "tee:read_receipt",
 				Pass:   false,
-				Reason: fmt.Sprintf("cannot read %s: %v", path, err),
+				Reason: fmt.Sprintf("cannot read %s: %v", name, err),
 			})
 			continue
 		}
 		var doc map[string]any
+		receiptsSeen++
 		if err := json.Unmarshal(data, &doc); err != nil {
+			results = append(results, verifier.CheckResult{
+				Name:   "tee:read_receipt",
+				Pass:   false,
+				Reason: fmt.Sprintf("%s is not one JSON object, so no attestation is read from it: %v", name, err),
+			})
 			continue
 		}
-		receiptsSeen++
 
 		att, ok := doc["tee_attestation"].(map[string]any)
 		if !ok {
 			results = append(results, verifier.CheckResult{
 				Name:   "tee:receipt_attested",
 				Pass:   false,
-				Reason: fmt.Sprintf("%s missing tee_attestation field; --require-tee=%s demands it on every receipt", ent.Name(), platform),
+				Reason: fmt.Sprintf("%s missing tee_attestation field; --require-tee=%s demands it on every receipt", name, platform),
 			})
 			continue
 		}
@@ -536,7 +534,7 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 			results = append(results, verifier.CheckResult{
 				Name:   "tee:platform_match",
 				Pass:   false,
-				Reason: fmt.Sprintf("%s has tee_attestation.platform=%q; --require-tee=%s requires %s", ent.Name(), gotPlatform, platform, platform),
+				Reason: fmt.Sprintf("%s has tee_attestation.platform=%q; --require-tee=%s requires %s", name, gotPlatform, platform, platform),
 			})
 			continue
 		}
@@ -544,7 +542,7 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 		results = append(results, verifier.CheckResult{
 			Name:   "tee:receipt_attested",
 			Pass:   true,
-			Detail: fmt.Sprintf("%s carries tee_attestation platform=%s", ent.Name(), gotPlatform),
+			Detail: fmt.Sprintf("%s carries tee_attestation platform=%s", name, gotPlatform),
 		})
 	}
 
@@ -552,7 +550,7 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 		results = append(results, verifier.CheckResult{
 			Name:   "tee:require",
 			Pass:   false,
-			Reason: fmt.Sprintf("no receipts found under %s; --require-tee=%s needs at least one TEE-attested receipt", receiptsDir, platform),
+			Reason: fmt.Sprintf("no receipts found in %s; --require-tee=%s needs at least one TEE-attested receipt", bundleRoot, platform),
 		})
 	}
 

@@ -25,10 +25,11 @@ import (
 	helmcrypto "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/crypto"
 	evidencepkg "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/store"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier"
 )
 
 const (
-	maxEvidenceBundleBytes    = 32 << 20
+	maxEvidenceBundleBytes    = verifier.MaxSignedFileBytes
 	maxEvidenceExportReceipts = 10000
 	evidenceExportPageSize    = 500
 	evidenceBundleIndexPath   = "00_INDEX.json"
@@ -46,6 +47,8 @@ type evidenceManifest struct {
 type evidenceBundle struct {
 	Manifest evidenceManifest
 	Files    map[string][]byte
+
+	receiptFiles map[string]bool // what isReceiptFile answered
 }
 
 type runtimeEvidenceSealSigner struct {

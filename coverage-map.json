@@ -1462,7 +1462,7 @@
       "id": "CTL-009",
       "title": "Evidence bundle verification",
       "owner": "Mindburn Labs core team (conformance)",
-      "claim": "Receipts and evidence bundles verify, and a tampered, truncated or untrusted bundle fails verification. A check the bundle gives no input to is reported as not run and is never counted as passed. Evidence the bundle carries is validated whether or not anything requires it, and a recorded tape is replayed by the code `helm-ai-kernel replay` runs. Every check `verify` and `evidence inspect` run, except roots and evidence_pack_seal, reads the bundle only through an os.Root opened on its directory, and only from regular files: a path or symbolic link that leaves the bundle, an absolute symbolic link, a named pipe, a device or a socket is refused and never read, and the check that wanted the file fails (embedded_signature_trust skips it, and a directory walk passes over a link whose name it does not read). The layout check tests, lists and reads through the same os.Root. Directory opens require a directory handle and verify that it is the object checked before opening: a child directory swapped to a named pipe cannot block a listing or Open, and a different directory is refused. A file read whole is read up to 64 MiB; the EU AI Act scan reads at most 256 MiB and validates at most 1024 profiles per bundle, and a tape replay reads at most 256 MiB of entry files; the file a limit stops at fails the check by name.",
+      "claim": "Receipts and evidence bundles verify, and a tampered, truncated or untrusted bundle fails verification. A check the bundle gives no input to is reported as not run and is never counted as passed. Evidence the bundle carries is validated whether or not anything requires it, and a recorded tape is replayed by the code `helm-ai-kernel replay` runs. Every check `verify` and `evidence inspect` run, except roots and evidence_pack_seal, reads the bundle only through an os.Root opened on its directory, and only from regular files: a path or symbolic link that leaves the bundle, an absolute symbolic link, a named pipe, a device or a socket is refused and never read, and the check that wanted the file fails (a directory walk passes over a link whose name it does not read). The layout check tests, lists and reads through the same os.Root. Directory opens require a directory handle and verify that it is the object checked before opening: a child directory swapped to a named pipe cannot block a listing or Open, and a different directory is refused. A file read whole is read up to 64 MiB; the EU AI Act scan reads at most 256 MiB and validates at most 1024 profiles per bundle, and a tape replay reads at most 256 MiB of entry files; the file a limit stops at fails the check by name.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -1488,7 +1488,7 @@
         "Each check opens the bundle directory by path when it starts. A bundle directory replaced while it is being verified is outside this control.",
         "A symbolic link that stays inside the bundle is followed. A path 00_INDEX.json or manifest.json names must match the directory listing letter for letter, so a case-insensitive file system fails it as a case-sensitive one does.",
         "The EU AI Act scan matches the member name in any letter case, as encoding/json does. A .json file that does not parse fails eu_ai_act_profile only when it names the profile, in any letter case, as plain text or as a member the scan still finds; otherwise it is counted as unparsed in the reason. A failed eu_ai_act_profile reason lists the first 10 issues and counts the rest. The launch id and evidence graph `evidence inspect` prints are left out when their files are refused.",
-        "Reads that skip instead of failing: embedded_signature_trust skips a receipt or attestation file or directory it cannot read, and reads no receipts when the receipts directory is refused (chain_integrity, lamport_monotonicity and policy_decision_hashes fail that bundle); host_evidence skips a host evidence directory, or a directory under one, that it cannot list. The walks of eu_ai_act_profile, host_evidence and embedded_signature_trust do not follow a symbolic link: one whose name ends in a suffix the check reads is opened through os.Root, and any other, including a link to a directory inside or outside the bundle, is passed over without being named.",
+        "Reads that skip instead of failing: host_evidence skips a host evidence directory, or a directory under one, that it cannot list. The walks of eu_ai_act_profile and host_evidence do not follow a symbolic link: one whose name ends in a suffix the check reads is opened through os.Root, and any other, including a link to a directory inside or outside the bundle, is passed over without being named. The receipt checks and embedded_signature_trust fail for a symbolic link to a directory, and for one they cannot follow, on the way to or under a directory they read.",
         "Under the host evidence directories a file named like a correlation or verification report that parses as one is not verified as a receipt chain; one that holds receipts is, and one that does not parse fails.",
         "`helm-ai-kernel replay` is outside this control: it replays the tape with the code replay_determinism runs and does not check the bundle seal."
       ],
@@ -1529,6 +1529,7 @@
           "core/pkg/conform.TestValidateEvidencePackStructureReadsOnlyInsideThePack"
         ],
         "removal": [
+          "core/cmd/helm-ai-kernel.TestVerifyFlagChecksDoNotBlockOnANamedPipe",
           "core/pkg/verifier.TestVerifyBundle_HashMismatch",
           "core/pkg/verifier.TestCheckRegistry_NoCheckPassesWithoutInput",
           "core/pkg/verifier.TestFileHashes_RefusePathsOutsideThePack",
@@ -1689,7 +1690,7 @@
         {
           "file": "core/cmd/helm-ai-kernel/verify_cmd.go",
           "tests": [
-            "core/cmd/helm-ai-kernel.TestVerifyFlagChecksReadOnlyFromInsideThePack"
+            "core/cmd/helm-ai-kernel.TestVerifyFlagChecksDoNotBlockOnANamedPipe"
           ]
         },
         {
@@ -1718,9 +1719,10 @@
           ]
         },
         {
-          "file": "core/pkg/verifier/packread.go",
+          "file": "core/pkg/verifier/receipt_files.go",
           "tests": [
-            "core/pkg/verifier.TestReceiptsDirectoryLinkedOutOfThePackFails"
+            "core/pkg/verifier.TestReceiptsDirectoryLinkedOutOfThePackFails",
+            "core/cmd/helm-ai-kernel.TestVerifyFlagChecksReadOnlyFromInsideThePack"
           ]
         },
         {
@@ -6670,7 +6672,7 @@
       "id": "CTL-064",
       "title": "Receipt verifiers match member names exactly and do not check unversioned receipts",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "A receipt verifier checks the receipt its reader reads, and checks a legacy receipt only when asked to (helm-tracker#305). receiptverify.ParseBundle and ParseReceipt, which receipt_verify, the WASM verifier, helm-ai-kernel verify receipt, POST /api/demo/verify and the receipt files of POST /api/v1/evidence/verify are parsed with, refuse a member that is a receipt, bundle, permit or gateway-binding member in another letter case, wherever a Go struct is decoded; those member names are read from the json tags of the Go types. The chain checks of the EvidencePack verifier (chain_integrity and lamport_monotonicity of helm-ai-kernel verify) decode a receipt file into contracts.Receipt only after receiptverify.ValidateReceiptMemberNames has applied the same member-name rules to it, and there a receipt.v5 receipt links only to a predecessor whose contracts.ReceiptChainHash, or the SHA-256 of whose file, is its prev_hash: a \"hash\" member a receipt declares about itself links only a successor with no signature_version. helm-ai-kernel evidence correlate-host applies ValidateReceiptMemberNames to each receipt file before it decodes one, and exits 2 naming a file it refuses. POST /api/demo/verify and POST /api/demo/tamper read their request body by exact member name and refuse any member but receipt, expected_receipt_hash and, for tamper, mutation, a letter-case variant of one of them included. Keys of maps and free-form values are compared exactly, and one name written twice is refused everywhere. In the bundle form a receipt member beside \"receipts\" is refused, so a reader cannot take a top-level verdict for a checked receipt's. Only JSON whitespace is allowed around a receipt document and around the trust root of VerifyJSON. The parser refuses a document that is not UTF-8, and chain_integrity and lamport_monotonicity fail a pack when a receipt file they read is not UTF-8. A refusal of the parser quotes the member names and string values it takes from the document and escapes what does not print, so a refused file cannot write control characters to the terminal through it. The JSON output of receipt_verify, of helm-ai-kernel verify in each of its forms, of evidence inspect, diff and correlate-host, and of replay writes the characters above ASCII that do not print, and DEL, as JSON escapes. A document nested deeper than 64 levels is refused before it is walked; the signature check of the EvidencePack verifier (embedded_signature_trust) fails for a file under receipts/ or 07_ATTESTATIONS/ that it refuses for that depth, and its reason counts such files as refused unread, not as signatures. A receipt with no signature_version is not checked. VerifyBundleWith answers with one error and no checks unless Options.AllowLegacyV4 is set, receipt_verify exits 2 without --allow-legacy-v4, and VerifyJSON, which the WASM verifier calls and which has no opt-in, reports UNVERIFIABLE. In core/pkg/crypto, ReceiptVerifyPayload, VerifyReceiptProfile and VerifyReceiptSignature return ErrLegacyReceiptRefused for a receipt with no signature_version unless given AllowLegacyReceiptPreimages, and no other option value opens the legacy preimage. Every VerifyReceipt method, KeyRing.VerifyReceipt included, takes no option and returns ErrLegacyReceiptRefused for such a receipt when it carries a signature. No shipped caller passes the option: the receipt signature check of POST /api/v1/evidence/verify reports an unversioned receipt as not checked (UNVERIFIABLE). The dev-local MCP branch of the EvidencePack verifier leaves an unversioned receipt unverified unless VerifyOptions.AllowLegacyV4Receipts is set, and embedded_signature_trust then says the receipt was not checked for want of a signature_version and names --allow-legacy-v4-receipts. Under every opt-in a legacy receipt whose receipt_id begins with \"{\" fails: it is a versioned signature replayed as a legacy receipt. An opted-in receiptverify result counts legacy_receipts, names every preimage in preimage_versions, and its identity check says a legacy signature does not cover verdict, tool_name or timestamp. The integrity check of receiptverify compares nothing and reports not_applicable, never a pass, and for a chain it says what a signed prev_hash covers of the receipt before it. key_id in a result is marked as the receipt's unsigned claim, and verify receipt lists the members its signature covers and the members it does not.",
+      "claim": "A receipt verifier checks the receipt its reader reads, and checks a legacy receipt only when asked to (helm-tracker#305). receiptverify.ParseBundle and ParseReceipt, which receipt_verify, the WASM verifier, helm-ai-kernel verify receipt, POST /api/demo/verify and the receipt files of POST /api/v1/evidence/verify are parsed with, refuse a member that is a receipt, bundle, permit or gateway-binding member in another letter case, wherever a Go struct is decoded; those member names are read from the json tags of the Go types. The chain checks of the EvidencePack verifier (chain_integrity and lamport_monotonicity of helm-ai-kernel verify) decode a receipt file into contracts.Receipt only after receiptverify.ValidateReceiptMemberNames has applied the same member-name rules to it, and there a receipt.v5 receipt links only to a predecessor whose contracts.ReceiptChainHash, or the SHA-256 of whose file, is its prev_hash: a \"hash\" member a receipt declares about itself links only a successor with no signature_version. helm-ai-kernel evidence correlate-host applies ValidateReceiptMemberNames to each receipt file before it decodes one, and exits 2 naming a file it refuses. POST /api/demo/verify and POST /api/demo/tamper read their request body by exact member name and refuse any member but receipt, expected_receipt_hash and, for tamper, mutation, a letter-case variant of one of them included. Keys of maps and free-form values are compared exactly, and one name written twice is refused everywhere. In the bundle form a receipt member beside \"receipts\" is refused, so a reader cannot take a top-level verdict for a checked receipt's. Only JSON whitespace is allowed around a receipt document and around the trust root of VerifyJSON. The parser refuses a document that is not UTF-8, and chain_integrity and lamport_monotonicity fail a pack when a receipt file they read is not UTF-8. A refusal of the parser quotes the member names and string values it takes from the document and escapes what does not print, so a refused file cannot write control characters to the terminal through it. The JSON output of receipt_verify, of helm-ai-kernel verify in each of its forms, of evidence inspect, diff and correlate-host, and of replay writes the characters above ASCII that do not print, and DEL, as JSON escapes. A document nested deeper than 64 levels is refused before it is walked; the signature check of the EvidencePack verifier (embedded_signature_trust) fails for a file under receipts/ or 07_ATTESTATIONS/ that it refuses for that depth, and its reason counts such files as refused unread, not as signatures. The receipts of an EvidencePack are files at any depth under receipts/ and 02_PROOFGRAPH/receipts/, both when the pack holds both: every .json, .jsonl and .ndjson file, and a file of another name whose content is JSON with a receipt in it at any depth: an object with a receipt_id, receipt_version or effect_id, or with the signature_version of a receipt. JSON there that writes a member twice, is not UTF-8, is nested deeper than 64 levels or is an object with something after it counts as a receipt file too. Names are compared without letter case. embedded_signature_trust, chain_integrity, lamport_monotonicity, policy_decision_hashes, --require-tee, evidence correlate-host and the receipt files of POST /api/v1/evidence/verify use that one list. embedded_signature_trust also reads the .json, .jsonl and .ndjson files under 07_ATTESTATIONS/. In each file it checks the signature that an object which is the whole file declares, and the signature of every object at any depth, inside a signed receipt too, that declares one and a receipt_id, a receipt_version or the signature_version of a receipt. It fails for a file that it cannot read, that is not JSON, that is not UTF-8 or that writes a member twice, and for a signed document with a top-level receipt member in another letter case. The receipt signature check of POST /api/v1/evidence/verify takes the signed objects of a bundle's receipt files and of its 07_ATTESTATIONS/ files from the same function, verifier.SignedObjects, and verifies them under the runtime trust anchor. All files under the receipts directories of a pack and the JSON files under 07_ATTESTATIONS/ may hold 32 MiB and 1,000,000 JSON values together (verifier.SignedFilesSize). The checks of verify that read signed receipts, --require-tee, evidence correlate-host and the route refuse a pack with more without parsing those files, and name the limit and the measured size. Other checks of verify still read them. The route is public, so it fails a bundle with more than 10,000 of them that are not a receipt file of their own without checking any, writes each once without what is inside it, and lists the first 100 errors. It has no witness keys: an object that only witnesses signed is checked for the members it may have, and its witness signatures are not verified. The chain checks run on a pack with no prev_hash too when one of its receipt files is not one JSON object, has a \"receipts\" member or is refused by ValidateReceiptMemberNames, and then fail it. A receipt with no signature_version is not checked. VerifyBundleWith answers with one error and no checks unless Options.AllowLegacyV4 is set, receipt_verify exits 2 without --allow-legacy-v4, and VerifyJSON, which the WASM verifier calls and which has no opt-in, reports UNVERIFIABLE. In core/pkg/crypto, ReceiptVerifyPayload, VerifyReceiptProfile and VerifyReceiptSignature return ErrLegacyReceiptRefused for a receipt with no signature_version unless given AllowLegacyReceiptPreimages, and no other option value opens the legacy preimage. Every VerifyReceipt method, KeyRing.VerifyReceipt included, takes no option and returns ErrLegacyReceiptRefused for such a receipt when it carries a signature. No shipped caller passes the option: the receipt signature check of POST /api/v1/evidence/verify reports an unversioned receipt as not checked (UNVERIFIABLE). The dev-local MCP branch of the EvidencePack verifier leaves an unversioned receipt unverified unless VerifyOptions.AllowLegacyV4Receipts is set, and embedded_signature_trust then says the receipt was not checked for want of a signature_version and names --allow-legacy-v4-receipts. Under every opt-in a legacy receipt whose receipt_id begins with \"{\" fails: it is a versioned signature replayed as a legacy receipt. An opted-in receiptverify result counts legacy_receipts, names every preimage in preimage_versions, and its identity check says a legacy signature does not cover verdict, tool_name or timestamp. The integrity check of receiptverify compares nothing and reports not_applicable, never a pass, and for a chain it says what a signed prev_hash covers of the receipt before it. key_id in a result is marked as the receipt's unsigned claim, and verify receipt lists the members its signature covers and the members it does not.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -6747,6 +6749,26 @@
           "reachability": "reachable"
         },
         {
+          "symbol": "core/cmd/helm-ai-kernel.checkTEEAttestations",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/verifier.ReceiptFiles",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/verifier.SignedObjects",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/verifier.SignedFilesSize.Err",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/receiptverify.ValidateReceiptDocument",
+          "reachability": "reachable"
+        },
+        {
           "symbol": "core/internal/cli/ui.WriteJSON",
           "reachability": "reachable"
         },
@@ -6770,8 +6792,8 @@
         "Under an opt-in the replay of a versioned signature as a legacy receipt is refused by its receipt_id, which begins with \"{\". Everything a legacy signature never covered stays open under the opt-in: verdict, tool_name, timestamp and every member but the eight it signs can be rewritten on a receipt issued before receipt.v5, and the opted-in output says so.",
         "Member names are matched exactly only where a Go struct is decoded from a document receiptverify has checked (ParseBundle, ParseReceipt, ValidateReceiptMemberNames). Keys of maps and free-form values (metadata, public_key_set, subject) are data: two keys there that differ in letter case are two keys. A member no decoded type names is ignored as before, except a receipt member at the top level of a bundle.",
         "A bundle is refused for a receipt member beside receipts, in any letter case. A top-level member that is not a receipt member name (a comment, summary or paging member) is still ignored, so a reader must take a receipt's members from the entries of receipts and from nowhere else in the document.",
-        "The signature check of the EvidencePack verifier (embedded_signature_trust) reads receipt documents as maps, by exact member name, through receiptverify.ParseReceiptDocument: it refuses one name written twice, a member in another letter case is a separate member it does not read, and a file nested deeper than 64 levels is refused unread, fails the check and is counted in its reason as a file refused unread. Its chain checks (chain_integrity, lamport_monotonicity) decode each receipt file into contracts.Receipt after receiptverify.ValidateReceiptMemberNames has refused a member of a receipt, or of a struct a receipt holds, in another letter case, one name written twice at any depth, a trailing value, invalid JSON and nesting deeper than 64 levels; they do not apply the receipt.v5 member contract, because a pack holds receipts of more than one schema. In them a receipt.v5 successor links only to an identity recomputed from its predecessor, so a file put in a deleted receipt's place, signed or not, links it only if its contracts.ReceiptChainHash or the SHA-256 of its bytes is the successor's signed prev_hash. A successor whose signature_version is not receipt.v5 still links through a declared \"hash\", which has no specified preimage (security ledger F-20), so in a chain of such receipts a receipt can be replaced by a file that declares its hash. The chain checks do not see the last receipt of a chain deleted: the receipts left still link genesis-to-head. The signature check does not require every receipt file to be signed: an operator can strip the successor's signature members and hide a deletion with one fewer checked signature. A receipts/*.json file that is a bundle passes embedded_signature_trust unchecked and reads to the chain loader as a receipt with none of its members set; an array passes embedded_signature_trust the same way and fails the chain loader. Both predate this control and are left to helm-tracker#308. A Go consumer that decodes a pack's receipt file into contracts.Receipt parses it with receiptverify.ParseReceipt, or applies receiptverify.ValidateReceiptMemberNames first, as the chain checks and evidence correlate-host do.",
-        "POST /api/v1/evidence/verify and POST /api/demo/verify leave signature_profile and signature_algorithm to core/pkg/crypto (receiptverify.AnySignatureProfile), which verifies the hybrid and ML-DSA profiles. A signer of another type that exposes VerifyReceipt answers an unversioned receipt for itself.",
+        "The signature check of the EvidencePack verifier (embedded_signature_trust) reads receipt documents as maps, by exact member name, and applies receiptverify.ValidateReceiptDocument to each document that declares a signature: a top-level receipt member in another letter case makes it one that did not verify, and one in another letter case deeper in the document is a separate member it does not read. A file nested deeper than 64 levels is refused unread, fails the check and is counted in its reason as a file refused unread. Its chain checks (chain_integrity, lamport_monotonicity) decode each receipt file into contracts.Receipt after receiptverify.ValidateReceiptMemberNames has refused a member of a receipt, or of a struct a receipt holds, in another letter case, one name written twice at any depth, a trailing value, invalid JSON and nesting deeper than 64 levels; they do not apply the receipt.v5 member contract, because a pack holds receipts of more than one schema. In them a receipt.v5 successor links only to an identity recomputed from its predecessor, so a file put in a deleted receipt's place, signed or not, links it only if its contracts.ReceiptChainHash or the SHA-256 of its bytes is the successor's signed prev_hash. A successor whose signature_version is not receipt.v5 still links through a declared \"hash\", which has no specified preimage (security ledger F-20), so in a chain of such receipts a receipt can be replaced by a file that declares its hash. The chain checks do not see the last receipt of a chain deleted: the receipts left still link genesis-to-head. The signature check does not require every receipt file to be signed: an operator can strip the successor's signature members and hide a deletion with one fewer checked signature. Some content is covered by the index and the seal and is not looked at as a receipt: a file elsewhere in the pack, a file under 07_ATTESTATIONS/ with another extension, a file in a receipts directory with another extension that is not JSON, and text inside a JSON string. The organization_runtime_decision_attestation of a receipt has a signature of its own that this check does not verify and its result does not mention; an object of that name with the receipt_version or signature_version of a receipt is checked as one. An object that is not a receipt, or that wraps an unsigned one under another member than receipts, reads to the chain loader as a receipt with none of its members set. A Go consumer that decodes a pack's receipt file into contracts.Receipt parses it with receiptverify.ParseReceipt, or applies receiptverify.ValidateReceiptMemberNames first, as the chain checks and evidence correlate-host do.",
+        "POST /api/v1/evidence/verify and POST /api/demo/verify leave signature_profile and signature_algorithm to core/pkg/crypto (receiptverify.AnySignatureProfile), which verifies the hybrid and ML-DSA profiles. The signature does not cover those two members or public_key_set, so the evidence route accepts a receipt of its own signer in which one of the first two is missing, blank or, in a receipt file, null, or whose public_key_set names another Ed25519 key, and verify refuses it. A signer of another type that exposes VerifyReceipt answers an unversioned receipt for itself.",
         "A receipt.v5 signature covers 13 members. The other members of a single receipt, or of the last receipt of a chain, are covered by nothing; the integrity check and verify receipt say so and do not fail.",
         "An unversioned DecisionRecord is a separate preimage with the same missing domain separation; it is outside this control."
       ],
@@ -6785,7 +6807,8 @@
           "core/pkg/receiptverify.TestNativeParserSharesOnlyTheNestingLimit",
           "core/cmd/receipt_verify.TestAllowLegacyV4ChecksALegacyReceiptAndSaysSo",
           "core/pkg/crypto.TestReceiptLegacyV4StillVerifies",
-          "core/pkg/crypto.TestReceiptPQHybridGoldenVectors"
+          "core/pkg/crypto.TestReceiptPQHybridGoldenVectors",
+          "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
         ],
         "forbidden": [
           "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields",
@@ -6832,7 +6855,15 @@
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal",
           "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal",
           "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal",
-          "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
+          "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal",
+          "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+          "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile",
+          "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead",
+          "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack",
+          "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack",
+          "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack",
+          "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle",
+          "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
         ],
         "removal": [
           "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields",
@@ -6888,7 +6919,16 @@
           "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal",
           "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal",
           "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal",
-          "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
+          "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal",
+          "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+          "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem",
+          "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile",
+          "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead",
+          "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack",
+          "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack",
+          "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack",
+          "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle",
+          "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
         ],
         "bypass": [
           "core/pkg/receiptverify.TestIntegrityDetailIsTrueOfAChain",
@@ -7189,6 +7229,323 @@
           "file": "core/cmd/helm-ai-kernel/host_evidence_cmd.go",
           "tests": [
             "core/cmd/helm-ai-kernel.TestCorrelateHostReadsAReceiptFileAsItsReaderDoes"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem",
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile",
+            "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack",
+            "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack",
+            "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile",
+            "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack",
+            "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile",
+            "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile",
+            "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust",
+            "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem",
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt",
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem",
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked",
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_files.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/signature_trust.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/verifier.go",
+          "tests": [
+            "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked",
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/signature_trust.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/receiptverify/receiptverify.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/signature_trust.go",
+          "tests": [
+            "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/signature_trust.go",
+          "tests": [
+            "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_chains.go",
+          "tests": [
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+          ]
+        },
+        {
+          "file": "core/pkg/verifier/receipt_chains.go",
+          "tests": [
+            "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/verify_cmd.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/host_evidence_cmd.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+          ]
+        },
+        {
+          "file": "core/cmd/helm-ai-kernel/host_evidence_cmd.go",
+          "tests": [
+            "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
           ]
         }
       ]

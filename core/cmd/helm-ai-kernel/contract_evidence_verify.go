@@ -109,7 +109,7 @@ func verifyEvidenceRequest(r *http.Request, svc *Services) evidenceVerification 
 	checkEvidenceBundleSeal(&result, raw, svc)
 	checkEvidenceManifestHashes(&result, parsed)
 	checkEvidenceRequiredArtifacts(&result, parsed, receipts)
-	checkEvidenceReceiptSignatures(&result, receipts, svc)
+	checkEvidenceReceiptSignatures(&result, parsed, receipts, svc)
 	checkEvidenceReceiptChain(&result, receipts)
 	result.conclude()
 
@@ -143,9 +143,16 @@ func readEvidenceVerificationInput(r *http.Request) ([]byte, *evidenceBundle, []
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	var size verifier.SignedFilesSize
+	for name, data := range parsed.Files {
+		size.Add(name, data)
+	}
+	if err := size.Err(); err != nil {
+		return nil, nil, nil, err
+	}
 	var receipts []*contracts.Receipt
 	for name, data := range parsed.Files {
-		if !strings.HasPrefix(name, "receipts/") || !strings.HasSuffix(name, ".json") {
+		if !parsed.isReceiptFile(name) {
 			continue
 		}
 		receipt, err := receiptverify.ParseReceipt(data, receiptverify.AnySignatureProfile)
@@ -211,11 +218,11 @@ func readEvidenceBundle(data []byte) (*evidenceBundle, error) {
 			return nil, fmt.Errorf("archive entry %q has invalid size", header.Name)
 		}
 		if header.Size > maxEvidenceBundleBytes {
-			return nil, fmt.Errorf("archive entry %q too large", header.Name)
+			return nil, fmt.Errorf("archive entry %q is too large: it holds %d bytes, and the limit is %d", header.Name, header.Size, maxEvidenceBundleBytes)
 		}
 		totalSize += header.Size
 		if totalSize > maxEvidenceBundleBytes {
-			return nil, fmt.Errorf("evidence archive exceeds %d bytes", maxEvidenceBundleBytes)
+			return nil, fmt.Errorf("evidence archive is too large: it holds %d bytes or more, and the limit is %d", totalSize, maxEvidenceBundleBytes)
 		}
 		data, err := io.ReadAll(io.LimitReader(tarReader, maxEvidenceBundleBytes+1))
 		if err != nil {
@@ -460,38 +467,195 @@ func receiptRequiresEvidenceArtifact(receipt *contracts.Receipt) bool {
 // (helmcrypto.AllowLegacyReceiptPreimages): the signature of a receipt.v5
 // receipt this runtime issued verifies under it for an unversioned receipt
 // that says something else.
-func checkEvidenceReceiptSignatures(result *evidenceVerification, receipts []*contracts.Receipt, svc *Services) {
+//
+// The receipts it is given are the ones that are a file of their own. It also
+// checks the signed receipts inside those files and in the attestations of the
+// bundle, which verifier.SignedObjects finds for `helm-ai-kernel verify` too,
+// so the two do not disagree about what a file holds.
+func checkEvidenceReceiptSignatures(result *evidenceVerification, bundle *evidenceBundle, receipts []*contracts.Receipt, svc *Services) {
 	var failed, unverifiable []string
-	for _, receipt := range receipts {
+	check := func(label string, receipt *contracts.Receipt) {
+		if strings.TrimSpace(receipt.Signature) == "" {
+			failed = append(failed, label+" missing signature")
+			return
+		}
+		err := verifyTrustedEvidenceReceipt(svc, receipt)
 		switch {
-		case strings.TrimSpace(receipt.Signature) == "":
-			failed = append(failed, fmt.Sprintf("%s missing signature", receipt.ReceiptID))
+		case err == nil:
+		case errors.Is(err, errNoTrustedReceiptVerifier), errors.Is(err, helmcrypto.ErrLegacyReceiptRefused):
+			unverifiable = append(unverifiable, fmt.Sprintf("%s not checked: %v", label, err))
+		case receiptVerifiesUnderCarriedKey(receipt):
+			unverifiable = append(unverifiable, fmt.Sprintf("%s is signed by a key it carries, not by the runtime trust anchor: %v", label, err))
 		default:
-			err := verifyTrustedEvidenceReceipt(svc, receipt)
-			switch {
-			case err == nil:
-			case errors.Is(err, errNoTrustedReceiptVerifier), errors.Is(err, helmcrypto.ErrLegacyReceiptRefused):
-				unverifiable = append(unverifiable, fmt.Sprintf("%s not checked: %v", receipt.ReceiptID, err))
-			case receiptVerifiesUnderCarriedKey(receipt):
-				unverifiable = append(unverifiable, fmt.Sprintf("%s is signed by a key it carries, not by the runtime trust anchor: %v", receipt.ReceiptID, err))
-			default:
-				failed = append(failed, fmt.Sprintf("%s signature verification failed: %v", receipt.ReceiptID, err))
-			}
+			failed = append(failed, fmt.Sprintf("%s signature verification failed: %v", label, err))
 		}
 	}
+	for _, receipt := range receipts {
+		check(receipt.ReceiptID, receipt)
+	}
+	embedded, unread := embeddedEvidenceReceipts(bundle)
+	failed = append(failed, unread...)
+	total := len(receipts) + len(unread)
+	if len(embedded) > maxEmbeddedEvidenceReceipts {
+		total += len(embedded)
+		failed = append(failed, fmt.Sprintf("the bundle holds %d signed objects inside other objects or as attestations, more than the %d this route checks; none of them was checked",
+			len(embedded), maxEmbeddedEvidenceReceipts))
+		embedded = nil
+	}
+	for _, object := range embedded {
+		if !declaresOwnSignature(object.document) {
+			// Only witnesses signed it, and this route has no witness keys. Its
+			// members follow the rules `verify` applies to it all the same.
+			if err := receiptverify.ValidateReceiptDocument(object.document); err != nil {
+				total++
+				failed = append(failed, fmt.Sprintf("a signed object in %s is refused: %v", object.file, err))
+			}
+			continue
+		}
+		total++
+		receipt, err := receiptOfDocument(object.document)
+		if err != nil {
+			failed = append(failed, fmt.Sprintf("a signed object in %s is refused: %v", object.file, err))
+			continue
+		}
+		check(fmt.Sprintf("%s in %s", receipt.ReceiptID, object.file), receipt)
+	}
+	sort.Strings(failed)
+	sort.Strings(unverifiable)
 	switch {
 	case len(failed) > 0:
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictFailed,
-			fmt.Sprintf("%d of %d receipts have a missing or invalid signature", len(failed), len(receipts)),
-			append(failed, unverifiable...)...)
+			fmt.Sprintf("%d of %d receipts have a missing or invalid signature", len(failed), total),
+			firstEvidenceErrors(append(failed, unverifiable...))...)
 	case len(unverifiable) > 0:
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictUnverifiable,
-			fmt.Sprintf("%d of %d receipts were not checked or do not verify under the runtime trust anchor", len(unverifiable), len(receipts)),
-			unverifiable...)
+			fmt.Sprintf("%d of %d receipts were not checked or do not verify under the runtime trust anchor", len(unverifiable), total),
+			firstEvidenceErrors(unverifiable)...)
 	default:
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictVerified,
-			fmt.Sprintf("all %d receipt signatures verify under the runtime trust anchor", len(receipts)))
+			fmt.Sprintf("all %d receipt signatures verify under the runtime trust anchor", total))
 	}
+}
+
+// These bound what one request to this public route can ask for: a compressed
+// bundle of a few KB can hold a million small signed objects.
+const (
+	maxEmbeddedEvidenceReceipts = 10_000
+	maxListedEvidenceErrors     = 100
+)
+
+// firstEvidenceErrors cuts the errors of a check to the first ones, and says how
+// many it left out.
+func firstEvidenceErrors(errs []string) []string {
+	if len(errs) <= maxListedEvidenceErrors {
+		return errs
+	}
+	return append(errs[:maxListedEvidenceErrors:maxListedEvidenceErrors],
+		fmt.Sprintf("%d more receipts are not listed", len(errs)-maxListedEvidenceErrors))
+}
+
+// isReceiptFile is verifier.IsReceiptFile for a file of the bundle. It keeps the
+// answer, because finding it can take decoding the whole file.
+func (b *evidenceBundle) isReceiptFile(name string) bool {
+	is, known := b.receiptFiles[name]
+	if !known {
+		is = verifier.IsReceiptFile(name, b.Files[name])
+		if b.receiptFiles == nil {
+			b.receiptFiles = map[string]bool{}
+		}
+		b.receiptFiles[name] = is
+	}
+	return is
+}
+
+// embeddedEvidenceReceipt is a signed object that is not a receipt file of its
+// own, with the file it is in.
+type embeddedEvidenceReceipt struct {
+	file     string
+	document map[string]any
+}
+
+// embeddedEvidenceReceipts returns the signed objects inside the receipt files
+// of a bundle and in its attestations, and an error for each file it cannot
+// read.
+func embeddedEvidenceReceipts(bundle *evidenceBundle) (found []embeddedEvidenceReceipt, unread []string) {
+	for name, data := range bundle.Files {
+		isReceipt := bundle.isReceiptFile(name)
+		if !isReceipt && !verifier.IsAttestationFile(name) {
+			continue
+		}
+		readAs := name
+		if isReceipt {
+			// Its parser took the file for one JSON text, a .jsonl file too.
+			readAs = "receipt.json"
+		}
+		whole, inner, err := verifier.SignedObjects(readAs, data)
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("%s is not read, so a signature in it was not checked: %v", name, err))
+			continue
+		}
+		if whole != nil && !isReceipt {
+			found = append(found, embeddedEvidenceReceipt{name, whole})
+		}
+		for _, document := range inner {
+			found = append(found, embeddedEvidenceReceipt{name, document})
+		}
+	}
+	return found, unread
+}
+
+// declaresOwnSignature reports whether an object has a signature or a
+// signature_version, in any letter case and with any value: an empty signature
+// is one that does not verify.
+func declaresOwnSignature(document map[string]any) bool {
+	for name := range document {
+		if strings.EqualFold(name, "signature") || strings.EqualFold(name, "signature_version") {
+			return true
+		}
+	}
+	return false
+}
+
+// receiptOfDocument parses an object verifier.SignedObjects found as the parser
+// of this route parses a receipt file.
+//
+// It writes the members with an object or an array in them as null, so that the
+// parser still sees their names. No receipt signature covers them, and a
+// receipt can be one of 60 inside each other: writing each with all it holds
+// would cost 60 times the bundle. Only public_key_set is kept, because the
+// check compares keys with it. A signature_profile or signature_algorithm that
+// is not a string is refused, because `verify` refuses it.
+func receiptOfDocument(document map[string]any) (*contracts.Receipt, error) {
+	own := make(map[string]any, len(document))
+	for name, value := range document {
+		if name == "signature_profile" || name == "signature_algorithm" {
+			if _, ok := value.(string); !ok {
+				return nil, fmt.Errorf("%s is not a string", name)
+			}
+		}
+		switch value := value.(type) {
+		case []any:
+			own[name] = nil
+		case map[string]any:
+			own[name] = nil
+			if name != "public_key_set" {
+				continue
+			}
+			for _, key := range value {
+				if _, ok := key.(string); !ok {
+					return nil, errors.New("public_key_set holds a value that is not a string")
+				}
+			}
+			own[name] = value
+		default:
+			own[name] = value
+		}
+	}
+	data, err := json.Marshal(own)
+	if err != nil {
+		return nil, err
+	}
+	return receiptverify.ParseReceipt(data, receiptverify.AnySignatureProfile)
 }
 
 // receiptVerifiesUnderCarriedKey reports whether a receipt verifies under its

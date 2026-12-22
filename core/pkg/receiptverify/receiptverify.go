@@ -230,9 +230,8 @@ var ErrNoTrustedKey = errors.New("no trusted key for receipt; supply one with a 
 // present, it must be the non-empty string "receipt.v5", whose 13 signed
 // members must all be present with their exact wire types.
 //
-// The decoded document is returned with semantic errors when possible so an
-// EvidencePack inventory can count a signed-but-invalid receipt as invalid
-// instead of silently dropping it.
+// The decoded document is returned with semantic errors when possible, so a
+// caller can tell a signed receipt that is invalid from a file that is not one.
 //
 // The document is read as a map, by exact member name, and is not decoded into
 // contracts.Receipt here: a caller that goes on to decode it into a Go struct
@@ -262,17 +261,39 @@ func parseReceiptDocument(raw []byte, anyProfile bool) (map[string]any, error) {
 		return document, err
 	}
 
+	return document, validateReceiptMembers(document, anyProfile)
+}
+
+// ValidateReceiptDocument applies the member rules of ParseReceiptDocument to
+// an object already decoded with json.Decoder.UseNumber from a document that
+// ValidateJSONStructure accepted, so that a receipt inside a larger document is
+// checked without a copy of its text. It also refuses a receipt member spelled
+// in another letter case beside or instead of its own name: encoding/json
+// would bind that spelling, and a reader of exact names would not.
+func ValidateReceiptDocument(document map[string]any) error {
+	folded := membersOf(reflect.TypeFor[contracts.Receipt]()).folded
+	for name := range document {
+		if member, known := folded[foldName(name)]; known && member != name {
+			return fmt.Errorf("receipt member %q is spelled %s", member, strconv.QuoteToASCII(name))
+		}
+	}
+	return validateReceiptMembers(document, false)
+}
+
+// validateReceiptMembers checks the signature metadata of a decoded receipt
+// and, for receipt.v5, the presence and type of its signed members.
+func validateReceiptMembers(document map[string]any, anyProfile bool) error {
 	versionValue, versionPresent := document["signature_version"]
 	if versionPresent {
 		version, ok := versionValue.(string)
 		if !ok {
-			return document, fmt.Errorf("signed member %q must be a string", "signature_version")
+			return fmt.Errorf("signed member %q must be a string", "signature_version")
 		}
 		if version == "" {
-			return document, errors.New("signed member \"signature_version\" must not be empty")
+			return errors.New("signed member \"signature_version\" must not be empty")
 		}
 		if version != contracts.ReceiptSignatureV5 {
-			return document, fmt.Errorf("unsupported receipt signature version %q", version)
+			return fmt.Errorf("unsupported receipt signature version %q", version)
 		}
 		for _, field := range []string{
 			"signature_version", "receipt_id", "decision_id", "effect_id", "status", "output_hash", "prev_hash",
@@ -280,22 +301,22 @@ func parseReceiptDocument(raw []byte, anyProfile bool) (map[string]any, error) {
 		} {
 			value, exists := document[field]
 			if !exists {
-				return document, fmt.Errorf("receipt.v5 missing signed member %q", field)
+				return fmt.Errorf("receipt.v5 missing signed member %q", field)
 			}
 			if _, ok := value.(string); !ok {
-				return document, fmt.Errorf("receipt.v5 signed member %q must be a string", field)
+				return fmt.Errorf("receipt.v5 signed member %q must be a string", field)
 			}
 		}
 		lamport, exists := document["lamport_clock"]
 		if !exists {
-			return document, fmt.Errorf("receipt.v5 missing signed member %q", "lamport_clock")
+			return fmt.Errorf("receipt.v5 missing signed member %q", "lamport_clock")
 		}
 		number, ok := lamport.(json.Number)
 		if !ok {
-			return document, fmt.Errorf("receipt.v5 signed member %q must be an unsigned integer", "lamport_clock")
+			return fmt.Errorf("receipt.v5 signed member %q must be an unsigned integer", "lamport_clock")
 		}
 		if _, err := strconv.ParseUint(number.String(), 10, 64); err != nil || canonicalize.CheckInteroperableNumbers(number) != nil {
-			return document, fmt.Errorf("receipt.v5 signed member %q must be an interoperable unsigned integer", "lamport_clock")
+			return fmt.Errorf("receipt.v5 signed member %q must be an interoperable unsigned integer", "lamport_clock")
 		}
 	}
 
@@ -304,19 +325,19 @@ func parseReceiptDocument(raw []byte, anyProfile bool) (map[string]any, error) {
 	if !anyProfile && !isManagedAgentReceipt(document) {
 		profile, err := optionalStringMember(document, "signature_profile")
 		if err != nil {
-			return document, err
+			return err
 		}
 		algorithm, err := optionalStringMember(document, "signature_algorithm")
 		if err != nil {
-			return document, err
+			return err
 		}
 		if !ClassicalEd25519MetadataCompatible(profile, algorithm) {
-			return document, fmt.Errorf(
+			return fmt.Errorf(
 				"signature metadata must be either both blank or exactly signature_profile %q with signature_algorithm %q",
 				"classical", "ed25519")
 		}
 	}
-	return document, nil
+	return nil
 }
 
 func optionalStringMember(document map[string]any, field string) (string, error) {

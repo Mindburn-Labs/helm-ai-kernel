@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
@@ -19,142 +18,166 @@ import (
 )
 
 func checkEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) CheckResult {
-	valid, selfAttested, notChecked, tooDeep, total := countEmbeddedSignatureTrust(bundlePath, opts)
-	if total == 0 {
+	count, err := countEmbeddedSignatureTrust(bundlePath, opts)
+	if err != nil {
+		return failed("embedded_signature_trust", fmt.Sprintf("cannot list the receipts and attestations of the pack: %v", err))
+	}
+	valid, selfAttested, signatures := count.valid, count.selfAttested, count.signatures
+	var reasons []string
+	switch {
+	case valid == signatures:
+	case count.notChecked > 0:
+		reasons = append(reasons, fmt.Sprintf("%d/%d embedded receipt or witness signatures were not verified, %d of them not checked: no signature_version. "+
+			"--allow-legacy-v4-receipts checks a dev-local MCP proof receipt that has none against the legacy V4 preimage; pass it only for a pack known to predate receipt.v5",
+			signatures-valid, signatures, count.notChecked))
+	default:
+		reasons = append(reasons, fmt.Sprintf("%d/%d embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone", signatures-valid, signatures))
+	}
+	if len(count.unverified) > 0 {
+		reasons = append(reasons, "not verified in "+nameSome(count.unverified))
+	}
+	// A file that was not read is not counted as a signature in the reason.
+	if n := len(count.tooDeep); n > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d file(s) refused unread: %v: %s", n, receiptverify.ErrJSONTooDeep, nameSome(count.tooDeep)))
+	}
+	if n := len(count.unread); n > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d file(s) not read, so a signature in them was not checked: %s", n, nameSome(count.unread)))
+	}
+	if len(reasons) > 0 {
+		return failed("embedded_signature_trust", strings.Join(reasons, "; "))
+	}
+	if signatures == 0 {
 		return notRun("embedded_signature_trust", "no receipt or attestation in the pack declares a signature, and no configured witness key matches a witness signature")
 	}
-	if valid == total {
-		detail := fmt.Sprintf("%d embedded receipt or witness signatures verified against configured trust roots", valid)
-		if selfAttested > 0 {
-			// Audit 23-07: dev-local MCP receipts are checked against the key
-			// they carry, which the seal covers. Say so instead of calling it
-			// a configured trust root.
-			detail = fmt.Sprintf("%d embedded receipt or witness signatures verified: %d against configured trust roots, %d self-attested against keys carried in the dev-local pack (integrity under the seal, not independent provenance)", valid, valid-selfAttested, selfAttested)
-		}
-		return CheckResult{
-			Name:   "embedded_signature_trust",
-			Pass:   true,
-			Detail: detail,
-		}
+	detail := fmt.Sprintf("%d embedded receipt or witness signatures verified against configured trust roots", valid)
+	if selfAttested > 0 {
+		// Audit 23-07: dev-local MCP receipts are checked against the key
+		// they carry, which the seal covers. Say so instead of calling it
+		// a configured trust root.
+		detail = fmt.Sprintf("%d embedded receipt or witness signatures verified: %d against configured trust roots, %d self-attested against keys carried in the dev-local pack (integrity under the seal, not independent provenance)", valid, valid-selfAttested, selfAttested)
 	}
-	// A file refused for its depth was not read, so it is not counted as a
-	// signature in the reason.
-	signatures := total - tooDeep
-	reason := fmt.Sprintf("%d/%d embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone", signatures-valid, signatures)
-	if notChecked > 0 {
-		reason = fmt.Sprintf("%d/%d embedded receipt or witness signatures were not verified, %d of them not checked: no signature_version. "+
-			"--allow-legacy-v4-receipts checks a dev-local MCP proof receipt that has none against the legacy V4 preimage; pass it only for a pack known to predate receipt.v5",
-			signatures-valid, signatures, notChecked)
-	}
-	if tooDeep > 0 {
-		refused := fmt.Sprintf("%d file(s) refused unread: %v", tooDeep, receiptverify.ErrJSONTooDeep)
-		if signatures == valid {
-			reason = refused
-		} else {
-			reason += "; " + refused
-		}
-	}
-	return CheckResult{
-		Name:   "embedded_signature_trust",
-		Pass:   false,
-		Reason: reason,
-	}
+	return verified("embedded_signature_trust", detail)
 }
 
+// maxNamed is how many files a reason names.
+const maxNamed = 5
+
+func nameSome(files []string) string {
+	if len(files) <= maxNamed {
+		return strings.Join(files, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(files[:maxNamed], ", "), len(files)-maxNamed)
+}
+
+// embeddedSignatures is what the signature check found in a pack's receipts
+// and attestations.
+type embeddedSignatures struct {
+	signatures   int // that require verification
+	valid        int
+	selfAttested int // of valid, only against a key carried in the pack
+	notChecked   int // for want of a signature_version (legacyReceiptNotChecked)
+	// Files, by name: with a signature that did not verify, refused for their
+	// depth, and not read for another reason, which is given.
+	unverified, tooDeep, unread []string
+}
+
+// countEmbeddedSignatures returns how many embedded signatures verified and how
+// many things in the pack required it, unread files included. A pack with more
+// signed files than SignedFilesSize allows counts as one thing not verified.
 func countEmbeddedSignatures(bundlePath string, opts VerifyOptions) (int, int) {
-	valid, _, _, _, total := countEmbeddedSignatureTrust(bundlePath, opts)
-	return valid, total
+	if signedFilesTooLarge(bundlePath) != nil {
+		return 0, 1
+	}
+	count, err := countEmbeddedSignatureTrust(bundlePath, opts)
+	if err != nil {
+		return 0, 1
+	}
+	return count.valid, count.signatures + len(count.tooDeep) + len(count.unread)
 }
 
-// countEmbeddedSignatureTrust returns how many embedded signatures verified,
-// how many of those verified only against a key carried in the pack, how many
-// were left unchecked for want of a signature_version (legacyReceiptNotChecked),
-// how many files were refused unread for their depth, and the total that
-// required verification, those files included.
-func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (int, int, int, int, int) {
-	valid := 0
-	selfAttested := 0
-	notChecked := 0
-	tooDeep := 0
-	total := 0
+// countEmbeddedSignatureTrust checks the signature of every receipt in the
+// pack's receipt files (ReceiptFiles) and in the JSON files of its attestations
+// directory. A file is not skipped because it cannot be read: a check that says
+// nothing about it would pass a receipt no check looked at.
+func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (embeddedSignatures, error) {
+	var count embeddedSignatures
 	pack := openPack(bundlePath)
 	defer pack.close()
-	receipts, _ := receiptDir(pack)
-	for _, dir := range []string{receipts, "07_ATTESTATIONS"} {
-		if has, _ := pack.hasDir(dir); !has {
+	files, err := pack.signedFiles()
+	if err != nil {
+		return count, err
+	}
+	for _, name := range files {
+		data, err := pack.readFile(name)
+		if err != nil {
+			count.unread = append(count.unread, err.Error())
 			continue
 		}
-		// A file that cannot be read safely is skipped here; the chain checks
-		// and the seal fail a pack that holds one.
-		_ = pack.walk(dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() || filepath.Ext(path) != ".json" {
-				return nil
-			}
-			data, readErr := pack.readFile(path)
-			if readErr != nil {
-				return nil
-			}
-			document, parseErr := receiptverify.ParseReceiptDocument(data)
-			if document == nil {
-				// A file refused for its depth was not read; skipping it would
-				// pass a receipt no check looked at.
-				if errors.Is(parseErr, receiptverify.ErrJSONTooDeep) {
-					tooDeep++
-					total++
-				}
-				return nil
-			}
-			signatureValue, signatureDeclared := document["signature"]
-			_, signatureVersionDeclared := document["signature_version"]
-			witnessValue, witnessDeclared := document["witness_signatures"]
-			if parseErr != nil {
-				if signatureDeclared || signatureVersionDeclared || witnessDeclared {
-					total++
-				}
-				return nil
-			}
-			if signatureDeclared || signatureVersionDeclared {
-				total++
-				sig, sigOK := signatureValue.(string)
-				if sigOK && sig != "" {
-					if ok, packKey := verifyEmbeddedDocumentSignature(document, sig, opts); ok {
-						valid++
-						if packKey {
-							selfAttested++
-						}
-					} else if legacyReceiptNotChecked(document, opts) {
-						notChecked++
-					}
-				}
-			}
-			if witnesses, ok := witnessValue.([]any); ok {
-				for _, witness := range witnesses {
-					item, ok := witness.(map[string]any)
-					if !ok {
-						continue
-					}
-					signatureValue, signatureDeclared := item["signature"]
-					if !signatureDeclared {
-						continue
-					}
-					keyHex := strings.TrimSpace(opts.WitnessPublicKeysHex[firstString(item, "witness_id")])
-					if keyHex == "" {
-						// Witness quorum signatures anchor to the witness
-						// registry; without a configured key they are
-						// skipped, never presence-trusted or auto-failed.
-						continue
-					}
-					total++
-					sig, ok := signatureValue.(string)
-					if ok && sig != "" && verifyWitnessReceiptSignature(document, sig, keyHex) {
-						valid++
-					}
-				}
-			}
-			return nil
-		})
+		before := count.signatures - count.valid
+		whole, inner, err := SignedObjects(name, data)
+		if whole != nil {
+			count.addDocument(whole, opts)
+		}
+		for _, document := range inner {
+			count.addDocument(document, opts)
+		}
+		switch {
+		case errors.Is(err, receiptverify.ErrJSONTooDeep):
+			count.tooDeep = append(count.tooDeep, name)
+		case err != nil:
+			count.unread = append(count.unread, fmt.Sprintf("%s (%v)", name, err))
+		case count.signatures-count.valid > before:
+			count.unverified = append(count.unverified, name)
+		}
 	}
-	return valid, selfAttested, notChecked, tooDeep, total
+	return count, nil
+}
+
+// addDocument counts the signature of one signed object, and the witness
+// signatures it has a configured key for.
+func (count *embeddedSignatures) addDocument(document map[string]any, opts VerifyOptions) {
+	signed := declares(document, "signature", "signature_version")
+	if receiptverify.ValidateReceiptDocument(document) != nil {
+		// The witness signatures are not looked at: the document already counts
+		// as one that did not verify.
+		count.signatures++
+		return
+	}
+	if signed {
+		count.signatures++
+		if sig, _ := document["signature"].(string); sig != "" {
+			if ok, packKey := verifyEmbeddedDocumentSignature(document, sig, opts); ok {
+				count.valid++
+				if packKey {
+					count.selfAttested++
+				}
+			} else if legacyReceiptNotChecked(document, opts) {
+				count.notChecked++
+			}
+		}
+	}
+	witnesses, _ := document["witness_signatures"].([]any)
+	for _, witness := range witnesses {
+		item, ok := witness.(map[string]any)
+		if !ok {
+			continue
+		}
+		signature, declared := item["signature"]
+		if !declared {
+			continue
+		}
+		keyHex := strings.TrimSpace(opts.WitnessPublicKeysHex[firstString(item, "witness_id")])
+		if keyHex == "" {
+			// Witness quorum signatures anchor to the witness registry; without
+			// a configured key they are skipped, never presence-trusted or
+			// auto-failed.
+			continue
+		}
+		count.signatures++
+		if sig, _ := signature.(string); sig != "" && verifyWitnessReceiptSignature(document, sig, keyHex) {
+			count.valid++
+		}
+	}
 }
 
 // verifyEmbeddedDocumentSignature reports whether the signature verified and

@@ -91,7 +91,7 @@ func parseJSONTrustRoot(raw []byte) (map[string]string, error) {
 	if len(raw) > MaxTrustRootBytes {
 		return nil, errors.New("trust root exceeds the 64 KiB limit")
 	}
-	raw = bytes.TrimSpace(raw)
+	raw = bytes.Trim(raw, jsonWhitespace)
 	if len(raw) == 0 {
 		return nil, nil
 	}

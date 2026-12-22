@@ -2000,6 +2000,28 @@ removal_proofs:
     tests:
       - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
   - control: CTL-064
+    file: core/pkg/receiptverify/json.go
+    find: "\traw = bytes.Trim(raw, jsonWhitespace)\n"
+    replace: "\traw = bytes.TrimSpace(raw)\n"
+    tests:
+      - "core/pkg/receiptverify.TestTrustRootAllowsOnlyJSONWhitespaceAroundIt"
+  - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "\tif !utf8.Valid(raw) {\n"
+    replace: "\tif false && !utf8.Valid(raw) {\n"
+    tests:
+      - "core/pkg/receiptverify.TestOnlyUTF8IsRead"
+      - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+      - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
+  - control: CTL-064
+    file: core/internal/cli/safejson/safejson.go
+    find: "\treturn r == utf8.RuneError || (r >= 0x7f && !unicode.IsPrint(r))\n"
+    replace: "\treturn false && (r == utf8.RuneError || (r >= 0x7f && !unicode.IsPrint(r)))\n"
+    tests:
+      - "core/cmd/receipt_verify.TestJSONVerdictCannotWriteTheTerminal"
+      - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+      - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
+  - control: CTL-064
     file: core/pkg/receiptverify/gateway.go
     find: "\tif err := validateJSON(raw, reflect.TypeOf(head)); err != nil {\n"
     replace: "\tif err := ValidateJSONStructure(raw); err != nil {\n"
@@ -6731,10 +6753,14 @@ controls:
       compared exactly, and one name written twice is refused everywhere. In
       the bundle form a receipt member beside "receipts" is refused, so a
       reader cannot take a top-level verdict for a checked receipt's. Only
-      JSON whitespace is allowed around a document. A refusal of the parser
-      quotes the member names and string values it takes from the document and
-      escapes what does not print, so a refused file cannot write control
-      characters to the terminal it is reported on. A document nested deeper than 64 levels is refused before it is walked;
+      JSON whitespace is allowed around a receipt document and around the
+      trust root of VerifyJSON, and a document that is not UTF-8 is refused.
+      A refusal of the parser quotes the member names and string values it
+      takes from the document and escapes what does not print, and the JSON
+      output of receipt_verify, verify receipt, verify, evidence inspect,
+      evidence diff and replay writes such characters as JSON escapes, so a
+      file cannot write control characters to the terminal it is reported on.
+      A document nested deeper than 64 levels is refused before it is walked;
       the signature check of the EvidencePack verifier
       (embedded_signature_trust) fails for a file under receipts/ or
       07_ATTESTATIONS/ that it refuses for that depth, and its reason counts
@@ -6785,6 +6811,8 @@ controls:
       - "core/cmd/helm-ai-kernel.readDemoReceiptRequest"
       - "core/pkg/receiptverify.ValidateRequestBodyStructure"
       - "core/cmd/helm-ai-kernel.loadHELMReceipts"
+      - "core/internal/cli/ui.WriteJSON"
+      - "core/internal/cli/safejson.Escape"
     config:
       - "receipt_verify --allow-legacy-v4 (receiptverify.Options.AllowLegacyV4); helm-ai-kernel verify --allow-legacy-v4-receipts (verifier.VerifyOptions.AllowLegacyV4Receipts); and, for Go callers of core/pkg/crypto, AllowLegacyReceiptPreimages. None has an environment variable, and all default to refusing."
     protected_operations:
@@ -6845,6 +6873,13 @@ controls:
         - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
         - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
         - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+        - "core/pkg/receiptverify.TestOnlyUTF8IsRead"
+        - "core/pkg/receiptverify.TestTrustRootAllowsOnlyJSONWhitespaceAroundIt"
+        - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+        - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
+        - "core/cmd/receipt_verify.TestJSONVerdictCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
       removal:
         - "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields"
         - "core/pkg/receiptverify.TestCaseVariantSpellingsOfKnownMembersAreRejected"
@@ -6891,6 +6926,13 @@ controls:
         - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
         - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
         - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+        - "core/pkg/receiptverify.TestOnlyUTF8IsRead"
+        - "core/pkg/receiptverify.TestTrustRootAllowsOnlyJSONWhitespaceAroundIt"
+        - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+        - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
+        - "core/cmd/receipt_verify.TestJSONVerdictCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
       bypass:
         - "core/pkg/receiptverify.TestIntegrityDetailIsTrueOfAChain"
         - "core/pkg/receiptverify.TestIntegrityDetailSaysWhatPrevHashCovers"

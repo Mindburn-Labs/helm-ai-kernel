@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	cliui "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/conform"
 	evidencepkg "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence"
 	helmotel "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/otel"
@@ -265,8 +266,7 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	// Output. JSON carries every value as the pack states it; text goes
 	// through writeText, which makes pack-controlled strings safe to print.
 	if jsonOutput {
-		data, _ := json.MarshalIndent(report, "", "  ")
-		_, _ = fmt.Fprintln(stdout, string(data))
+		_ = cliui.WriteJSON(stdout, report)
 	} else {
 		if report.Verified {
 			printCompactVerifyReport(stdout, report)

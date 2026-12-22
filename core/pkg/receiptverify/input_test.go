@@ -405,6 +405,70 @@ func TestOnlyJSONWhitespaceIsTrimmed(t *testing.T) {
 	}
 }
 
+// TestOnlyUTF8IsRead: RFC 8259 JSON is UTF-8. encoding/json does not refuse
+// other bytes in a string but decodes them as U+FFFD, so the native parser
+// verified a file that VerifyJSON (the WASM entry point) refuses, and took from
+// it a value the file does not hold. The bytes below stand in tool_name, which
+// the signature does not cover: the signature check alone does not see them.
+func TestOnlyUTF8IsRead(t *testing.T) {
+	raw, trust, trustJSON := signedDenial(t)
+	for name, tc := range map[string]struct {
+		text   string
+		parses bool
+	}{
+		"a byte no UTF-8 text holds":    {"a\xffb", false},
+		"a C1 control as one byte":      {"a\x9b2J", false},
+		"a truncated sequence":          {"a\xe2\x80", false},
+		"an overlong slash":             {"a\xc0\xafb", false},
+		"a surrogate half in UTF-8":     {"a\xed\xa0\x80b", false},
+		"letters outside ASCII":         {"платёж.перевод", true},
+		"a character above U+FFFF":      {"pay\U0001f4b8", true},
+		"U+FFFD itself":                 {"a\ufffdb", true},
+		"an escaped lone surrogate":     {`a\ud800b`, true},
+		"an escaped C1 control":         {`a\u009b2J`, true},
+		"a C1 control in its two bytes": {"a\u009b2J", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			receipt := replaceOnce(t, raw, "payments.transfer", tc.text)
+			for shape, doc := range receiptShapes(receipt) {
+				bundle, err := ParseBundle(doc)
+				if (err == nil) != tc.parses {
+					t.Errorf("%s: ParseBundle = %v, want parsed %v", shape, err, tc.parses)
+				}
+				if err != nil && !strings.Contains(err.Error(), "UTF-8") {
+					t.Errorf("%s: the refusal must name the encoding: %v", shape, err)
+				}
+				native := err == nil && VerifyBundle(bundle, trust).Valid
+				if native != tc.parses {
+					t.Errorf("%s: the native parser verifies it = %v, want %v", shape, native, tc.parses)
+				}
+				if got := VerifyJSON(doc, trustJSON); (got.Verdict == VerdictVerified) != native {
+					t.Errorf("%s: the native parser verifies it = %v and VerifyJSON (the WASM entry point) = %s", shape, native, got.Verdict)
+				}
+				if utf8.Valid(doc) != tc.parses {
+					t.Fatalf("%s: the case is not what its name says", shape)
+				}
+			}
+			for entry, parse := range map[string]func([]byte) error{
+				"ParseReceipt":                 func(doc []byte) error { _, err := ParseReceipt(doc); return err },
+				"ParseReceiptDocument":         func(doc []byte) error { _, err := ParseReceiptDocument(doc); return err },
+				"ValidateReceiptMemberNames":   ValidateReceiptMemberNames,
+				"ValidateJSONStructure":        ValidateJSONStructure,
+				"ValidateRequestBodyStructure": ValidateRequestBodyStructure,
+			} {
+				if err := parse(receipt); (err == nil) != tc.parses {
+					t.Errorf("%s = %v, want accepted %v", entry, err, tc.parses)
+				}
+			}
+			// An inventory counts a receipt it cannot accept as invalid only if
+			// the document comes back with the refusal.
+			if document, err := ParseReceiptDocument(receipt); err != nil && document["signature"] == nil {
+				t.Errorf("ParseReceiptDocument refused the receipt without returning it: %v", err)
+			}
+		})
+	}
+}
+
 // TestDeepNestingIsRefusedBeforeItIsWalked: a small document nested very
 // deeply made the native parser build a member path at every level, which
 // costs memory quadratic in the depth: 200 KB of brackets took 28 GB before

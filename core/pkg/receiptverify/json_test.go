@@ -94,6 +94,40 @@ func TestVerifyJSONInputBounds(t *testing.T) {
 	}
 }
 
+// TestTrustRootAllowsOnlyJSONWhitespaceAroundIt: the trust root is a JSON
+// document like the receipt, and the same characters are allowed around it.
+func TestTrustRootAllowsOnlyJSONWhitespaceAroundIt(t *testing.T) {
+	document, _, trust := signedDenial(t)
+	for name, tc := range map[string]struct {
+		space string
+		reads bool
+	}{
+		"space, tab, line feed, carriage return": {" \t\r\n", true},
+		"vertical tab":                           {"\v", false},
+		"form feed":                              {"\f", false},
+		"next line (NEL)":                        {"\u0085", false},
+		"no-break space (NBSP)":                  {"\u00a0", false},
+		"line separator":                         {"\u2028", false},
+		"byte order mark":                        {"\ufeff", false},
+	} {
+		for side, text := range map[string]string{"before": tc.space + string(trust), "after": string(trust) + tc.space, "alone": tc.space} {
+			want := VerdictFailed
+			if tc.reads {
+				want = VerdictVerified
+				if side == "alone" {
+					want = VerdictUnverifiable // an empty trust root trusts nothing
+				}
+			}
+			if got := VerifyJSON(document, []byte(text)); got.Verdict != want {
+				t.Errorf("%s, %s: verdict %s, want %s: %v", name, side, got.Verdict, want, got.Verification.Errors)
+			}
+			if side != "alone" && json.Valid([]byte(text)) != tc.reads {
+				t.Fatalf("%s, %s: encoding/json disagrees with the case; it proves nothing", name, side)
+			}
+		}
+	}
+}
+
 func TestVerifyJSONTrustedKeyLimit(t *testing.T) {
 	keys := make(map[string]string)
 	for i := 0; i < 129; i++ {

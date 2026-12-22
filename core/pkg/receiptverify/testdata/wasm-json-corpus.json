@@ -55,7 +55,9 @@
     "duplicate": "{\"keys\":{},\"keys\":{}}",
     "array_keys": "{\"keys\":[]}",
     "null": "null",
-    "gateway": "{\"keys\":{\"helm-gateway-frozen-fixture\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"}}"
+    "gateway": "{\"keys\":{\"helm-gateway-frozen-fixture\":\"2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d\"}}",
+    "no_break_space": "\u00a0{\"keys\":{\"frozen-fixture-key-1\":\"79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664\"}}",
+    "json_whitespace": " \t\r\n{\"keys\":{\"frozen-fixture-key-1\":\"79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664\"}}\r\n"
   },
   "cases": [
     {
@@ -338,6 +340,18 @@
       "name": "json-whitespace-around-document",
       "document": "json_whitespace",
       "trust_root": "receipt",
+      "expected": "VERIFIED"
+    },
+    {
+      "name": "no-break-space-around-trust-root",
+      "document": "chain",
+      "trust_root": "no_break_space",
+      "expected": "FAILED"
+    },
+    {
+      "name": "json-whitespace-around-trust-root",
+      "document": "chain",
+      "trust_root": "json_whitespace",
       "expected": "VERIFIED"
     }
   ]

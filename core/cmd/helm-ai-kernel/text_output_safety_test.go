@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +30,10 @@ func assertNoForgedOutput(t *testing.T, text string) {
 		}
 	}
 }
+
+// forgedC1 is what encoding/json prints raw: DEL, a C1 control sequence, and
+// format characters that reorder or hide text.
+const forgedC1 = "x\x7f\u009b2J\u202e\u2066\ufeffVERIFIED"
 
 func linesStartingWith(text, prefix string) []string {
 	var out []string
@@ -153,5 +159,60 @@ func TestReplayTextOutputCannotBeForgedByThePack(t *testing.T) {
 	assertNoForgedOutput(t, stderr.String())
 	if lines := linesStartingWith(stderr.String(), "Status:"); len(lines) != 0 {
 		t.Fatalf("stderr carries a forged status line: %q", lines)
+	}
+}
+
+// The JSON output of the same commands states each value as the pack does, and
+// writes the characters that do not print as JSON escapes.
+func TestJSONOutputOfAPackCannotWriteTheTerminal(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("HELM_DATA_DIR", dataDir)
+	packDir := writeCLIPack(t, dataDir, cliPack{indexFields: map[string]any{"envelope_id": "ep_" + forgedC1}})
+	graph, err := json.Marshal(map[string]any{"version": "1", "launch_id": "l", "root_hash": "sha256:" + forgedC1, "nodes": []any{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	graphPack := writeCLIPack(t, dataDir, cliPack{files: map[string][]byte{"04_EXPORTS/launchpad_evidence_graph.json": graph}})
+	tapeDir := writeReplayTape(t, func(entries []tape.Entry, manifest *tape.Manifest) []tape.Entry {
+		manifest.RunID = "run" + forgedC1
+		return entries
+	})
+	namedPack := writeCLIPack(t, dataDir, cliPack{files: map[string][]byte{"04_EXPORTS/" + forgedC1 + ".txt": []byte("x")}})
+	brokenTape := writeReplayTape(t, func(entries []tape.Entry, _ *tape.Manifest) []tape.Entry { return entries })
+	brokenName := "entry_9" + forgedC1
+	if err := os.WriteFile(filepath.Join(brokenTape, "08_TAPES", brokenName+".json"), []byte("{not json"), 0o600); err != nil {
+		t.Skipf("file system refuses the file name: %v", err)
+	}
+	for name, tc := range map[string]struct {
+		run  func(args []string, stdout, stderr io.Writer) int
+		args []string
+		text string
+	}{
+		"verify":           {runVerifyCmd, []string{"--json", "--allow-self-attested", packDir}, "ep_" + forgedC1},
+		"evidence inspect": {runEvidenceCmd, []string{"inspect", "--json", "--allow-self-attested", graphPack}, "sha256:" + forgedC1},
+		"evidence diff":    {runEvidenceCmd, []string{"diff", "--json", packDir, namedPack}, "04_EXPORTS/" + forgedC1 + ".txt"},
+		"replay":           {runReplayCmd, []string{"--json", "--evidence", tapeDir}, "run" + forgedC1},
+		"replay, refused":  {runReplayCmd, []string{"--json", "--evidence", brokenTape}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			tc.run(tc.args, &stdout, &stderr)
+			assertNoForgedOutput(t, stdout.String())
+			for _, hidden := range "\u2066\ufeff" {
+				if strings.ContainsRune(stdout.String(), hidden) {
+					t.Fatalf("JSON output carries the raw character %q:\n%q", hidden, stdout.String())
+				}
+			}
+			var report any
+			if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+				t.Fatalf("%v\nstdout: %q\nstderr: %q", err, stdout.String(), stderr.String())
+			}
+			if tc.text != "" && !holdsString(report, tc.text) {
+				t.Fatalf("a JSON reader must get %q as the pack states it:\n%q", tc.text, stdout.String())
+			}
+			if tc.text == "" && !strings.Contains(stdout.String(), `\u009b2J`) {
+				t.Fatalf("the refusal does not name the file it could not read:\n%q", stdout.String())
+			}
+		})
 	}
 }

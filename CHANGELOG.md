@@ -58,7 +58,17 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - `receipt_verify` and `helm-ai-kernel verify receipt` accept only JSON
   whitespace around a receipt document, as `jq`, `JSON.parse` and the WASM
   verifier do. A file that starts or ends with
-  a no-break space, a vertical tab or another Unicode space is refused.
+  a no-break space, a vertical tab or another Unicode space is refused. The
+  WASM verifier applies the same rule to the trust root it is given.
+- A receipt file that is not UTF-8 is refused, as the WASM verifier already
+  did: `receipt_verify` and `helm-ai-kernel verify receipt` do not verify it,
+  and `helm-ai-kernel verify` fails a pack that holds one. Before, a byte that is not UTF-8 in a member the signature
+  does not cover was read as U+FFFD and the receipt verified.
+- The JSON output of `receipt_verify` and of `helm-ai-kernel verify receipt`,
+  `verify`, `evidence inspect`, `evidence diff` and `replay` writes characters
+  that do not print (DEL, C1 controls, direction overrides) as `\u` escapes.
+  A value read from the output is unchanged. Before, such a character in a
+  `key_id` or a pack's `envelope_id` reached the terminal raw.
 - The integrity check says what a signed `prev_hash` covers of the receipt
   before it: the members the receipt format defines, as decoded. It lists what
   decoding drops and the hash does not cover, such as a member name the format

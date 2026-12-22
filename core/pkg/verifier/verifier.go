@@ -159,6 +159,25 @@ type checkRun struct {
 	bundlePath string
 	opts       VerifyOptions
 	report     *VerifyReport
+
+	measured        bool
+	signedFilesSize error
+}
+
+// checkSignedFiles runs a check that reads the receipt files of the pack, and
+// fails it without reading them when there is more than SignedFilesSize allows.
+// The files are measured once for all these checks.
+func checkSignedFiles(name string, check func(*checkRun) CheckResult) func(*checkRun) []CheckResult {
+	return func(run *checkRun) []CheckResult {
+		if !run.measured {
+			run.signedFilesSize = signedFilesTooLarge(run.bundlePath)
+			run.measured = true
+		}
+		if run.signedFilesSize != nil {
+			return []CheckResult{{Name: name, Pass: false, Reason: run.signedFilesSize.Error()}}
+		}
+		return []CheckResult{check(run)}
+	}
 }
 
 type registeredCheck struct {
@@ -194,16 +213,18 @@ var checkRegistry = []registeredCheck{
 		return []CheckResult{checkEUAIActEvidenceProfile(run.bundlePath)}
 	}},
 	{"connector_evidence", func(run *checkRun) []CheckResult { return []CheckResult{checkConnectorEvidence(run.bundlePath)} }},
-	{"chain_integrity", func(run *checkRun) []CheckResult { return []CheckResult{checkChainIntegrity(run.bundlePath)} }},
-	{"lamport_monotonicity", func(run *checkRun) []CheckResult {
-		return []CheckResult{checkLamportMonotonicity(run.bundlePath)}
-	}},
-	{"policy_decision_hashes", func(run *checkRun) []CheckResult {
-		return []CheckResult{checkPolicyDecisionHashes(run.bundlePath)}
-	}},
+	{"chain_integrity", checkSignedFiles("chain_integrity", func(run *checkRun) CheckResult {
+		return checkChainIntegrity(run.bundlePath)
+	})},
+	{"lamport_monotonicity", checkSignedFiles("lamport_monotonicity", func(run *checkRun) CheckResult {
+		return checkLamportMonotonicity(run.bundlePath)
+	})},
+	{"policy_decision_hashes", checkSignedFiles("policy_decision_hashes", func(run *checkRun) CheckResult {
+		return checkPolicyDecisionHashes(run.bundlePath)
+	})},
 	{"replay_determinism", func(run *checkRun) []CheckResult { return []CheckResult{checkReplayDeterminism(run.bundlePath)} }},
 	{"host_evidence", func(run *checkRun) []CheckResult { return checkHostEvidence(run.bundlePath, run.opts) }},
-	{"embedded_signature_trust", func(run *checkRun) []CheckResult {
+	{"embedded_signature_trust", checkSignedFiles("embedded_signature_trust", func(run *checkRun) CheckResult {
 		result := checkEmbeddedSignatureTrust(run.bundlePath, run.opts).normalized()
 		// With no trust root for the seal, nothing vouches for the keys these
 		// signatures would be checked against either. That is unproven, not
@@ -211,8 +232,8 @@ var checkRegistry = []registeredCheck{
 		if result.Status == CheckFailed && run.report.SealState == evidencepkg.EvidencePackSealStateUnverifiable {
 			result.Status = CheckUnverifiable
 		}
-		return []CheckResult{result}
-	}},
+		return result
+	})},
 }
 
 // results runs the check and normalizes what it returns, so every result
@@ -497,20 +518,6 @@ func checkHostEvidence(bundlePath string, opts VerifyOptions) []CheckResult {
 }
 
 // --- Helpers ---
-
-// receiptDir is where the pack keeps its receipts: receipts/ when that
-// directory exists, else 02_PROOFGRAPH/receipts/. A receipts name that leaves
-// the pack is an error, not a missing directory.
-func receiptDir(pack *packFiles) (string, error) {
-	legacy, err := pack.hasDir("receipts")
-	if err != nil {
-		return "", fmt.Errorf("receipts is not read: %v", err)
-	}
-	if legacy {
-		return "receipts", nil
-	}
-	return "02_PROOFGRAPH/receipts", nil
-}
 
 func sha256Hex(data []byte) string {
 	sum := sha256.Sum256(data)

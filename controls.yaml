@@ -394,10 +394,10 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestVerifyCLIDoesNotBlockOnANamedPipe"
   - control: CTL-009
     file: core/cmd/helm-ai-kernel/verify_cmd.go
-    find: "\t\tdata, err := pack.ReadFile(\"receipts/\" + ent.Name())\n"
-    replace: "\t\tdata, err := os.ReadFile(path)\n"
+    find: "\t\tdata, err := pack.ReadFile(name)\n"
+    replace: "\t\tdata, err := os.ReadFile(filepath.Join(bundleRoot, name))\n"
     tests:
-      - "core/cmd/helm-ai-kernel.TestVerifyFlagChecksReadOnlyFromInsideThePack"
+      - "core/cmd/helm-ai-kernel.TestVerifyFlagChecksDoNotBlockOnANamedPipe"
   - control: CTL-009
     file: core/pkg/verifier/eu_ai_act.go
     find: "\t\tif len(found.values) > room {\n"
@@ -424,11 +424,12 @@ removal_proofs:
     tests:
       - "core/pkg/verifier.TestReplayDeterminism_G2RequiresATapeWithEntries"
   - control: CTL-009
-    file: core/pkg/verifier/packread.go
-    find: "\tcase err != nil:\n\t\treturn false, err\n\t}\n\treturn info.IsDir(), nil\n"
-    replace: "\tcase err != nil:\n\t\treturn false, nil\n\t}\n\treturn info.IsDir(), nil\n"
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t\t\treturn fmt.Errorf(\"%s is not read: %w\", name, err)\n"
+    replace: "\t\t\t\treturn nil\n"
     tests:
       - "core/pkg/verifier.TestReceiptsDirectoryLinkedOutOfThePackFails"
+      - "core/cmd/helm-ai-kernel.TestVerifyFlagChecksReadOnlyFromInsideThePack"
   - control: CTL-009
     file: core/pkg/conform/evidencepack.go
     find: "\t_, err = pack.Stat(ExtensionDirPrefix)\n"
@@ -2015,8 +2016,8 @@ removal_proofs:
       - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
   - control: CTL-064
     file: core/pkg/verifier/receipt_chains.go
-    find: "\t\tif !utf8.Valid(data) || json.Unmarshal(data, &raw) != nil {\n"
-    replace: "\t\tif (false && !utf8.Valid(data)) || json.Unmarshal(data, &raw) != nil {\n"
+    find: "\t\tif receiptverify.ValidateReceiptMemberNames(data) != nil || json.Unmarshal"
+    replace: "\t\tif (false && receiptverify.ValidateReceiptMemberNames(data) != nil) || json.Unmarshal"
     tests:
       - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
   - control: CTL-064
@@ -2128,7 +2129,7 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestEvidenceVerifyUnderAKeyRingReportsALegacyReceiptAsNotChecked"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
-    find: "\t\t\tcase errors.Is(err, errNoTrustedReceiptVerifier), errors.Is(err, helmcrypto.ErrLegacyReceiptRefused):\n"
+    find: "\t\tcase errors.Is(err, errNoTrustedReceiptVerifier), errors.Is(err, helmcrypto.ErrLegacyReceiptRefused):\n"
     replace: "\t\t\tcase errors.Is(err, errNoTrustedReceiptVerifier):\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestEvidenceVerifyDoesNotCheckAnUnversionedReceipt"
@@ -2184,14 +2185,14 @@ removal_proofs:
       - "core/pkg/verifier.TestTeamPackCannotHideADeletedReceipt"
   - control: CTL-064
     file: core/pkg/verifier/signature_trust.go
-    find: "\t\t\t\tif errors.Is(parseErr, receiptverify.ErrJSONTooDeep) {\n"
-    replace: "\t\t\t\tif false && errors.Is(parseErr, receiptverify.ErrJSONTooDeep) {\n"
+    find: "\t\tcase errors.Is(err, receiptverify.ErrJSONTooDeep):\n"
+    replace: "\t\tcase false && errors.Is(err, receiptverify.ErrJSONTooDeep):\n"
     tests:
       - "core/pkg/verifier.TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust"
   - control: CTL-064
     file: core/pkg/verifier/signature_trust.go
-    find: "\tif notChecked > 0 {\n"
-    replace: "\tif false && notChecked > 0 {\n"
+    find: "\tcase count.notChecked > 0:\n"
+    replace: "\tcase false && count.notChecked > 0:\n"
     tests:
       - "core/pkg/verifier.TestUncheckedLegacyReceiptIsReportedAsNotChecked"
   - control: CTL-064
@@ -2226,8 +2227,8 @@ removal_proofs:
       - "core/pkg/verifier.TestTeamPackCannotHideADeletedReceiptBehindAnUnsignedStandIn"
   - control: CTL-064
     file: core/pkg/verifier/signature_trust.go
-    find: "\tif tooDeep > 0 {\n"
-    replace: "\tif false && tooDeep > 0 {\n"
+    find: "\tif n := len(count.tooDeep); n > 0 {\n"
+    replace: "\tif n := len(count.tooDeep); false && n > 0 {\n"
     tests:
       - "core/pkg/verifier.TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust"
   - control: CTL-064
@@ -2236,6 +2237,323 @@ removal_proofs:
     replace: "\t\tif err := receiptverify.ValidateReceiptMemberNames(data); false && err != nil {\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsAReceiptFileAsItsReaderDoes"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "var receiptDirs = [][]string{{\"02_PROOFGRAPH\", \"receipts\"}, {\"receipts\"}}\n"
+    replace: "var receiptDirs = [][]string{{\"receipts\"}}\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+      - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
+      - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+      - "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn strings.EqualFold(path.Ext(name), \".json\") || isJSONLinesFile(name)\n"
+    replace: "\treturn path.Ext(name) == \".json\" || isJSONLinesFile(name)\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn strings.EqualFold(path.Ext(name), \".json\") || isJSONLinesFile(name)\n"
+    replace: "\treturn strings.EqualFold(path.Ext(name), \".json\")\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\treturn err != nil || IsReceiptFile(name, data)\n"
+    replace: "\t\treturn false && (err != nil || IsReceiptFile(name, data))\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+      - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
+      - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t(isJSONFile(name) || HoldsReceipt(data))\n"
+    replace: "\t\tisJSONFile(name)\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+      - "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn holdsReceipt(value)\n"
+    replace: "\treturn false && holdsReceipt(value)\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+      - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "return errors.Is(err, receiptverify.ErrJSONTooDeep) ||"
+    replace: "return false && errors.Is(err, receiptverify.ErrJSONTooDeep) ||"
+    tests:
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: " || json.Valid(data) ||"
+    replace: " || false && json.Valid(data) ||"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "Decode(&first) == nil\n"
+    replace: "Decode(&first) == nil && false\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif len(data) == 0 || data[0] != '{' && data[0] != '[' {\n"
+    replace: "\tif len(data) == 0 {\n"
+    tests:
+      - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn hasReceiptVersion(document) || declares(document, \"receipt_id\", \"receipt_version\")\n"
+    replace: "\treturn declares(document, \"receipt_id\", \"receipt_version\")\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: " || declares(value, \"effect_id\") {\n"
+    replace: " {\n"
+    tests:
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "strings.EqualFold(name[shared], dir[shared])"
+    replace: "name[shared] == dir[shared]"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t\tif info.IsDir() {\n"
+    replace: "\t\t\tif false && info.IsDir() {\n"
+    tests:
+      - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif err := receiptverify.ValidateJSONStructure(text); err != nil {\n"
+    replace: "\tif err := receiptverify.ValidateJSONStructure(text); false && err != nil {\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust"
+      - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t\tif strings.EqualFold(name, member) {\n"
+    replace: "\t\t\tif name == member {\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t\tfound = innerReceipts(found, item)\n"
+    replace: "\t\t\t_ = item\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\tfound = innerReceipts(found, member)\n"
+    replace: "\t\tif strings.EqualFold(name, \"receipts\") {\n\t\t\tfound = innerReceipts(found, member)\n\t\t}\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "isReceipt(object) && !hasReceiptVersion(attestation) && !declares(attestation, \"receipt_version\") {\n"
+    replace: "true {\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t\t\tfound = innerReceipts(found, inner)\n"
+    replace: "\t\t\t\t_ = inner\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\t\t\t\tfound = innerReceipts(found, inner)\n"
+    replace: "\t\t\t\tif object, ok := inner.(map[string]any); ok {\n\t\t\t\t\tfound = receiptsInside(found, object)\n\t\t\t\t}\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "name == \"organization_runtime_decision_attestation\""
+    replace: "false && name == \"organization_runtime_decision_attestation\""
+    tests:
+      - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\tif !isReceipt && !verifier.IsAttestationFile(name) {\n"
+    replace: "\t\tif !isReceipt {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\tif whole != nil && !isReceipt {\n"
+    replace: "\t\tif false && whole != nil && !isReceipt {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\t\tif _, ok := value.(string); !ok {\n"
+    replace: "\t\t\tif _, ok := value.(string); false && !ok {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\tfor _, object := range embedded {\n"
+    replace: "\tfor _, object := range embedded[:0] {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif s.bytes > MaxSignedFileBytes {\n"
+    replace: "\tif false {\n"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif isJSONLinesFile(name) {\n\t\ts.values"
+    replace: "\tif false {\n\t\ts.values"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif s.values > MaxSignedFileValues {\n"
+    replace: "\tif false {\n"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tfiles = append(files, attestations...)\n"
+    replace: "\t_ = attestations\n"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif err := checkSignedFilesSize(pack); err != nil {\n"
+    replace: "\tif err := checkSignedFilesSize(pack); false && err != nil {\n"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+  - control: CTL-064
+    file: core/pkg/verifier/signature_trust.go
+    find: "\tif signedFilesTooLarge(bundlePath) != nil {\n"
+    replace: "\tif false {\n"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+  - control: CTL-064
+    file: core/pkg/verifier/verifier.go
+    find: "\t\tif run.signedFilesSize != nil {\n"
+    replace: "\t\tif false {\n"
+    tests:
+      - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\tif err := size.Err(); err != nil {\n"
+    replace: "\tif err := size.Err(); false && err != nil {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\tif len(embedded) > maxEmbeddedEvidenceReceipts {\n"
+    replace: "\tif false {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\tif len(errs) <= maxListedEvidenceErrors {\n"
+    replace: "\tif true {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\tcase map[string]any:\n\t\t\town[name] = nil\n\t\t\tif name != \"public_key_set\" {\n"
+    replace: "\t\tcase map[string]any:\n\t\t\town[name] = value\n\t\t\tif name != \"public_key_set\" {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\tif strings.EqualFold(name, \"signature\") || strings.EqualFold(name, \"signature_version\") {\n"
+    replace: "\t\tif document[name] != \"\" && document[name] != nil && (strings.EqualFold(name, \"signature\") || strings.EqualFold(name, \"signature_version\")) {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\t\tif err := receiptverify.ValidateReceiptDocument(object.document); err != nil {\n"
+    replace: "\t\t\tif err := receiptverify.ValidateReceiptDocument(object.document); false && err != nil {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/signature_trust.go
+    find: "\tif receiptverify.ValidateReceiptDocument(document) != nil {\n"
+    replace: "\tif false && receiptverify.ValidateReceiptDocument(document) != nil {\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "known && member != name {\n"
+    replace: "false && known && member != name {\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/signature_trust.go
+    find: "\t\tcase err != nil:\n"
+    replace: "\t\tcase false && err != nil:\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+  - control: CTL-064
+    file: core/pkg/verifier/signature_trust.go
+    find: "\t\t\tcount.unread = append(count.unread, err.Error())\n"
+    replace: ""
+    tests:
+      - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_chains.go
+    find: "\t\tif declares(raw, \"receipts\") {\n"
+    replace: "\t\tif false && declares(raw, \"receipts\") {\n"
+    tests:
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_chains.go
+    find: " || declares(raw, \"receipts\") {\n"
+    replace: " {\n"
+    tests:
+      - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\tif !parsed.isReceiptFile(name) {\n"
+    replace: "\t\tif !strings.HasPrefix(name, \"receipts/\") || !strings.HasSuffix(name, \".json\") {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/verify_cmd.go
+    find: "\t\tif err := json.Unmarshal(data, &doc); err != nil {\n\t\t\tresults = append(results,"
+    replace: "\t\tif err := json.Unmarshal(data, &doc); err != nil {\n\t\t\t_ = append(results,"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/host_evidence_cmd.go
+    find: "\t\tif bundle.Receipts != nil || receipt.ReceiptID == \"\" && verifier.HoldsReceipt(data) {\n"
+    replace: "\t\tif bundle.Receipts != nil {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/host_evidence_cmd.go
+    find: "\t\tif err := errors.Join(json.Unmarshal(data, &receipt), json.Unmarshal(data, &bundle)); err != nil {\n"
+    replace: "\t\tif err := errors.Join(json.Unmarshal(data, &receipt), json.Unmarshal(data, &bundle)); false && err != nil {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
 
   - control: CTL-065
     file: core/pkg/skillpacks/scanner.go
@@ -3699,8 +4017,8 @@ controls:
       its directory, and only from regular files: a path or symbolic link that
       leaves the bundle, an absolute symbolic link, a named pipe, a device or
       a socket is refused and never read, and the check that wanted the file
-      fails (embedded_signature_trust skips it, and a directory walk passes
-      over a link whose name it does not read). The layout check tests, lists
+      fails (a directory walk passes over a link whose name it does not
+      read). The layout check tests, lists
       and reads through the same os.Root. Directory opens require a directory
       handle and verify that it is the object checked before opening: a child
       directory swapped to a named pipe cannot block a listing or Open, and
@@ -3726,7 +4044,7 @@ controls:
       - "Each check opens the bundle directory by path when it starts. A bundle directory replaced while it is being verified is outside this control."
       - "A symbolic link that stays inside the bundle is followed. A path 00_INDEX.json or manifest.json names must match the directory listing letter for letter, so a case-insensitive file system fails it as a case-sensitive one does."
       - "The EU AI Act scan matches the member name in any letter case, as encoding/json does. A .json file that does not parse fails eu_ai_act_profile only when it names the profile, in any letter case, as plain text or as a member the scan still finds; otherwise it is counted as unparsed in the reason. A failed eu_ai_act_profile reason lists the first 10 issues and counts the rest. The launch id and evidence graph `evidence inspect` prints are left out when their files are refused."
-      - "Reads that skip instead of failing: embedded_signature_trust skips a receipt or attestation file or directory it cannot read, and reads no receipts when the receipts directory is refused (chain_integrity, lamport_monotonicity and policy_decision_hashes fail that bundle); host_evidence skips a host evidence directory, or a directory under one, that it cannot list. The walks of eu_ai_act_profile, host_evidence and embedded_signature_trust do not follow a symbolic link: one whose name ends in a suffix the check reads is opened through os.Root, and any other, including a link to a directory inside or outside the bundle, is passed over without being named."
+      - "Reads that skip instead of failing: host_evidence skips a host evidence directory, or a directory under one, that it cannot list. The walks of eu_ai_act_profile and host_evidence do not follow a symbolic link: one whose name ends in a suffix the check reads is opened through os.Root, and any other, including a link to a directory inside or outside the bundle, is passed over without being named. The receipt checks and embedded_signature_trust fail for a symbolic link to a directory, and for one they cannot follow, on the way to or under a directory they read."
       - "Under the host evidence directories a file named like a correlation or verification report that parses as one is not verified as a receipt chain; one that holds receipts is, and one that does not parse fails."
       - "`helm-ai-kernel replay` is outside this control: it replays the tape with the code replay_determinism runs and does not check the bundle seal."
     tests:
@@ -3764,6 +4082,7 @@ controls:
         - "core/pkg/verifier.TestReceiptsDirectoryLinkedOutOfThePackFails"
         - "core/pkg/conform.TestValidateEvidencePackStructureReadsOnlyInsideThePack"
       removal:
+        - "core/cmd/helm-ai-kernel.TestVerifyFlagChecksDoNotBlockOnANamedPipe"
         - "core/pkg/verifier.TestVerifyBundle_HashMismatch"
         - "core/pkg/verifier.TestCheckRegistry_NoCheckPassesWithoutInput"
         - "core/pkg/verifier.TestFileHashes_RefusePathsOutsideThePack"
@@ -6791,7 +7110,46 @@ controls:
       the signature check of the EvidencePack verifier
       (embedded_signature_trust) fails for a file under receipts/ or
       07_ATTESTATIONS/ that it refuses for that depth, and its reason counts
-      such files as refused unread, not as signatures. A receipt with no
+      such files as refused unread, not as signatures. The receipts of an
+      EvidencePack are files at any depth under receipts/ and
+      02_PROOFGRAPH/receipts/, both when the pack holds both: every .json,
+      .jsonl and .ndjson file, and a file of another name whose content is
+      JSON with a receipt in it at any depth: an object with a receipt_id,
+      receipt_version or effect_id, or with the signature_version of a
+      receipt. JSON there that writes a member twice, is not UTF-8, is nested
+      deeper than 64 levels or is an object with something after it counts as
+      a receipt file too. Names are
+      compared without letter case. embedded_signature_trust,
+      chain_integrity, lamport_monotonicity, policy_decision_hashes,
+      --require-tee, evidence correlate-host and the receipt files of POST
+      /api/v1/evidence/verify use that one list. embedded_signature_trust also
+      reads the .json, .jsonl and .ndjson files under 07_ATTESTATIONS/. In
+      each file it checks the signature that an object which is the whole file
+      declares, and the signature of every object at any depth, inside a
+      signed receipt too, that declares one and a receipt_id, a
+      receipt_version or the signature_version of a receipt. It fails for a
+      file that it
+      cannot read, that is not JSON, that is not UTF-8 or that writes a member
+      twice, and for a signed document with a top-level receipt member in
+      another letter case. The receipt signature check of POST
+      /api/v1/evidence/verify takes the signed objects of a bundle's receipt
+      files and of its 07_ATTESTATIONS/ files from the same function,
+      verifier.SignedObjects, and verifies them under the runtime trust anchor.
+      All files under the receipts directories of a pack and the JSON files under
+      07_ATTESTATIONS/ may hold 32 MiB and 1,000,000 JSON values together
+      (verifier.SignedFilesSize). The checks of verify that
+      read signed receipts, --require-tee, evidence correlate-host and the route
+      refuse a pack with more without parsing those files, and name the limit
+      and the measured size. Other checks of verify still read them.
+      The route is public, so it fails a bundle with more than 10,000 of them
+      that are not a receipt file of their own without checking any, writes each
+      once without what is inside it, and lists the first 100 errors. It has no
+      witness keys: an object that only witnesses signed is checked for the
+      members it may have, and its witness signatures are not verified.
+      The chain checks run on a pack with no prev_hash too
+      when one of its receipt files is not one JSON object, has a "receipts"
+      member or is refused by ValidateReceiptMemberNames, and then fail it.
+      A receipt with no
       signature_version is not checked. VerifyBundleWith answers with one
       error and no checks unless Options.AllowLegacyV4 is set, receipt_verify
       exits 2 without --allow-legacy-v4, and VerifyJSON, which the WASM
@@ -6838,6 +7196,11 @@ controls:
       - "core/cmd/helm-ai-kernel.readDemoReceiptRequest"
       - "core/pkg/receiptverify.ValidateRequestBodyStructure"
       - "core/cmd/helm-ai-kernel.loadHELMReceipts"
+      - "core/cmd/helm-ai-kernel.checkTEEAttestations"
+      - "core/pkg/verifier.ReceiptFiles"
+      - "core/pkg/verifier.SignedObjects"
+      - "core/pkg/verifier.SignedFilesSize.Err"
+      - "core/pkg/receiptverify.ValidateReceiptDocument"
       - "core/internal/cli/ui.WriteJSON"
       - "core/internal/cli/ui.FormatErrorJSON"
       - "core/internal/cli/safejson.Escape"
@@ -6849,8 +7212,8 @@ controls:
       - "Under an opt-in the replay of a versioned signature as a legacy receipt is refused by its receipt_id, which begins with \"{\". Everything a legacy signature never covered stays open under the opt-in: verdict, tool_name, timestamp and every member but the eight it signs can be rewritten on a receipt issued before receipt.v5, and the opted-in output says so."
       - "Member names are matched exactly only where a Go struct is decoded from a document receiptverify has checked (ParseBundle, ParseReceipt, ValidateReceiptMemberNames). Keys of maps and free-form values (metadata, public_key_set, subject) are data: two keys there that differ in letter case are two keys. A member no decoded type names is ignored as before, except a receipt member at the top level of a bundle."
       - "A bundle is refused for a receipt member beside receipts, in any letter case. A top-level member that is not a receipt member name (a comment, summary or paging member) is still ignored, so a reader must take a receipt's members from the entries of receipts and from nowhere else in the document."
-      - "The signature check of the EvidencePack verifier (embedded_signature_trust) reads receipt documents as maps, by exact member name, through receiptverify.ParseReceiptDocument: it refuses one name written twice, a member in another letter case is a separate member it does not read, and a file nested deeper than 64 levels is refused unread, fails the check and is counted in its reason as a file refused unread. Its chain checks (chain_integrity, lamport_monotonicity) decode each receipt file into contracts.Receipt after receiptverify.ValidateReceiptMemberNames has refused a member of a receipt, or of a struct a receipt holds, in another letter case, one name written twice at any depth, a trailing value, invalid JSON and nesting deeper than 64 levels; they do not apply the receipt.v5 member contract, because a pack holds receipts of more than one schema. In them a receipt.v5 successor links only to an identity recomputed from its predecessor, so a file put in a deleted receipt's place, signed or not, links it only if its contracts.ReceiptChainHash or the SHA-256 of its bytes is the successor's signed prev_hash. A successor whose signature_version is not receipt.v5 still links through a declared \"hash\", which has no specified preimage (security ledger F-20), so in a chain of such receipts a receipt can be replaced by a file that declares its hash. The chain checks do not see the last receipt of a chain deleted: the receipts left still link genesis-to-head. The signature check does not require every receipt file to be signed: an operator can strip the successor's signature members and hide a deletion with one fewer checked signature. A receipts/*.json file that is a bundle passes embedded_signature_trust unchecked and reads to the chain loader as a receipt with none of its members set; an array passes embedded_signature_trust the same way and fails the chain loader. Both predate this control and are left to helm-tracker#308. A Go consumer that decodes a pack's receipt file into contracts.Receipt parses it with receiptverify.ParseReceipt, or applies receiptverify.ValidateReceiptMemberNames first, as the chain checks and evidence correlate-host do."
-      - "POST /api/v1/evidence/verify and POST /api/demo/verify leave signature_profile and signature_algorithm to core/pkg/crypto (receiptverify.AnySignatureProfile), which verifies the hybrid and ML-DSA profiles. A signer of another type that exposes VerifyReceipt answers an unversioned receipt for itself."
+      - "The signature check of the EvidencePack verifier (embedded_signature_trust) reads receipt documents as maps, by exact member name, and applies receiptverify.ValidateReceiptDocument to each document that declares a signature: a top-level receipt member in another letter case makes it one that did not verify, and one in another letter case deeper in the document is a separate member it does not read. A file nested deeper than 64 levels is refused unread, fails the check and is counted in its reason as a file refused unread. Its chain checks (chain_integrity, lamport_monotonicity) decode each receipt file into contracts.Receipt after receiptverify.ValidateReceiptMemberNames has refused a member of a receipt, or of a struct a receipt holds, in another letter case, one name written twice at any depth, a trailing value, invalid JSON and nesting deeper than 64 levels; they do not apply the receipt.v5 member contract, because a pack holds receipts of more than one schema. In them a receipt.v5 successor links only to an identity recomputed from its predecessor, so a file put in a deleted receipt's place, signed or not, links it only if its contracts.ReceiptChainHash or the SHA-256 of its bytes is the successor's signed prev_hash. A successor whose signature_version is not receipt.v5 still links through a declared \"hash\", which has no specified preimage (security ledger F-20), so in a chain of such receipts a receipt can be replaced by a file that declares its hash. The chain checks do not see the last receipt of a chain deleted: the receipts left still link genesis-to-head. The signature check does not require every receipt file to be signed: an operator can strip the successor's signature members and hide a deletion with one fewer checked signature. Some content is covered by the index and the seal and is not looked at as a receipt: a file elsewhere in the pack, a file under 07_ATTESTATIONS/ with another extension, a file in a receipts directory with another extension that is not JSON, and text inside a JSON string. The organization_runtime_decision_attestation of a receipt has a signature of its own that this check does not verify and its result does not mention; an object of that name with the receipt_version or signature_version of a receipt is checked as one. An object that is not a receipt, or that wraps an unsigned one under another member than receipts, reads to the chain loader as a receipt with none of its members set. A Go consumer that decodes a pack's receipt file into contracts.Receipt parses it with receiptverify.ParseReceipt, or applies receiptverify.ValidateReceiptMemberNames first, as the chain checks and evidence correlate-host do."
+      - "POST /api/v1/evidence/verify and POST /api/demo/verify leave signature_profile and signature_algorithm to core/pkg/crypto (receiptverify.AnySignatureProfile), which verifies the hybrid and ML-DSA profiles. The signature does not cover those two members or public_key_set, so the evidence route accepts a receipt of its own signer in which one of the first two is missing, blank or, in a receipt file, null, or whose public_key_set names another Ed25519 key, and verify refuses it. A signer of another type that exposes VerifyReceipt answers an unversioned receipt for itself."
       - "A receipt.v5 signature covers 13 members. The other members of a single receipt, or of the last receipt of a chain, are covered by nothing; the integrity check and verify receipt say so and do not fail."
       - "An unversioned DecisionRecord is a separate preimage with the same missing domain separation; it is outside this control."
     tests:
@@ -6864,6 +7227,7 @@ controls:
         - "core/cmd/receipt_verify.TestAllowLegacyV4ChecksALegacyReceiptAndSaysSo"
         - "core/pkg/crypto.TestReceiptLegacyV4StillVerifies"
         - "core/pkg/crypto.TestReceiptPQHybridGoldenVectors"
+        - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
       forbidden:
         - "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields"
         - "core/pkg/receiptverify.TestCaseVariantSpellingsOfKnownMembersAreRejected"
@@ -6910,6 +7274,14 @@ controls:
         - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
+        - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+        - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+        - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+        - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
+        - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+        - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+        - "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+        - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
       removal:
         - "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields"
         - "core/pkg/receiptverify.TestCaseVariantSpellingsOfKnownMembersAreRejected"
@@ -6965,6 +7337,15 @@ controls:
         - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
+        - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+        - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
+        - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
+        - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+        - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
+        - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
+        - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+        - "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
+        - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
       bypass:
         - "core/pkg/receiptverify.TestIntegrityDetailIsTrueOfAChain"
         - "core/pkg/receiptverify.TestIntegrityDetailSaysWhatPrevHashCovers"

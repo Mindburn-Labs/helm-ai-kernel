@@ -235,18 +235,55 @@ Whether missing evidence is `FAILED` or `NOT_RUN` follows from what requires it:
     lists it, letter case included, so a pack fails the same way on a file
     system that ignores case. A file read whole is read up to 64 MiB; one
     that is larger fails the check that needed it. A host evidence directory
-    that is refused fails `external_host:evidence_dir`. These reads skip
-    what they cannot read instead of failing on it:
-    `embedded_signature_trust` skips a receipt or attestation file or
-    directory it cannot read, and reads no receipts when the receipts
-    directory is refused (the receipt checks fail that pack), and
-    `host_evidence` skips `host_evidence/`, `11_HOST_EVIDENCE/` or a
-    directory under them that it cannot list. The directory walks of
-    `eu_ai_act_profile`, `host_evidence` and `embedded_signature_trust` do
+    that is refused fails `external_host:evidence_dir`. One read skips what
+    it cannot read instead of failing on it: `host_evidence` skips
+    `host_evidence/`, `11_HOST_EVIDENCE/` or a directory under them that it
+    cannot list. The directory walks of `eu_ai_act_profile` and
+    `host_evidence` do
     not follow a symbolic link: a link whose name ends in a suffix the check
     reads (`.json`, and `.jsonl` or `.ndjson` for host chains) is opened
     through the `os.Root` like a file, and any other link, including one to a
     directory inside or outside the pack, is passed over without being named.
+    The checks that read receipts or attestations fail on a symbolic link to
+    a directory there, and name it.
+  - The receipts of a pack are files at any depth under
+    `02_PROOFGRAPH/receipts/` and `receipts/`; a pack can hold both. Every
+    `.json`, `.jsonl` and `.ndjson` file there is one. So is a file of another
+    name whose content is JSON with a receipt in it: an object with a
+    `receipt_id`, `receipt_version` or `effect_id`, or with the
+    `signature_version` of a receipt. JSON that readers can read differently,
+    such as an object that writes a member twice or has something after it,
+    counts as a receipt file too. Names are compared without letter case.
+    `embedded_signature_trust`, `chain_integrity`, `lamport_monotonicity`,
+    `policy_decision_hashes` and `--require-tee` all read that list.
+  - `embedded_signature_trust` also reads the `.json`, `.jsonl` and `.ndjson`
+    files under `07_ATTESTATIONS/`. It checks the signature an object declares
+    when the object is the whole file. At any depth it checks every signed
+    object with a `receipt_id`, a `receipt_version` or the `signature_version`
+    of a receipt: in an array, in a `"receipts"` bundle, under another member,
+    or inside a genuine signed receipt, whose signature does not cover what is
+    added to it. A file that it cannot read, that is not JSON or that writes a
+    member twice fails the check, because a signature in it would go
+    unchecked; an empty file and a UTF-8 byte order mark do not. It does not
+    look at text inside a JSON string, and it does not verify the signature of
+    a receipt's `organization_runtime_decision_attestation`. The
+    `receipt_signatures` check of `POST /api/v1/evidence/verify` finds signed
+    receipts the same way, and verifies them under the runtime key. It has no
+    witness keys, so it does not verify witness signatures. It fails a bundle
+    with more than 10,000 signed objects that are not a receipt file of their
+    own.
+  - All files under the receipts directories of a pack, whatever they are, and
+    the JSON files under `07_ATTESTATIONS/` may hold 32 MiB and 1,000,000 JSON
+    values together. The four checks named above,
+    `--require-tee`, `evidence correlate-host` and
+    `POST /api/v1/evidence/verify` refuse a pack with more without parsing those
+    files, and name the limit and the size they measured. 10,000 receipts of 1 KB
+    are about 10 MB. JSON values are counted by `{`, `[` and commas, and by
+    lines in a `.jsonl` or `.ndjson` file, so text with many of those counts as
+    more values than it has.
+  - The chain checks need one receipt in each file, and fail a pack that keeps
+    a bundle or an array among its receipts. A receipt stored in both receipts
+    directories counts twice, and a chain stored in both is a forked chain.
   - `roots` and `evidence_pack_seal` read the pack by path through the seal
     code, under its own rules: a symbolic link on the path of `00_INDEX.json`,
     of the seal file or of an indexed file is refused, so is a file there that

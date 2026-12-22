@@ -1982,7 +1982,7 @@ removal_proofs:
   - control: CTL-064
     file: core/pkg/receiptverify/input.go
     find: "\t\tif (r == utf8.RuneError && size == 1) || !strconv.IsPrint(r) {\n"
-    replace: "\t\tif false {\n"
+    replace: "\t\tif false && !strconv.IsPrint(r) {\n"
     tests:
       - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
       - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"

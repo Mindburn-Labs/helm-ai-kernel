@@ -871,6 +871,8 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertEqual((0, 1), self.run_maven_retry(0, refused))
         self.assertEqual((0, 3), self.run_maven_retry(2, refused))
         self.assertEqual((1, 3), self.run_maven_retry(99, refused))
+        prefix = "[ERROR] No plugin found for prefix 'dependency' in the current project"
+        self.assertEqual((0, 3), self.run_maven_retry(2, prefix))
         self.assertEqual((1, 1), self.run_maven_retry(99, "[ERROR] There are test failures."))
 
         job = self.job("maven-sdk")

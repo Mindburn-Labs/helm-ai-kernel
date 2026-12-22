@@ -9,13 +9,13 @@
 # Use it only for goals that upload nothing. Usage: maven_retry.sh <mvn arguments>
 set -euo pipefail
 
-read -r -a waits <<<"${MAVEN_RETRY_WAITS:-30 60 120 240}"
-refused='could not (be resolved|resolve|transfer|find artifact)|failed to read artifact descriptor'
+# With -q, a refusal while Maven looks up a plugin prefix prints only the last form.
+refused='could not (be resolved|resolve|transfer|find artifact)|failed to read artifact descriptor|no plugin found for prefix'
 
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 
-for wait in "${waits[@]}" last; do
+for wait in ${MAVEN_RETRY_WAITS:-30 60 120 240} last; do
   if mvn --batch-mode "$@" 2>&1 | tee "$log"; then
     exit 0
   fi

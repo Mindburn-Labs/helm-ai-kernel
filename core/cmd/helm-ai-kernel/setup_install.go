@@ -192,7 +192,7 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 		fmt.Fprintln(stdout)
 		fmt.Fprintln(stdout, "Leave this terminal open. HELM is starting the local Kernel proof path now.")
 	}
-	quickstartArgs := setupQuickstartArgs(setupQuickstartProfile(opts.Target), filepath.Join(opts.DataDir, "quickstart"), opts.Console, opts.ConsolePort, opts.NoOpen, false, false, false)
+	quickstartArgs := setupQuickstartArgs(setupQuickstartProfile(opts.Target), filepath.Join(opts.DataDir, "quickstart"), false, false, false)
 	quickstartStdout := stdout
 	if opts.JSON {
 		quickstartStdout = stderr
@@ -241,11 +241,7 @@ func setupInstallActions(opts setupOptions) []string {
 		actions = append(actions, action)
 	}
 	if !opts.NoQuickstart {
-		action := "start the local Quickstart proof path"
-		if opts.Console {
-			action += " with the packaged local Console"
-		}
-		actions = append(actions, action)
+		actions = append(actions, "start the local Quickstart proof path")
 	}
 	return actions
 }

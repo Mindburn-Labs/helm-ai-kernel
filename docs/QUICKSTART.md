@@ -74,7 +74,7 @@ output directory or repeat verification.
 
 These are distinct delivery surfaces for the released `v0.13.2` Kernel. The
 Homebrew, binary, container, and chart rows install or retrieve the Kernel;
-MCPB/Console bundles are release artifacts and are not CLI substitutes; SDKs
+the MCPB bundle is a release artifact and not a CLI substitute; SDKs
 are client libraries, not executable Kernel installs.
 
 | Surface | Install or artifact | Verification / boundary |
@@ -83,7 +83,7 @@ are client libraries, not executable Kernel installs.
 | GitHub release binaries | [HELM Kernel v0.13.2 release](https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.2): macOS/Linux `amd64` and `arm64`, Windows `amd64` assets | Download `SHA256SUMS.txt` and the matching per-asset Cosign bundle |
 | GHCR images | `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.13.2` or `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.13.2-slim` | Verify the image signature before use |
 | OCI chart | `helm pull oci://ghcr.io/mindburn-labs/charts/helm-ai-kernel --version 0.13.2` | Verify the chart signature before deployment |
-| MCPB / Console bundles | `helm-ai-kernel.mcpb` and `helm-console-local-sidecar-*` / `helm-ai-kernel-*-console.tar.gz` release assets | Release artifacts only; they do not replace the CLI install |
+| MCPB bundle | `helm-ai-kernel.mcpb` release asset | Release artifact only; it does not replace the CLI install |
 | SDKs | npm `@mindburn/helm-ai-kernel@0.13.2`; PyPI `helm-sdk==0.13.2`; crates `helm-sdk@0.13.2`; Maven `io.github.mindburnlabs:helm-sdk:0.13.2`; Go `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.13.2` | Client libraries only; use the SDK docs for integration, not executable installation |
 
 ## Supported CLI Paths

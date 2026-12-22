@@ -176,26 +176,6 @@ def refresh_public_docs_api_contract() -> bool:
     return True
 
 
-def warn_missing_console_pin(version: str) -> None:
-    """Point at the one per-release declaration this script cannot write.
-
-    The Console source pin names a reviewed Console commit and a provenance
-    tag — a decision, not a derivation — so it cannot be generated here. The
-    release job reads the pin file from the tag commit, which is why a
-    missing row strands the tag; the console-sidecar-pin quality gate fails
-    until the row exists, and this warning says so at the moment the version
-    moves rather than at the first gate run.
-    """
-    pins_path = ROOT / "release" / "console-local-sidecar-pins.json"
-    payload = json.loads(pins_path.read_text(encoding="utf-8"))
-    wanted = f"v{version}"
-    if not any(pin.get("kernel_release_version") == wanted for pin in payload.get("pins", [])):
-        print(
-            f"NOTE: {drift.rel(pins_path)} has no row for {wanted}; add one before tagging —"
-            " the console-sidecar-pin gate fails until it exists, and a tag without it is stranded."
-        )
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("version", help="semver release version, for example 1.2.3")
@@ -250,7 +230,6 @@ def main() -> int:
     # from a red gate.
     if refresh_public_docs_api_contract():
         print("repinned docs/public-docs.manifest.json api_contract hashes")
-    warn_missing_console_pin(version)
     run(["python3", "scripts/release/check_version_drift.py", "--expected-version", version, "local"])
     return 0
 

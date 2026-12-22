@@ -237,7 +237,6 @@ class VersionDriftMonitorTests(unittest.TestCase):
 
         required = {
             "github-release",
-            "github-release-console-local-sidecar",
             "artifacthub-chart",
             "ghcr-image",
             "ghcr-chart",
@@ -333,7 +332,7 @@ class VersionDriftMonitorTests(unittest.TestCase):
             {
                 "published_surfaces": [
                     {
-                        "id": "console-sidecar",
+                        "id": "later-assets",
                         "kind": "github_release_assets",
                         "introduced_in": "0.8.0",
                         "url": "https://example.test/releases/v{version}",

@@ -177,19 +177,19 @@ func TestTenantIsolationProbeDetectsASharedStore(t *testing.T) {
 	}
 }
 
-// The Console's local and desktop kernel modes probe and read
-// /api/v1/boundary/status, a configured-tenant store route. Both launchers send
-// the tenant the Kernel is configured with, so they keep answering:
+// The Console's kernel mode probes and reads /api/v1/boundary/status, a
+// configured-tenant store route. A caller that sends the tenant the Kernel is
+// configured with keeps getting an answer:
 //   - helm-desktop starts the Kernel without HELM_RUNTIME_TENANT_ID ("default")
 //     and the Console with HELM_KERNEL_TENANT=default, principal system-admin;
-//   - `helm-ai-kernel local console` sets HELM_RUNTIME_TENANT_ID to the
-//     quickstart tenant and passes the same tenant to the Console.
+//   - quickstart sets HELM_RUNTIME_TENANT_ID to its own tenant, and a local
+//     caller sends the same one.
 func TestLocalConsoleCallersKeepBoundaryStatus(t *testing.T) {
 	for _, test := range []struct {
 		name, configuredTenant, configuredPrincipal, tenant, principal string
 	}{
 		{name: "desktop", tenant: defaultRuntimeTenantID, principal: "system-admin"},
-		{name: "local console", configuredTenant: "tenant-local", configuredPrincipal: "principal-local", tenant: "tenant-local", principal: "principal-local"},
+		{name: "quickstart", configuredTenant: "tenant-local", configuredPrincipal: "principal-local", tenant: "tenant-local", principal: "principal-local"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			svc, cleanup := newContractRouteTestServices(t)

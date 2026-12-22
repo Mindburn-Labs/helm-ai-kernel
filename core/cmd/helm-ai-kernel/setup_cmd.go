@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
@@ -74,9 +73,6 @@ type setupOptions struct {
 	JSON                bool
 	NoQuickstart        bool
 	Quickstart          bool
-	Console             bool
-	ConsolePort         int
-	NoOpen              bool
 	DataDir             string
 	SigningSeedFile     string
 	PolicyProfile       string
@@ -174,9 +170,6 @@ func runSetupFrontDoorFlags(args []string, stdout, stderr io.Writer) int {
 	yes := fs.Bool("yes", false, "Confirm first-run changes without prompting")
 	dryRun := fs.Bool("dry-run", false, "Preview first-run changes without writing local state")
 	dataDir := fs.String("data-dir", defaultQuickstartDataDir(), "Directory for local first-run state")
-	console := fs.Bool("console", false, "Start the packaged local Console with Quickstart")
-	consolePort := fs.Int("console-port", 3400, "Local Console port (0 chooses an ephemeral port)")
-	noOpen := fs.Bool("no-open", false, "Do not open the local Console in a browser")
 	offline := fs.Bool("offline", false, "Refuse optional network checks during first run")
 	reset := fs.Bool("reset", false, "Replace HELM-owned first-run state")
 	if err := fs.Parse(args); err != nil {
@@ -190,30 +183,19 @@ func runSetupFrontDoorFlags(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	supplied := make(map[string]bool)
-	consolePortSet := false
-	fs.Visit(func(f *flag.Flag) {
-		supplied[f.Name] = true
-		consolePortSet = consolePortSet || f.Name == "console-port"
-	})
+	fs.Visit(func(f *flag.Flag) { supplied[f.Name] = true })
 	if rejectSetupFrontDoorModeFlags(stderr, supplied, *quickstart, *printConfig, *jsonOut) {
 		return 2
 	}
 	if *quickstart {
-		if (*noOpen || consolePortSet) && !*console {
-			fmt.Fprintln(stderr, "setup: --console-port and --no-open require --console")
-			return 2
-		}
 		return runSetupQuickstart(setupQuickstartRequest{
-			Profile:     *profile,
-			Yes:         *yes,
-			DryRun:      *dryRun,
-			JSON:        *jsonOut,
-			DataDir:     *dataDir,
-			Console:     *console,
-			ConsolePort: *consolePort,
-			NoOpen:      *noOpen,
-			Offline:     *offline,
-			Reset:       *reset,
+			Profile: *profile,
+			Yes:     *yes,
+			DryRun:  *dryRun,
+			JSON:    *jsonOut,
+			DataDir: *dataDir,
+			Offline: *offline,
+			Reset:   *reset,
 		}, stdout, stderr)
 	}
 	if *jsonOut {
@@ -234,7 +216,7 @@ func runSetupFrontDoorFlags(args []string, stdout, stderr io.Writer) int {
 // ignored by a different front-door mode. supplied is built with FlagSet.Visit
 // so default values do not become errors merely because they exist.
 func rejectSetupFrontDoorModeFlags(stderr io.Writer, supplied map[string]bool, quickstart, printConfig, jsonOut bool) bool {
-	quickstartOnly := []string{"profile", "yes", "dry-run", "data-dir", "console", "console-port", "no-open", "offline", "reset"}
+	quickstartOnly := []string{"profile", "yes", "dry-run", "data-dir", "offline", "reset"}
 	if quickstart {
 		return rejectSetupFrontDoorFlags(stderr, supplied, "--quickstart", "client", "print-config")
 	}
@@ -275,16 +257,13 @@ func rejectSetupFrontDoorFlags(stderr io.Writer, supplied map[string]bool, mode 
 }
 
 type setupQuickstartRequest struct {
-	Profile     string
-	Yes         bool
-	DryRun      bool
-	JSON        bool
-	DataDir     string
-	Console     bool
-	ConsolePort int
-	NoOpen      bool
-	Offline     bool
-	Reset       bool
+	Profile string
+	Yes     bool
+	DryRun  bool
+	JSON    bool
+	DataDir string
+	Offline bool
+	Reset   bool
 }
 
 // runSetupQuickstart keeps the first-run alias behind setup's explicit
@@ -292,16 +271,9 @@ type setupQuickstartRequest struct {
 // Quickstart remains the single owner of local-state preparation and reset
 // validation.
 func runSetupQuickstart(request setupQuickstartRequest, stdout, stderr io.Writer) int {
-	if request.NoOpen && !request.Console {
-		fmt.Fprintln(stderr, "setup: --no-open requires --console")
-		return 2
-	}
 	args := setupQuickstartArgs(
 		normalizeSetupQuickstartProfile(request.Profile),
 		request.DataDir,
-		request.Console,
-		request.ConsolePort,
-		request.NoOpen,
 		request.Offline,
 		request.Reset,
 		request.Yes,
@@ -345,14 +317,8 @@ func normalizeSetupQuickstartProfile(profile string) string {
 	return strings.ToLower(strings.TrimSpace(profile))
 }
 
-func setupQuickstartArgs(profile, dataDir string, console bool, consolePort int, noOpen, offline, reset, yes bool) []string {
+func setupQuickstartArgs(profile, dataDir string, offline, reset, yes bool) []string {
 	args := []string{"--profile", profile, "--data-dir", dataDir}
-	if console {
-		args = append(args, "--console", "--console-port", strconv.Itoa(consolePort))
-		if noOpen {
-			args = append(args, "--no-open")
-		}
-	}
 	if offline {
 		args = append(args, "--offline")
 	}
@@ -370,9 +336,6 @@ func setupQuickstartRerunCommand(request setupQuickstartRequest) string {
 	args = append(args, setupQuickstartArgs(
 		normalizeSetupQuickstartProfile(request.Profile),
 		request.DataDir,
-		request.Console,
-		request.ConsolePort,
-		request.NoOpen,
 		request.Offline,
 		request.Reset,
 		true,
@@ -437,7 +400,6 @@ func printSetupFrontDoorUsage(w io.Writer) {
 	fmt.Fprintln(w, "Quickstart options:")
 	fmt.Fprintln(w, "  --profile claude|codex|mcp|openai-compatible  First-run profile (default mcp)")
 	fmt.Fprintln(w, "  --data-dir DIR                                Local first-run state directory")
-	fmt.Fprintln(w, "  --console [--console-port PORT] [--no-open]  Start the verified local Policies and Receipts Console")
 	fmt.Fprintln(w, "  --offline | --reset | --dry-run | --json     Constrain, reset, preview, or automate the first run")
 	fmt.Fprintln(w, "  --yes                                         Apply the first run; otherwise HELM previews and exits")
 	fmt.Fprintln(w, "")
@@ -457,7 +419,6 @@ func printSetupInstallUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --data-dir DIR                                HELM local state directory")
 	fmt.Fprintln(w, "  --dry-run | --json | --yes                    Preview, automate output, or approve installation")
 	fmt.Fprintln(w, "  --no-quickstart | --quickstart                Keep setup headless (default) or start the proof path")
-	fmt.Fprintln(w, "  --console [--console-port PORT] [--no-open]   Start the verified local Policies and Receipts Console with Quickstart")
 	fmt.Fprintln(w, "  --signing-seed-file FILE | --policy-profile FILE  Supply explicit local signing or policy material")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Safety: --dry-run writes nothing. Interactive terminals require typing APPROVE; pipes and --json require --yes.")
@@ -501,9 +462,6 @@ func parseSetupInstallArgs(args []string, stderr io.Writer) (setupOptions, int) 
 	formatFlag := ui.RegisterFormat(fs, ui.FormatText)
 	fs.BoolVar(&opts.NoQuickstart, "no-quickstart", opts.NoQuickstart, "Install without starting the blocking Quickstart server")
 	fs.BoolVar(&opts.Quickstart, "quickstart", false, "Start the blocking Quickstart server after setup")
-	fs.BoolVar(&opts.Console, "console", false, "Start the packaged local Console with Quickstart")
-	fs.IntVar(&opts.ConsolePort, "console-port", 3400, "Local Console port (0 chooses an ephemeral port)")
-	fs.BoolVar(&opts.NoOpen, "no-open", false, "Do not open the local Console in a browser")
 	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for HELM local state")
 	fs.StringVar(&opts.SigningSeedFile, "signing-seed-file", "", "Path to 0600 file containing a 32-byte Ed25519 seed as hex")
 	fs.StringVar(&opts.PolicyProfile, "policy-profile", "", "Policy profile JSON path for installed pre-tool hooks")
@@ -511,29 +469,13 @@ func parseSetupInstallArgs(args []string, stderr io.Writer) (setupOptions, int) 
 		return opts, 2
 	}
 	opts.JSON = opts.JSON || formatFlag.IsJSON()
-	consolePortSet := false
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "workspace" {
 			opts.WorkspaceSet = true
 		}
-		if f.Name == "console-port" {
-			consolePortSet = true
-		}
 	})
 	if opts.Quickstart {
 		opts.NoQuickstart = false
-	}
-	if opts.NoOpen && !opts.Console {
-		fmt.Fprintln(stderr, "setup: --no-open requires --console")
-		return opts, 2
-	}
-	if consolePortSet && !opts.Console {
-		fmt.Fprintln(stderr, "setup: --console-port requires --console")
-		return opts, 2
-	}
-	if opts.Console && opts.NoQuickstart {
-		fmt.Fprintln(stderr, "setup: --console requires --quickstart")
-		return opts, 2
 	}
 	opts.Target = args[0]
 	return normalizeSetupOptions(opts, stderr)

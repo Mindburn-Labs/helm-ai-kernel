@@ -1,3 +1,5 @@
+// quantum_posture: one test signs an external decision receipt with a fixed
+// classical Ed25519 key; it adds no post-quantum assurance.
 package main
 
 import (

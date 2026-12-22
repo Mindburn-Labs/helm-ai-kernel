@@ -257,7 +257,8 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	// Write auditor JSON report to file if requested
 	if jsonOutFile != "" {
 		data, _ := json.MarshalIndent(report, "", "  ")
-		if writeErr := os.WriteFile(jsonOutFile, safejson.Escape(data), 0644); writeErr != nil {
+		data = safejson.Escape(data)
+		if writeErr := os.WriteFile(jsonOutFile, data, 0644); writeErr != nil {
 			writeText(stderr, "Error: cannot write audit report: %s\n", writeErr)
 			return 2
 		}

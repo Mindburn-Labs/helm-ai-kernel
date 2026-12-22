@@ -2027,8 +2027,8 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/verify_cmd.go
-    find: "os.WriteFile(jsonOutFile, safejson.Escape(data), 0644)"
-    replace: "os.WriteFile(jsonOutFile, append(safejson.Escape(nil), data...), 0644)"
+    find: "\t\tdata = safejson.Escape(data)\n"
+    replace: "\t\tdata = append(safejson.Escape(nil), data...)\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
   - control: CTL-064

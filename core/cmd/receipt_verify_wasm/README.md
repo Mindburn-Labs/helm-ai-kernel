@@ -47,9 +47,12 @@ re-serialize untrusted JSON before handing it to the verifier: that can erase
 duplicate members or invalid number spellings.
 
 Member names are matched exactly, the way `JSON.parse` matches them. A
-document in which a receipt, bundle, permit or binding member is spelled in
-another letter case (`"Verdict"` for `verdict`) is `FAILED` with an error that
-names the letter case. Without that rule a document could carry
+document in which a receipt, bundle or permit member is spelled in another
+letter case (`"Verdict"` for `verdict`) is `FAILED` with an error. The error names
+the letter case, except when `receipts` itself is spelled so: then it says that
+the input holds no receipt. A binding document with one of its own members
+spelled so is `FAILED` through its `binding` check, and `verification.errors` is
+absent. Without that rule a document could carry
 `"verdict":"ALLOW"` for the host and `"Verdict":"DENY"`, the signed value, for
 the verifier. Keys of `metadata`, `public_key_set`, `subject` and other
 free-form values are compared exactly, as `JSON.parse` compares them.

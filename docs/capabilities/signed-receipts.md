@@ -55,8 +55,11 @@ helm-ai-kernel verify receipt \
 
 A public key embedded in the receipt is not enough, and a receipt without one
 is not altered for that reason. Integrity is the signature over the receipt's
-13 signed members: the report names them as `signed_members` and the file's
-other members as `unsigned_members`, which no signature covers.
+13 signed members: the report names them as `signed_members` and the receipt's
+other members, except `signature`, as `unsigned_members`, which that signature
+does not cover. In an unbroken chain, the next receipt's signed `prev_hash` pins
+most of them:
+[Verification](../VERIFICATION.md#inspect-local-receipts) says which.
 `workstation verify-decision` is the hook `wpd_` path. Do not use
 `--allow-self-attested` as this path. Hop fixtures are labeled DENY / no
 permit.

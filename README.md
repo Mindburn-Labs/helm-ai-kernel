@@ -125,8 +125,8 @@ bin/helm-ai-kernel setup claude-code --yes
 ```
 
 The [Quickstart delivery matrix](docs/QUICKSTART.md#delivery-surfaces) lists
-the released binaries, container images, OCI chart, release-only MCPB and
-Console bundles, and SDK package surfaces. SDKs are client libraries, not
+the released binaries, container images, OCI chart, release-only MCPB
+bundle, and SDK package surfaces. SDKs are client libraries, not
 Kernel executable installs.
 
 ## Project

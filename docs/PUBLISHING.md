@@ -45,9 +45,8 @@ tag exists, whether the next release would pass `release.yml`. It picks the
 version the tag would carry: `VERSION` when it is ahead of the latest `v*`
 tag, otherwise the smallest bump the contract gates accept (a break needs a
 major bump, or a minor bump while the version is `0.y.z`). It then checks the
-contract gates against the last tag, the `contracts-catalog` spec blob, the
-Console sidecar pin row and its annotated `helm-console-sidecar-v<version>`
-tag, version lockstep, the npm, PyPI and crates.io packages, the production
+contract gates against the last tag, the `contracts-catalog` spec blob, version
+lockstep, the npm, PyPI and crates.io packages, the production
 chart render and its key pairs, the deployment environments, and every
 repository secret and variable `release.yml` reads.
 
@@ -123,9 +122,6 @@ The release workflow attaches these assets:
 - `release.high_risk.v3.toml`
 - `sample-policy-material.tar`
 - `helm-ai-kernel.mcpb`
-- `helm-console-local-sidecar-*`
-- `helm-ai-kernel-*-console.tar.gz`
-- `CONSOLE-SHA256SUMS.txt`
 - `helm-ai-kernel.rb`
 - `v0.13.2.json`
 - matching `*.cosign.bundle` files for every primary asset
@@ -151,9 +147,7 @@ checked by size and executable header. See
 [LLM audit receipts](use-cases/llm-audit-receipts.md) for the command a user runs.
 
 `sample-policy-material.tar` includes the sample policy and its referenced EU
-AI Act high-risk reference pack. The local Console sidecars and standalone
-browser UI layouts are Kernel release assets; the Homebrew formula does not
-install them.
+AI Act high-risk reference pack.
 The retained release workflow attaches a `helm-ai-kernel.rb` formula asset for version `0.13.2`
 and publishes the same version to `Mindburn-Labs/homebrew-tap`;
 `version-status.json` must include a passing `homebrew-tap` surface before

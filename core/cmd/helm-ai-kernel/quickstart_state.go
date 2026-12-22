@@ -26,8 +26,6 @@ type quickstartPrepared struct {
 	PlannedActions             []string
 	Runtime                    *quickstartRuntime
 	LocalSessionCredentialPath string
-	ConsoleBundle              localConsoleBundle
-	Console                    bool
 }
 
 func planQuickstart(opts quickstartOptions) (quickstartPrepared, error) {
@@ -45,18 +43,13 @@ func planQuickstart(opts quickstartOptions) (quickstartPrepared, error) {
 	if opts.Reset {
 		plannedActions = append([]string{"reset HELM-owned quickstart state"}, plannedActions...)
 	}
-	prepared := quickstartPrepared{
+	return quickstartPrepared{
 		DataDir:        dataDir,
 		KernelURL:      localKernelOrigin(opts.Addr, opts.Port),
 		PolicyPath:     filepath.Join(dataDir, "quickstart", "oss_local_first_run.toml"),
 		Profile:        strings.ToLower(opts.Profile),
 		PlannedActions: plannedActions,
-		Console:        opts.Console,
-	}
-	if opts.Console {
-		prepared.PlannedActions = append(prepared.PlannedActions, "start the packaged local Console sidecar (requires a Console-including packaged layout)")
-	}
-	return prepared, nil
+	}, nil
 }
 
 func prepareQuickstart(opts quickstartOptions) (quickstartPrepared, error) {
@@ -98,14 +91,9 @@ func prepareQuickstart(opts quickstartOptions) (quickstartPrepared, error) {
 	if err != nil {
 		return quickstartPrepared{}, fmt.Errorf("generate local session: %w", err)
 	}
-	credentialPath := ""
-	if opts.Console {
-		runtime.BootstrapToken = ""
-	} else {
-		credentialPath, err = writeQuickstartSessionCredential(opts.DataDir, prepared.KernelURL, runtime)
-		if err != nil {
-			return quickstartPrepared{}, err
-		}
+	credentialPath, err := writeQuickstartSessionCredential(opts.DataDir, prepared.KernelURL, runtime)
+	if err != nil {
+		return quickstartPrepared{}, err
 	}
 	prepared.PolicyPath = policyPath
 	prepared.Runtime = runtime
@@ -113,11 +101,10 @@ func prepareQuickstart(opts quickstartOptions) (quickstartPrepared, error) {
 	return prepared, nil
 }
 
-// preflightQuickstartReset performs the non-mutating data-directory and
-// packaged Console validation shared by real initialization and dry-run
-// previews. It also keeps the prepared paths canonical after symlink
-// resolution. Non-reset previews must validate an existing target before
-// claiming that their plan can be applied.
+// preflightQuickstartReset performs the non-mutating data-directory validation
+// shared by real initialization and dry-run previews. It also keeps the
+// prepared paths canonical after symlink resolution. Non-reset previews must
+// validate an existing target before claiming that their plan can be applied.
 func preflightQuickstartReset(opts quickstartOptions, prepared quickstartPrepared) (quickstartOptions, quickstartPrepared, error) {
 	opts.DataDir = prepared.DataDir
 	if !opts.Reset {
@@ -134,13 +121,6 @@ func preflightQuickstartReset(opts quickstartOptions, prepared quickstartPrepare
 		opts.DataDir = resetTarget
 		prepared.DataDir = resetTarget
 		prepared.PolicyPath = filepath.Join(resetTarget, "quickstart", "oss_local_first_run.toml")
-	}
-	if opts.Console {
-		bundle, err := discoverLocalConsoleBundle()
-		if err != nil {
-			return opts, prepared, err
-		}
-		prepared.ConsoleBundle = bundle
 	}
 	return opts, prepared, nil
 }

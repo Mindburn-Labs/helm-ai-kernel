@@ -24,7 +24,6 @@ Do not use HELM AI Kernel diagrams to describe commercial products, hosted servi
 ## Diagram Rules
 
 - Use `ALLOW`, `DENY`, and `ESCALATE` for current runtime decisions.
-- Use `Console` for the self-hostable OSS UI.
 - Use `EvidencePack` and `ProofGraph` for canonical evidence terms.
 - Show MCP quarantine as fail-closed before tool dispatch.
 - Mark any non-implemented idea as roadmap outside current-state docs.

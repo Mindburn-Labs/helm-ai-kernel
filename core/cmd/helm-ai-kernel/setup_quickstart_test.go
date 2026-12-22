@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func TestSetupQuickstartFrontDoorPreviewsBeforeYesAndForwardsConsole(t *testing.T) {
+func TestSetupQuickstartFrontDoorPreviewsBeforeYesAndForwardsFlags(t *testing.T) {
 	original := setupRunFirstRun
 	t.Cleanup(func() { setupRunFirstRun = original })
 	var calls [][]string
@@ -23,12 +23,12 @@ func TestSetupQuickstartFrontDoorPreviewsBeforeYesAndForwardsConsole(t *testing.
 	}
 
 	dataDir := t.TempDir()
-	base := []string{"helm-ai-kernel", "setup", "--quickstart", "--profile", "codex", "--data-dir", dataDir, "--console", "--console-port", "0", "--no-open"}
+	base := []string{"helm-ai-kernel", "setup", "--quickstart", "--profile", "codex", "--data-dir", dataDir, "--offline"}
 	var stdout, stderr bytes.Buffer
 	if code := Run(base, &stdout, &stderr); code != 2 {
 		t.Fatalf("unconfirmed quickstart exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
-	wantPreview := []string{"--profile", "codex", "--data-dir", dataDir, "--console", "--console-port", "0", "--no-open", "--dry-run"}
+	wantPreview := []string{"--profile", "codex", "--data-dir", dataDir, "--offline", "--dry-run"}
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0], wantPreview) {
 		t.Fatalf("preview calls=%#v, want %#v", calls, wantPreview)
 	}
@@ -42,7 +42,7 @@ func TestSetupQuickstartFrontDoorPreviewsBeforeYesAndForwardsConsole(t *testing.
 	if code := Run(append(base, "--yes", "--json"), &stdout, &stderr); code != 0 {
 		t.Fatalf("confirmed quickstart exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
-	wantStart := []string{"--profile", "codex", "--data-dir", dataDir, "--console", "--console-port", "0", "--no-open", "--yes", "--json"}
+	wantStart := []string{"--profile", "codex", "--data-dir", dataDir, "--offline", "--yes", "--json"}
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0], wantStart) {
 		t.Fatalf("start calls=%#v, want %#v", calls, wantStart)
 	}
@@ -60,7 +60,7 @@ func TestSetupQuickstartResetPreviewIsAuthorizedAndRerunPreservesOptions(t *test
 	dataDir := filepath.Join(t.TempDir(), "helm state")
 	args := []string{
 		"helm-ai-kernel", "setup", "--quickstart", "--profile", "claude-code", "--data-dir", dataDir,
-		"--console", "--console-port", "0", "--no-open", "--offline", "--reset", "--json",
+		"--offline", "--reset", "--json",
 	}
 	var stdout, stderr bytes.Buffer
 	if code := Run(args, &stdout, &stderr); code != 2 {
@@ -68,12 +68,12 @@ func TestSetupQuickstartResetPreviewIsAuthorizedAndRerunPreservesOptions(t *test
 	}
 	wantPreview := []string{
 		"--profile", "claude", "--data-dir", dataDir,
-		"--console", "--console-port", "0", "--no-open", "--offline", "--reset", "--yes", "--dry-run",
+		"--offline", "--reset", "--yes", "--dry-run",
 	}
 	if len(calls) != 1 || !reflect.DeepEqual(calls[0], wantPreview) {
 		t.Fatalf("reset preview calls=%#v, want %#v", calls, wantPreview)
 	}
-	wantRerun := "helm-ai-kernel setup --quickstart --profile 'claude' --data-dir " + shellQuote(dataDir) + " --console --console-port '0' --no-open --offline --reset --yes --json"
+	wantRerun := "helm-ai-kernel setup --quickstart --profile 'claude' --data-dir " + shellQuote(dataDir) + " --offline --reset --yes --json"
 	if !strings.Contains(stderr.String(), wantRerun) {
 		t.Fatalf("rerun guidance=%q, want command %q", stderr.String(), wantRerun)
 	}
@@ -164,7 +164,7 @@ func TestQuickstartPreviewPreflightsExistingDirectoryAcrossEntryPoints(t *testin
 	}
 }
 
-func TestSetupInstallQuickstartForwardsConsoleIntent(t *testing.T) {
+func TestSetupInstallQuickstartForwardsProfileAndDataDir(t *testing.T) {
 	tmp := t.TempDir()
 	workspace := filepath.Join(tmp, "workspace")
 	if err := os.MkdirAll(workspace, 0o750); err != nil {
@@ -175,14 +175,13 @@ func TestSetupInstallQuickstartForwardsConsoleIntent(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Run([]string{
 		"helm-ai-kernel", "setup", "codex", "--scope", "project", "--workspace", workspace,
-		"--yes", "--quickstart", "--console", "--console-port", "0", "--no-open", "--json", "--data-dir", dataDir,
+		"--yes", "--quickstart", "--json", "--data-dir", dataDir,
 	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("setup exit=%d stdout=%s stderr=%s", code, stdout.String(), stderr.String())
 	}
 	want := []string{
 		"--profile", "codex", "--data-dir", filepath.Join(dataDir, "quickstart"),
-		"--console", "--console-port", "0", "--no-open",
 	}
 	if !reflect.DeepEqual(state.quickstartArgs, want) {
 		t.Fatalf("quickstart args=%#v, want %#v", state.quickstartArgs, want)

@@ -40,8 +40,8 @@ func printFrontDoor(out io.Writer) {
 	renderer.WriteTimeline("Your first governed-agent run", []ui.Step{
 		{
 			Status: ui.StatusWait,
-			Title:  "Launch local Kernel and browser Console",
-			Detail: "helm-ai-kernel quickstart --console (requires a Console-including package; it stays loopback-only).",
+			Title:  "Start the local Kernel",
+			Detail: "helm-ai-kernel quickstart. It listens on this computer only.",
 		},
 		{
 			Status: ui.StatusWait,

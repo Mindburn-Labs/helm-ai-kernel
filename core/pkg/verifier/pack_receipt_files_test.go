@@ -216,6 +216,40 @@ func TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust(t *testing.T) {
 	}
 }
 
+// TestReceiptThatIsNotUTF8FailsItsPack: receiptverify refuses a document that
+// is not UTF-8. The signature check must count such a receipt as one that did
+// not verify, not skip it as a file that is not a receipt.
+func TestReceiptThatIsNotUTF8FailsItsPack(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyHex := hex.EncodeToString(pub)
+	t.Setenv("HELM_EVIDENCE_TRUSTED_PUBLIC_KEY_HEX", keyHex)
+	t.Setenv("HELM_ALLOW_SELF_ATTESTED_EVIDENCE", "")
+
+	genuine := teamPackReceipt(t, priv, keyHex, "r1", 1, "", "DENY")
+	withNote := func(note string) []byte {
+		return append(append([]byte(nil), genuine[:len(genuine)-1]...), `,"metadata":{"note":"`+note+`"}}`...)
+	}
+	if report := verifyTeamPack(t, map[string][]byte{"r1.json": withNote("заметка")}); !report.Verified {
+		t.Fatalf("a receipt with an unsigned note does not verify; the case proves nothing: %+v", report.Checks)
+	}
+	report := verifyTeamPack(t, map[string][]byte{"r1.json": withNote("a\xff\x9b2J")})
+	if report.Verified {
+		t.Fatalf("a pack verified with a receipt that is not UTF-8: %+v", report.Checks)
+	}
+	if check := packCheck(t, report, "embedded_signature_trust"); check.Pass || !strings.HasPrefix(check.Reason, "1/1 embedded receipt") {
+		t.Errorf("embedded_signature_trust must count the receipt as one that did not verify, got %+v", check)
+	}
+
+	// A receipt that is neither signed nor chained is no reason to skip it.
+	report = verifyTeamPack(t, map[string][]byte{"r1.json": genuine, "r2.json": []byte("{\"receipt_id\":\"r2\",\"tool_name\":\"a\xff\"}")})
+	if check := packCheck(t, report, "chain_integrity"); report.Verified || check.Pass || !strings.Contains(check.Reason, "r2.json") || !strings.Contains(check.Reason, "UTF-8") {
+		t.Errorf("chain_integrity must fail the pack and name the unsigned receipt that is not UTF-8, got %+v", check)
+	}
+}
+
 // teamPackReceipt is a receipt.v5 receipt as the runtime signs it, signed by
 // priv over its 13 signed members.
 func teamPackReceipt(t *testing.T, priv ed25519.PrivateKey, keyHex, id string, lamport uint64, prev, verdict string) []byte {

@@ -150,7 +150,7 @@ func TestCompletionScriptsAreDeterministicAndSideEffectFree(t *testing.T) {
 				"codex",
 				"status",
 				"quickstart",
-				"--console",
+				"--offline",
 				"receipts",
 				"tail",
 				"--agent",
@@ -297,7 +297,7 @@ func TestNestedHelpReachesLeafFlagSets(t *testing.T) {
 		{"setup install", []string{"setup", "codex", "--help"}, "--scope user|project", "Choose a local agent profile"},
 		{"setup status", []string{"setup", "status", "codex", "--help"}, "Usage: helm-ai-kernel setup status", "Choose a local agent profile"},
 		{"setup remove", []string{"setup", "remove", "codex", "--help"}, "--yes", "Choose a local agent profile"},
-		{"setup quickstart", []string{"setup", "--quickstart", "--help"}, "--console", "Choose a local agent profile"},
+		{"setup quickstart", []string{"setup", "--quickstart", "--help"}, "--offline", "Choose a local agent profile"},
 		{"setup support matrix", []string{"setup", "--json", "--help"}, "--json", "Choose a local agent profile"},
 		{"setup print config", []string{"setup", "--client", "cursor", "--print-config", "--help"}, "--print-config", "Choose a local agent profile"},
 	} {

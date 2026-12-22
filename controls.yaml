@@ -442,12 +442,19 @@ removal_proofs:
     tests:
       - "core/cmd/helm-ai-kernel.TestLocalMCPRuntimeFailsClosedWithoutPolicyGraph"
   - control: CTL-012
-    file: core/cmd/helm-ai-kernel/verify_receipt_cmd.go
-    find: "\tintegrityValid := receiptEmbeddedIntegrityValid(&receipt)\n"
-    replace: "\tintegrityValid := receiptEmbeddedIntegrityValid(&receipt)\n\tintegrityValid = true\n"
+    file: core/cmd/helm-ai-kernel/verify_receipt_report.go
+    find: "\t\treturn receiptIntegrityInvalid\n"
+    replace: "\t\treturn receiptIntegrityValid\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict"
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
+      - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
+  - control: CTL-012
+    file: core/cmd/helm-ai-kernel/verify_receipt_report.go
+    find: "\tcase receiptCheckStatus(verification, receiptverify.CheckClosure) == receiptverify.StatusFail:\n\t\treturn receiptBrokenChain\n\tcase !verification.Valid:\n\t\treturn receiptUnverified\n"
+    replace: ""
+    tests:
+      - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
   - control: CTL-013
     file: core/pkg/api/middleware.go
     find: "\t\tlimiter := rl.getVisitor(ip)\n\t\tif !limiter.Allow() {\n"
@@ -1966,6 +1973,79 @@ removal_proofs:
       - "core/pkg/receiptverify.TestDeepNestingIsRefusedBeforeItIsWalked"
       - "core/cmd/receipt_verify.TestDeeplyNestedFileIsRefusedWithoutBeingWalked"
   - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "\t\tif !plainMemberName(step.member) {\n"
+    replace: "\t\tif false && !plainMemberName(step.member) {\n"
+    tests:
+      - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+      - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "\t\treturn strconv.Quote(token)\n"
+    replace: "\t\treturn token\n"
+    tests:
+      - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+      - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/pkg/receiptverify/input.go
+    find: "\t\tif (r == utf8.RuneError && size == 1) || !strconv.IsPrint(r) {\n"
+    replace: "\t\tif false && !strconv.IsPrint(r) {\n"
+    tests:
+      - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+      - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/pkg/receiptverify/input.go
+    find: "\ttrimmed := bytes.Trim(raw, jsonWhitespace)\n"
+    replace: "\ttrimmed := bytes.TrimSpace(raw)\n"
+    tests:
+      - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
+  - control: CTL-064
+    file: core/pkg/receiptverify/json.go
+    find: "\traw = bytes.Trim(raw, jsonWhitespace)\n"
+    replace: "\traw = bytes.TrimSpace(raw)\n"
+    tests:
+      - "core/pkg/receiptverify.TestTrustRootAllowsOnlyJSONWhitespaceAroundIt"
+  - control: CTL-064
+    file: core/pkg/receiptverify/receiptverify.go
+    find: "\tif !utf8.Valid(raw) {\n"
+    replace: "\tif false && !utf8.Valid(raw) {\n"
+    tests:
+      - "core/pkg/receiptverify.TestOnlyUTF8IsRead"
+      - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+      - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_chains.go
+    find: "\t\tif !utf8.Valid(data) || json.Unmarshal(data, &raw) != nil {\n"
+    replace: "\t\tif (false && !utf8.Valid(data)) || json.Unmarshal(data, &raw) != nil {\n"
+    tests:
+      - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+  - control: CTL-064
+    file: core/internal/cli/ui/ui.go
+    find: "\treturn string(safejson.Escape(data))\n"
+    replace: "\treturn string(data)\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/verify_cmd.go
+    find: "\t\tdata = safejson.Escape(data)\n"
+    replace: "\t\tdata = append(safejson.Escape(nil), data...)\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/host_evidence_cmd.go
+    find: "\t\twriteText(stderr, \"Error: correlate host evidence: %s\\n\", err)\n"
+    replace: "\t\tfmt.Fprintf(stderr, \"Error: correlate host evidence: %s\\n\", err)\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
+  - control: CTL-064
+    file: core/internal/cli/safejson/safejson.go
+    find: "\treturn r == utf8.RuneError || (r >= 0x7f && !unicode.IsPrint(r))\n"
+    replace: "\treturn false && (r == utf8.RuneError || (r >= 0x7f && !unicode.IsPrint(r)))\n"
+    tests:
+      - "core/cmd/receipt_verify.TestJSONVerdictCannotWriteTheTerminal"
+      - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+      - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
+  - control: CTL-064
     file: core/pkg/receiptverify/gateway.go
     find: "\tif err := validateJSON(raw, reflect.TypeOf(head)); err != nil {\n"
     replace: "\tif err := ValidateJSONStructure(raw); err != nil {\n"
@@ -2060,13 +2140,13 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/verify_receipt_cmd.go
-    find: "\tparsed, err := receiptverify.ParseReceipt(raw)\n"
-    replace: "\tparsed := new(contracts.Receipt)\n\tif _, err = receiptverify.ParseReceiptDocument(raw); err == nil {\n\t\terr = json.Unmarshal(raw, parsed)\n\t}\n"
+    find: "\tbundle, err := receiptverify.ParseBundle(raw)\n"
+    replace: "\tbundle := receiptverify.Bundle{Receipts: []*contracts.Receipt{new(contracts.Receipt)}}\n\tif _, err = receiptverify.ParseReceiptDocument(raw); err == nil {\n\t\terr = json.Unmarshal(raw, bundle.Receipts[0])\n\t}\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesAVersionMemberInAnotherLetterCase"
   - control: CTL-064
-    file: core/cmd/helm-ai-kernel/verify_receipt_cmd.go
-    find: "\t\t\"unsigned_members\":  unsignedMembers,\n"
+    file: core/cmd/helm-ai-kernel/verify_receipt_report.go
+    find: "\t\t\t\"unsigned_members\": r.file.unsigned[i],\n"
     replace: ""
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLISaysWhatTheSignatureCovers"
@@ -2128,8 +2208,8 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestDemoVerifyReadsTheReceiptAsItsReaderDoes"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/verify_receipt_cmd.go
-    find: "\tcovered := map[string]bool{\"signature\": true}\n"
-    replace: "\tcovered := map[string]bool{}\n"
+    find: "\tcovered := append([]string{\"signature\"}, signed...)\n"
+    replace: "\tcovered := signed\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLISaysWhatTheSignatureCovers"
   - control: CTL-064
@@ -3785,7 +3865,9 @@ controls:
     claim: >-
       Every governed decision is persisted with a signed receipt, and a receipt
       whose verdict or signature was altered fails `helm-ai-kernel verify
-      receipt`.
+      receipt`, as does a file of several receipts with one missing between two
+      others, repeated or out of order. Receipts left out before the first or
+      after the last are not detected.
     status: enforced
     entry_points:
       - "core/cmd/helm-ai-kernel.persistDecisionReceiptForTenantWithProvenance"
@@ -3802,14 +3884,20 @@ controls:
     tests:
       allowed:
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITrustedCopiedFile"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIAdmitsAReceiptWithoutItsOwnKey"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIAcceptsAChain"
         - "core/cmd/helm-ai-kernel.TestPersistDecisionReceiptSignsAndStoresReceipt"
       forbidden:
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict"
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIWrongTrustedKey"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedChain"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
       removal:
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedVerdict"
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLITamperedSignature"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIRefusesABrokenChain"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIOwnKeyMismatchIsTampered"
       bypass:
         - "core/pkg/receiptverify.TestSelfAttestedKeyIsRefusedByDefault"
         - "core/cmd/helm-ai-kernel.TestPersistDecisionReceiptBlocksWhenTransparencyAppendFailsFailClosed"
@@ -6688,8 +6776,18 @@ controls:
       variant of one of them included. Keys of maps and free-form values are
       compared exactly, and one name written twice is refused everywhere. In
       the bundle form a receipt member beside "receipts" is refused, so a
-      reader cannot take a top-level verdict for a checked receipt's. A
-      document nested deeper than 64 levels is refused before it is walked;
+      reader cannot take a top-level verdict for a checked receipt's. Only
+      JSON whitespace is allowed around a receipt document and around the
+      trust root of VerifyJSON. The parser refuses a document that is not
+      UTF-8, and chain_integrity and lamport_monotonicity fail a pack when a
+      receipt file they read is not UTF-8. A refusal of the parser quotes the
+      member names and string values it takes from the document and escapes
+      what does not print, so a refused file cannot write control characters
+      to the terminal through it. The JSON output of receipt_verify, of
+      helm-ai-kernel verify in each of its forms, of evidence inspect, diff
+      and correlate-host, and of replay writes the characters above ASCII that
+      do not print, and DEL, as JSON escapes.
+      A document nested deeper than 64 levels is refused before it is walked;
       the signature check of the EvidencePack verifier
       (embedded_signature_trust) fails for a file under receipts/ or
       07_ATTESTATIONS/ that it refuses for that depth, and its reason counts
@@ -6716,7 +6814,8 @@ controls:
       counts legacy_receipts, names every preimage in preimage_versions, and
       its identity check says a legacy signature does not cover verdict,
       tool_name or timestamp. The integrity check of receiptverify compares
-      nothing and reports not_applicable, never a pass. key_id in a result is
+      nothing and reports not_applicable, never a pass, and for a chain it says
+      what a signed prev_hash covers of the receipt before it. key_id in a result is
       marked as the receipt's unsigned claim, and verify receipt lists the
       members its signature covers and the members it does not.
     status: enforced
@@ -6739,6 +6838,9 @@ controls:
       - "core/cmd/helm-ai-kernel.readDemoReceiptRequest"
       - "core/pkg/receiptverify.ValidateRequestBodyStructure"
       - "core/cmd/helm-ai-kernel.loadHELMReceipts"
+      - "core/internal/cli/ui.WriteJSON"
+      - "core/internal/cli/ui.FormatErrorJSON"
+      - "core/internal/cli/safejson.Escape"
     config:
       - "receipt_verify --allow-legacy-v4 (receiptverify.Options.AllowLegacyV4); helm-ai-kernel verify --allow-legacy-v4-receipts (verifier.VerifyOptions.AllowLegacyV4Receipts); and, for Go callers of core/pkg/crypto, AllowLegacyReceiptPreimages. None has an environment variable, and all default to refusing."
     protected_operations:
@@ -6796,6 +6898,18 @@ controls:
         - "core/pkg/crypto.TestOnlyTheLegacyOptionOpensTheLegacyPreimage"
         - "core/pkg/verifier.TestTeamPackCannotHideADeletedReceiptBehindAnUnsignedStandIn"
         - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsAReceiptFileAsItsReaderDoes"
+        - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+        - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
+        - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+        - "core/pkg/receiptverify.TestOnlyUTF8IsRead"
+        - "core/pkg/receiptverify.TestTrustRootAllowsOnlyJSONWhitespaceAroundIt"
+        - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+        - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
+        - "core/cmd/receipt_verify.TestJSONVerdictCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
       removal:
         - "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields"
         - "core/pkg/receiptverify.TestCaseVariantSpellingsOfKnownMembersAreRejected"
@@ -6839,8 +6953,21 @@ controls:
         - "core/pkg/crypto.TestOnlyTheLegacyOptionOpensTheLegacyPreimage"
         - "core/pkg/verifier.TestTeamPackCannotHideADeletedReceiptBehindAnUnsignedStandIn"
         - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsAReceiptFileAsItsReaderDoes"
+        - "core/pkg/receiptverify.TestRefusalsQuoteTextFromTheFile"
+        - "core/pkg/receiptverify.TestOnlyJSONWhitespaceIsTrimmed"
+        - "core/cmd/receipt_verify.TestRefusalCannotWriteTheTerminal"
+        - "core/pkg/receiptverify.TestOnlyUTF8IsRead"
+        - "core/pkg/receiptverify.TestTrustRootAllowsOnlyJSONWhitespaceAroundIt"
+        - "core/pkg/verifier.TestReceiptThatIsNotUTF8FailsItsPack"
+        - "core/cmd/receipt_verify.TestFileThatIsNotUTF8IsNotVerified"
+        - "core/cmd/receipt_verify.TestJSONVerdictCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
       bypass:
         - "core/pkg/receiptverify.TestIntegrityDetailIsTrueOfAChain"
+        - "core/pkg/receiptverify.TestIntegrityDetailSaysWhatPrevHashCovers"
         - "core/pkg/receiptverify.TestFoldNameMatchesEncodingJSON"
         - "core/pkg/receiptverify.TestMemberNamesAreTheOnesEncodingJSONBinds"
         - "core/pkg/receiptverify.TestMembersOfFollowsEncodingJSONFieldRules"

@@ -28,14 +28,14 @@ func newLocalMCPHTTPServerWithDataDirAndPolicy(port int, authMode, dataDir strin
 		return nil, err
 	}
 	baseURL := fmt.Sprintf("http://%s:%d", mcpBind, port)
-	catalog, executor, err := newLocalMCPRuntimeWithDataDirAndPolicy(dataDir, policyGraph)
+	runtime, err := openLocalMCPRuntime(dataDir, policyGraph)
 	if err != nil {
 		return nil, err
 	}
-	gateway := mcppkg.NewGateway(catalog, mcppkg.GatewayConfig{
+	gateway := mcppkg.NewGateway(runtime.catalog, mcppkg.GatewayConfig{
 		BaseURL:  baseURL,
 		AuthMode: authMode,
-	}, mcppkg.WithGovernedExecutor(executor))
+	}, mcppkg.WithGovernedExecutor(runtime.executor))
 
 	mux := newListenerRouteMux(listenerMCP)
 	registerLocalMCPRoutes(mux, gateway, baseURL)
@@ -44,17 +44,20 @@ func newLocalMCPHTTPServerWithDataDirAndPolicy(port int, authMode, dataDir strin
 		mux.ServeHTTP(w, r)
 	}), authMode, baseURL)
 	if err != nil {
+		_ = runtime.Close()
 		return nil, err
 	}
 
-	return &http.Server{
+	server := &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", mcpBind, port),
 		Handler:           handler,
 		ReadHeaderTimeout: 15 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
-	}, nil
+	}
+	server.RegisterOnShutdown(func() { _ = runtime.Close() })
+	return server, nil
 }
 
 // registerLocalMCPRoutes mounts the mcp serve listener's routes. The gateway
@@ -84,10 +87,21 @@ func registerLocalMCPRoutes(mux routeMux, gateway *mcppkg.Gateway, baseURL strin
 }
 
 func wrapMCPAuth(next http.Handler, authMode, baseURL string) (http.Handler, error) {
+	// This listener serves one configured tenant. Headers are assertions only;
+	// they never select a tenant. Capture configuration when the listener starts.
+	tenantID := configuredRuntimeTenantID()
+	downstream := next
+	next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asserted := strings.TrimSpace(r.Header.Get(tenantHeader)); asserted != "" && asserted != tenantID {
+			http.Error(w, "MCP tenant mismatch", http.StatusForbidden)
+			return
+		}
+		downstream.ServeHTTP(w, r)
+	})
 	switch authMode {
 	case "none":
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := withMCPTransportIdentity(r.Context(), "mcp-local", "mcp-local:"+baseURL)
+			ctx := withMCPTransportIdentityForTenant(r.Context(), "mcp-local", "mcp-local:"+baseURL, tenantID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		}), nil
 	case "static-header":
@@ -104,7 +118,7 @@ func wrapMCPAuth(next http.Handler, authMode, baseURL string) (http.Handler, err
 				http.Error(w, "missing or invalid MCP API key", http.StatusUnauthorized)
 				return
 			}
-			ctx := withMCPTransportIdentity(r.Context(), "mcp-static", provided)
+			ctx := withMCPTransportIdentityForTenant(r.Context(), "mcp-static", provided, tenantID)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		}), nil
 	case "oauth":
@@ -159,7 +173,11 @@ func wrapMCPAuth(next http.Handler, authMode, baseURL string) (http.Handler, err
 					http.Error(w, "OAuth token subject is required", http.StatusUnauthorized)
 					return
 				}
-				ctx := withMCPTransportIdentity(r.Context(), principalID, tokenStr)
+				if claims.TenantID != "" && claims.TenantID != tenantID {
+					http.Error(w, "OAuth token tenant mismatch", http.StatusForbidden)
+					return
+				}
+				ctx := withMCPTransportIdentityForTenant(r.Context(), principalID, tokenStr, tenantID)
 				ctx = mcppkg.WithOAuthAuthorization(ctx, mcppkg.OAuthAuthorization{
 					Scopes:    claims.Scopes,
 					Resources: claims.Resources,
@@ -185,7 +203,7 @@ func wrapMCPAuth(next http.Handler, authMode, baseURL string) (http.Handler, err
 				http.Error(w, "missing or invalid OAuth bearer token", http.StatusUnauthorized)
 				return
 			}
-			ctx := withMCPTransportIdentity(r.Context(), "mcp-oauth-dev", provided)
+			ctx := withMCPTransportIdentityForTenant(r.Context(), "mcp-oauth-dev", provided, tenantID)
 			ctx = mcppkg.WithOAuthAuthorization(ctx, mcppkg.OAuthAuthorization{
 				Scopes:    parseMCPEnvList(os.Getenv("HELM_OAUTH_SCOPES")),
 				Resources: []string{resource},
@@ -198,9 +216,13 @@ func wrapMCPAuth(next http.Handler, authMode, baseURL string) (http.Handler, err
 }
 
 func withMCPTransportIdentity(ctx context.Context, principalID, credential string) context.Context {
+	return withMCPTransportIdentityForTenant(ctx, principalID, credential, configuredRuntimeTenantID())
+}
+
+func withMCPTransportIdentityForTenant(ctx context.Context, principalID, credential, tenantID string) context.Context {
 	ctx = helmauth.WithPrincipal(ctx, &helmauth.BasePrincipal{
 		ID:       principalID,
-		TenantID: helmauth.SystemTenantID,
+		TenantID: tenantID,
 		Roles:    []string{"service"},
 	})
 	return helmauth.WithAuthenticatedCredential(ctx, credential)

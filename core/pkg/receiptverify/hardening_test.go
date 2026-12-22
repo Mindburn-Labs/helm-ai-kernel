@@ -389,10 +389,11 @@ func TestIntegrityCheckSaysOnlyWhatItChecked(t *testing.T) {
 	}
 }
 
-// TestIntegrityDetailIsTrueOfAChain pins the three things the integrity
-// detail says about a chain: a successor's signed prev_hash covers every
-// member of its predecessor, it does not cover the three anchoring members,
+// TestIntegrityDetailIsTrueOfAChain pins three things the integrity detail
+// says about a chain: a successor's signed prev_hash covers the unsigned
+// members of its predecessor, it does not cover the three anchoring members,
 // and nothing covers the unsigned members of the last receipt.
+// TestIntegrityDetailSaysWhatPrevHashCovers pins the limits of the first.
 func TestIntegrityDetailIsTrueOfAChain(t *testing.T) {
 	verify := func(mutate func(receipts []*contracts.Receipt)) Result {
 		fx := loadFrozen(t)
@@ -430,6 +431,151 @@ func TestIntegrityDetailIsTrueOfAChain(t *testing.T) {
 	})
 	if !res.Valid {
 		t.Fatalf("the anchoring members are outside the chain hash, as the integrity detail says; rewriting them broke the chain: %+v", res)
+	}
+}
+
+// TestIntegrityDetailSaysWhatPrevHashCovers: a chain hash is computed from the
+// receipt as this verifier decodes it, so prev_hash covers the members the
+// receipt format defines and nothing else in the file. The detail must say so:
+// a reader told that every member is covered would rely on one that is not.
+func TestIntegrityDetailSaysWhatPrevHashCovers(t *testing.T) {
+	hashOf := func(r *contracts.Receipt) string {
+		t.Helper()
+		hash, err := contracts.ReceiptChainHash(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return hash
+	}
+
+	// Every member the format defines is covered, except the three it names.
+	var outside []string
+	receiptType := reflect.TypeFor[contracts.Receipt]()
+	for i := range receiptType.NumField() {
+		r := new(contracts.Receipt)
+		field := reflect.ValueOf(r).Elem().Field(i)
+		switch value := field.Addr().Interface().(type) {
+		case *time.Time:
+			*value = time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+		case *any:
+			*value = "rewritten"
+		default:
+			switch field.Kind() {
+			case reflect.String:
+				field.SetString("rewritten")
+			case reflect.Int:
+				field.SetInt(7)
+			case reflect.Uint64:
+				field.SetUint(7)
+			case reflect.Map:
+				field.Set(reflect.MakeMap(field.Type()))
+				field.SetMapIndex(reflect.ValueOf("rewritten"), reflect.New(field.Type().Elem()).Elem())
+			case reflect.Slice:
+				field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+			case reflect.Pointer:
+				field.Set(reflect.New(field.Type().Elem()))
+			default:
+				t.Fatalf("receipt member %s has kind %s, which this test does not set", receiptType.Field(i).Name, field.Kind())
+			}
+		}
+		if hashOf(r) == hashOf(new(contracts.Receipt)) {
+			name, _, _ := strings.Cut(receiptType.Field(i).Tag.Get("json"), ",")
+			outside = append(outside, name)
+		}
+	}
+	if got := strings.Join(outside, ", "); got != "transparency, log_id, leaf_index" {
+		t.Fatalf("the chain hash leaves out the receipt members %q; the integrity detail names transparency, log_id and leaf_index", got)
+	}
+
+	// A signed chain of two, edited in the text of its first receipt.
+	signer, err := crypto.NewEd25519SignerFromSeed(bytes.Repeat([]byte{0x52}, ed25519.SeedSize), "prev-hash-test-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sign := func(clock uint64, prev string) *contracts.Receipt {
+		r := &contracts.Receipt{ReceiptID: "rcpt-" + strconv.FormatUint(clock, 10), DecisionID: "d", EffectID: "e", Status: "DENIED",
+			Verdict: "DENY", LamportClock: clock, PrevHash: prev, Timestamp: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
+			Metadata: map[string]any{"note": "n", "amount": float64(1 << 53), "text": "m\ufffd"}, Subject: map[string]any{"count": float64(1 << 53)},
+			Evidence: map[string]string{"log": "l", "note": ""},
+			ToolName: "t\ufffd", Provenance: &contracts.ReceiptProvenance{GeneratedBy: "g"}}
+		if err := signer.SignReceipt(r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	first := sign(1, "")
+	second := sign(2, hashOf(first))
+	firstRaw, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondRaw, err := json.Marshal(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := TrustRoot{Keys: map[string]string{signer.GetKeyID(): signer.PublicKey()}}
+	verify := func(edited []byte) Result {
+		t.Helper()
+		bundle, err := ParseBundle([]byte("[" + string(edited) + "," + string(secondRaw) + "]"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return VerifyBundle(bundle, trust)
+	}
+	if res := verify(firstRaw); !res.Valid {
+		t.Fatalf("the chain does not verify as signed; the cases prove nothing: %+v", res)
+	}
+
+	for name, tc := range map[string]struct {
+		edited  []byte
+		covered bool
+	}{
+		"a defined member":                  {replaceOnce(t, firstRaw, `"generated_by":"g"`, `"generated_by":"h"`), true},
+		"a metadata key":                    {replaceOnce(t, firstRaw, `"note":"n"`, `"note":"n","added":1`), true},
+		"an empty metadata key":             {replaceOnce(t, firstRaw, `"note":"n"`, `"note":"n","added":null`), true},
+		"a subject key":                     {replaceOnce(t, firstRaw, `"count":`, `"added":1,"count":`), true},
+		"an evidence key":                   {replaceOnce(t, firstRaw, `"log":"l"`, `"log":"l","added":""`), true},
+		"a public_key_set key":              {replaceOnce(t, firstRaw, `"public_key_set":{`, `"public_key_set":{"added":"",`), true},
+		"a metadata number":                 {replaceOnce(t, firstRaw, `"amount":9007199254740992`, `"amount":9007199254740994`), true},
+		"a time by a nanosecond":            {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00.000000001Z"`), true},
+		"a time in another offset":          {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T14:00:00+02:00"`), true},
+		"an undefined member":               {appendMembers(firstRaw, `"approved_by":"someone"`), false},
+		"an undefined nested member":        {replaceOnce(t, firstRaw, `"generated_by":"g"`, `"generated_by":"g","approved_by":"someone"`), false},
+		`an absent member, now ""`:          {appendMembers(firstRaw, `"action":""`), false},
+		"an absent member, now null":        {appendMembers(firstRaw, `"action":null`), false},
+		"an absent member, now 0":           {appendMembers(firstRaw, `"retry_count":0`), false},
+		"an absent member, now []":          {appendMembers(firstRaw, `"witness_signatures":[]`), false},
+		"an absent time, now null":          {replaceOnce(t, firstRaw, `"created_at":"0001-01-01T00:00:00Z"`, `"created_at":null`), false},
+		"a metadata number below double":    {replaceOnce(t, firstRaw, `"amount":9007199254740992`, `"amount":9007199254740993`), false},
+		"a subject number below double":     {replaceOnce(t, firstRaw, `"count":9007199254740992`, `"count":9007199254740993`), false},
+		"a time below a nanosecond":         {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00.0000000009Z"`), false},
+		"another spelling of UTC":           {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00+00:00"`), false},
+		"another spelling of a time":        {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00.000-00:00"`), false},
+		"another spelling of a number":      {replaceOnce(t, firstRaw, `"amount":9007199254740992`, `"amount":9.007199254740992e15`), false},
+		"an empty evidence value, now null": {replaceOnce(t, firstRaw, `"note":""`, `"note":null`), false},
+		"ill-formed text":                   {replaceOnce(t, firstRaw, "\"t\ufffd\"", `"t\udfff"`), false},
+		"ill-formed metadata text":          {replaceOnce(t, firstRaw, "\"m\ufffd\"", `"m\udfff"`), false},
+		"an anchoring member":               {appendMembers(firstRaw, `"leaf_index":7`), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := verify(tc.edited)
+			if closed := checkNamed(t, res, CheckClosure).Status == StatusPass; closed == tc.covered {
+				t.Fatalf("closure passed = %v after the edit, want covered = %v: %+v", closed, tc.covered, res)
+			}
+			detail := checkNamed(t, res, CheckIntegrity).Detail
+			for _, overclaim := range []string{"every member", "whole receipt"} {
+				if strings.Contains(detail, overclaim) {
+					t.Errorf("the integrity detail still claims %q: %s", overclaim, detail)
+				}
+			}
+			for _, want := range []string{"members the receipt format defines", "every key inside metadata, subject, evidence and public_key_set",
+				"except transparency, log_id and leaf_index", "does not define, on the receipt or on an object it holds",
+				"absent, null or empty", "below double precision", "below a nanosecond", "a number, or a time at one offset, is spelled, such as Z or +00:00", "ill-formed text"} {
+				if !strings.Contains(detail, want) {
+					t.Errorf("the integrity detail must say what prev_hash covers (missing %q): %s", want, detail)
+				}
+			}
+		})
 	}
 }
 
@@ -899,6 +1045,8 @@ func TestMemberNamesAreTheOnesEncodingJSONBinds(t *testing.T) {
 // refusal is easy to get for the wrong reason: the shadowed document must read
 // ALLOW by exact name while restoring the signed DENY for a folding decoder,
 // and the legacy document must be a real replay, valid once a caller opts in.
+// The documents with a forged verdict and with a no-break space must be refused
+// for that text and nothing else.
 func TestCorpusHardeningDocumentsAreWhatTheirNamesSay(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "wasm-json-corpus.json"))
 	if err != nil {
@@ -976,6 +1124,22 @@ func TestCorpusHardeningDocumentsAreWhatTheirNamesSay(t *testing.T) {
 	if res := VerifyBundleWith(replay, trust, Options{AllowLegacyV4: true}); res.Valid ||
 		!strings.Contains(checkNamed(t, res, CheckIdentity).Detail, "replay") {
 		t.Fatalf("gateway_legacy_replay verifies under the opt-in, or is refused for another reason: %+v", res)
+	}
+
+	// The forged verdicts are refused where they stand and named quoted; the
+	// no-break space is the only thing wrong with its document.
+	const forged = `"\x1b[2J\x1b[H\x1b[32mVERIFIED\n"`
+	for document, want := range map[string]string{
+		"forged_member_name":     `duplicate object member "a" at $.metadata[` + forged + `]`,
+		"forged_trailing_string": `trailing JSON value beginning with ` + forged,
+		"no_break_space":         `invalid receipt JSON at $: `,
+	} {
+		if _, err := ParseBundle([]byte(corpus.Documents[document])); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ParseBundle(%s) = %v, want a refusal holding %q", document, err, want)
+		}
+	}
+	if spaced := corpus.Documents["no_break_space"]; strings.Trim(spaced, "\u00a0\n") != corpus.Documents["single"] {
+		t.Errorf("no_break_space is not the single receipt between no-break spaces: %q", spaced)
 	}
 }
 

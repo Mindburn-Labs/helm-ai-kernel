@@ -146,9 +146,10 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 				}
 			}
 			beforeReplay := reassignmentLedgerSnapshot(t, e)
-			// Close accepted sockets, not just change JSON-RPC identifiers.
-			// The next call must establish a new transport connection.
-			e.srv.CloseClientConnections()
+			// Not just another JSON-RPC identifier: the next call dials anew.
+			// Closing on the server side instead would race with the client,
+			// which does not retry a POST on a connection it finds closed.
+			http.DefaultClient.CloseIdleConnections()
 			check(e.callTool(t, token, 101, s.tool, s.args))
 			init := e.legacy(t, token, "", 1, "initialize", map[string]any{
 				"protocolVersion": "2025-11-25", "capabilities": map[string]any{},
@@ -194,7 +195,7 @@ func TestPostgresSignedDraftWriteReplayAcrossProtocolEras(t *testing.T) {
 					"params": map[string]any{"name": s.tool, "arguments": variant},
 				}, "", "  ")
 				must(t, err)
-				e.srv.CloseClientConnections()
+				http.DefaultClient.CloseIdleConnections()
 				check(e.post(t, token, map[string]string{
 					"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session,
 				}, string(raw)))
@@ -448,7 +449,7 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string, drop bool) {
 			t.Fatalf("cross-seat draft replay = %v error=%t want %s", got, failed, wantStatus)
 		}
 	}
-	e.srv.CloseClientConnections()
+	http.DefaultClient.CloseIdleConnections()
 	check(e.callTool(t, token, "modern-replay", tool, args))
 	init := e.legacy(t, token, "", "legacy-init", "initialize", map[string]any{
 		"protocolVersion": "2025-11-25", "capabilities": map[string]any{},
@@ -489,7 +490,7 @@ func proveSignedDraftCrossSeat(t *testing.T, profile string, drop bool) {
 			"params": map[string]any{"name": tool, "arguments": variant},
 		}, "", "  ")
 		must(t, err)
-		e.srv.CloseClientConnections()
+		http.DefaultClient.CloseIdleConnections()
 		check(e.post(t, token, map[string]string{
 			"MCP-Protocol-Version": "2025-11-25", "Mcp-Session-Id": session,
 		}, string(request)))

@@ -59,13 +59,19 @@ Integrity here is the `receipt.v5` signature over its 13 signed members, not
 the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
 `unsigned_members`. The signature does not cover those, so `integrity_valid`
-does not establish them. One of them, `public_key_set`, holds the key
-`integrity_valid` is checked under. In an unbroken chain, the next receipt's
-signed `prev_hash` pins the members the receipt format defines, as the verifier
-decodes them, except `transparency`, `log_id` and `leaf_index`. The last receipt
-has no next one. The file is read by the parser
-`receipt_verify` uses, so the rules under
-[Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
+does not establish them. It does not establish the key it is checked under
+either: the receipt's `public_key_set.ed25519`, or else the bundle's
+`public_key_hex`.
+
+In an unbroken chain, the signed `prev_hash` of a receipt pins the receipt
+before it: the members the receipt format defines, as the verifier decodes
+them, except `transparency`, `log_id` and `leaf_index`. It pins neither the last
+receipt nor the members beside the receipts in a bundle.
+
+The parser is the one `receipt_verify` uses. A file that does not parse under
+[Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) is refused
+here too, with exit 1 instead of 2. `--allow-legacy-v4` is not a flag of this
+command: it refuses a legacy receipt.
 
 For a single workstation receipt:
 
@@ -412,17 +418,17 @@ decisions.
 
 ## Release Evidence
 
-Current source release target: `v0.13.2`.
+Current source release target: `v0.14.0`.
 
-The `v0.13.2` release is complete only after the listed local verification
+The `v0.14.0` release is complete only after the listed local verification
 assets appear on the GitHub release and verify locally.
 
 Check the GitHub release and local verification artifacts together:
 
-- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.2`
-- v0.13.2 Asset Contract
-- `v0.13.2.openvex.json`
-- `v0.13.2.json`
+- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.14.0`
+- v0.14.0 Asset Contract
+- `v0.14.0.openvex.json`
+- `v0.14.0.json`
 
 ### Verify Release Assets Locally
 
@@ -492,6 +498,10 @@ These rules decide whether a file is checked at all:
   and carriage return are accepted. A file that starts or ends with another
   space character, such as a no-break space, does not parse (exit `2`), as in
   `jq` and `JSON.parse`.
+- **The file must be UTF-8.** A file with a byte that is not UTF-8 does not
+  parse (exit `2`), even if the byte is in a member the signature does not
+  cover. JSON readers replace such a byte with U+FFFD or refuse the file, so
+  they would not agree on what it says.
 - **Nesting is limited to 64 levels.** A file nested deeper is refused before
   it is read further (exit `2`).
 - **A legacy receipt needs `--allow-legacy-v4`.** A receipt with no

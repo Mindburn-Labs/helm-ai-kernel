@@ -136,8 +136,7 @@ type entryVerifyResult struct {
 
 func emitEntryResult(stdout io.Writer, result entryVerifyResult, asJSON bool) int {
 	if asJSON {
-		out, _ := json.MarshalIndent(result, "", "  ")
-		_, _ = fmt.Fprintln(stdout, string(out))
+		_ = cliui.WriteJSON(stdout, result)
 	} else if result.Verified {
 		writeText(stdout, "VERIFIED · entry %s · pack %s\n", result.Entry, result.PackID)
 		writeText(stdout, "manifest %s · policy %s\n", result.ManifestHash, result.PolicyHash)

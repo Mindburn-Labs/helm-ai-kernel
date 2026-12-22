@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
@@ -424,8 +425,10 @@ func packClaimsAChain(pack *packFiles, receiptsDir string) bool {
 			// loadReceiptChains and fails there with the real reason.
 			return true
 		}
+		// json.Unmarshal reads a file that is not UTF-8 by replacing bytes; the
+		// walk refuses it.
 		var raw map[string]any
-		if json.Unmarshal(data, &raw) != nil {
+		if !utf8.Valid(data) || json.Unmarshal(data, &raw) != nil {
 			return true
 		}
 		if s, _ := raw["prev_hash"].(string); strings.TrimSpace(s) != "" {

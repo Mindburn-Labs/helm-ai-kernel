@@ -326,7 +326,7 @@ func (r receiptReport) writeUnsigned(w io.Writer) {
 	if !r.file.chain {
 		if len(r.file.unsigned[0]) > 0 {
 			writeText(w, "  unsigned:  %s\n", strings.Join(r.file.unsigned[0], ", "))
-			writeText(w, "             no signature covers these members of the file; they are its writer's claims, not checked here\n")
+			writeUnsignedNote(w)
 		}
 		return
 	}
@@ -344,6 +344,12 @@ func (r receiptReport) writeUnsigned(w io.Writer) {
 	if !listed {
 		return
 	}
-	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins the ones the\n")
-	writeText(w, "             receipt format defines, as this verifier decodes them, except transparency, log_id and leaf_index\n")
+	writeUnsignedNote(w)
+}
+
+// writeUnsignedNote says only what is true of every member listed above it.
+// Whether a prev_hash pins one depends on the member and on the place of its
+// receipt; docs/VERIFICATION.md says which.
+func writeUnsignedNote(w io.Writer) {
+	writeText(w, "             the receipt.v5 signature does not cover these members\n")
 }

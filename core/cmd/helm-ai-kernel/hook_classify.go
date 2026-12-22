@@ -191,10 +191,10 @@ func setupDryRunInvocation(tokens []string) bool {
 	fs := flag.NewFlagSet("setup-preview", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	dryRun := fs.Bool("dry-run", false, "")
-	for _, name := range strings.Fields("yes json no-quickstart quickstart console no-open offline reset print-config") {
+	for _, name := range strings.Fields("yes json no-quickstart quickstart offline reset print-config") {
 		fs.Bool(name, false, "")
 	}
-	for _, name := range strings.Fields("scope workspace format console-port data-dir signing-seed-file policy-profile client profile") {
+	for _, name := range strings.Fields("scope workspace format data-dir signing-seed-file policy-profile client profile") {
 		fs.String(name, "", "")
 	}
 	return fs.Parse(args) == nil && fs.NArg() == 0 && *dryRun

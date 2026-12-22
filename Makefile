@@ -9,9 +9,7 @@ VERSION ?= $(shell cat VERSION 2>/dev/null || echo 0.0.0-dev)
 PREPARE_VERSION := $(if $(filter command line,$(origin VERSION)),$(VERSION),$(RELEASE_VERSION))
 GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-CONSOLE_LOCAL_SIDECAR_MANIFEST_SHA256 ?=
-CONSOLE_LOCAL_SIDECAR_MANIFEST_LDFLAG := $(if $(strip $(CONSOLE_LOCAL_SIDECAR_MANIFEST_SHA256)),-X main.consoleLocalSidecarManifestSHA256=$(CONSOLE_LOCAL_SIDECAR_MANIFEST_SHA256))
-LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(GIT_COMMIT) -X main.buildTime=$(BUILD_TIME) $(CONSOLE_LOCAL_SIDECAR_MANIFEST_LDFLAG)
+LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(GIT_COMMIT) -X main.buildTime=$(BUILD_TIME)
 QUALITY := python3 scripts/ci/quality.py
 PYTHON ?= python3
 
@@ -143,7 +141,7 @@ test-sdk-rust:
 	cd sdk/rust && CARGO_HTTP_MULTIPLEXING=false cargo test
 
 test-sdk-java:
-	cd sdk/java && mvn -q test
+	cd sdk/java && bash ../../scripts/ci/maven_retry.sh -q test
 
 sdk-openapi-check:
 	bash scripts/sdk/openapi_check.sh
@@ -276,7 +274,6 @@ kind-smoke: docker
 deployment-smoke: docker-smoke compose-smoke helm-chart-smoke
 
 release-smoke:
-	python3 scripts/release/console_local_sidecar_test.py
 	python3 scripts/release/cosign_identity_test.py
 	python3 scripts/release/check_receipt_verify_assets_test.py
 	bash scripts/ci/release_smoke.sh
@@ -524,10 +521,9 @@ SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null || date -u +%s)
 VEX_FILE := release/vex/v$(VERSION).openvex.json
 VEX_SOURCE_DATE_EPOCH := $(if $(filter undefined,$(SOURCE_DATE_EPOCH_ORIGIN)),$(shell python3 -c 'import datetime,json,sys; data=json.load(open(sys.argv[1])); print(int(datetime.datetime.fromisoformat(data["timestamp"].replace("Z","+00:00")).timestamp()))' "$(VEX_FILE)" 2>/dev/null || printf '%s' "$(SOURCE_DATE_EPOCH)"),$(SOURCE_DATE_EPOCH))
 REPRO_BUILD_TIME := $(shell { date -u -r $(SOURCE_DATE_EPOCH) +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$(SOURCE_DATE_EPOCH)" +%Y-%m-%dT%H:%M:%SZ; })
-REPRO_LDFLAGS := -s -w -buildid= -X main.version=$(VERSION) -X main.commit=$(GIT_COMMIT) -X main.buildTime=$(REPRO_BUILD_TIME) $(CONSOLE_LOCAL_SIDECAR_MANIFEST_LDFLAG)
+REPRO_LDFLAGS := -s -w -buildid= -X main.version=$(VERSION) -X main.commit=$(GIT_COMMIT) -X main.buildTime=$(REPRO_BUILD_TIME)
 REPRO_GOFLAGS := -trimpath -buildvcs=false
-# receipt_verify has no version, commit or sidecar symbols to stamp, and it must
-# not inherit the kernel's Console sidecar manifest digest: reproducible flags
+# receipt_verify has no version or commit symbols to stamp: reproducible flags
 # only.
 RECEIPT_VERIFY_REPRO_LDFLAGS := -s -w -buildid=
 

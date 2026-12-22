@@ -7,7 +7,6 @@
         "core-module-closure",
         "docs-truth",
         "version-drift",
-        "console-sidecar-pin",
         "release-workflow-contract",
         "scorecard-workflow-contract",
         "presentation-hygiene",
@@ -54,7 +53,6 @@
         "docs-truth",
         "docs-openapi-parity",
         "version-drift",
-        "console-sidecar-pin",
         "release-workflow-contract",
         "scorecard-workflow-contract",
         "presentation-hygiene",
@@ -116,7 +114,6 @@
         "quality-self-test",
         "docs-truth",
         "version-drift",
-        "console-sidecar-pin",
         "release-workflow-contract",
         "presentation-hygiene",
         "tracked-file-hygiene",
@@ -309,19 +306,6 @@
       ]
     },
     {
-      "id": "console-sidecar-pin",
-      "title": "Console sidecar source pin exists for the checked-in version",
-      "description": "Requires exactly one Console source pin row for the version in VERSION. The release job reads release/console-local-sidecar-pins.json from the tag commit, so a row missing at tag time strands the tag permanently; this catches it while it is still one line in a PR.",
-      "command": "python3 scripts/release/console_local_sidecar.py pin --pins release/console-local-sidecar-pins.json --kernel-release \"v$(cat VERSION)\"",
-      "timeout_seconds": 30,
-      "paths": [
-        "VERSION",
-        "release/console-local-sidecar-pins.json",
-        "scripts/release/console_local_sidecar.py",
-        "scripts/release/console_sidecar_format.py"
-      ]
-    },
-    {
       "id": "release-workflow-contract",
       "title": "Release workflow provenance contract",
       "command": "python3 scripts/ci/release_workflow_contract_test.py && python3 scripts/release/publish_go_module_tags_test.py",
@@ -333,6 +317,7 @@
         "scripts/release/workflow/**",
         "scripts/release/publish_go_module_tags.sh",
         "scripts/release/publish_go_module_tags_test.py",
+        "scripts/ci/git_fixture.py",
         "scripts/release/prepare_dev_chart.py",
         "sdk/go/go.mod",
         "deploy/helm-chart/**",
@@ -572,7 +557,7 @@
       "seconds": 18,
       "title": "Java SDK tests",
       "command": "make test-sdk-java",
-      "timeout_seconds": 900,
+      "timeout_seconds": 1200,
       "paths": [
         "sdk/java/**",
         "protocols/proto/**"
@@ -658,6 +643,8 @@
         ".github/workflows/release.yml",
         "scripts/ci/contract_breaking.sh",
         "scripts/ci/test_contract_breaking.sh",
+        "scripts/ci/git_fixture.py",
+        "scripts/ci/git_fixture.sh",
         "scripts/ci/quality-gates.json",
         "scripts/ci/quality.py",
         "Makefile"
@@ -666,7 +653,7 @@
     {
       "id": "release-rehearsal-self-test",
       "title": "Release rehearsal regression test",
-      "description": "Hermetic: computes the next version through the real contract gate in a fixture repository, proves catalog fetch errors are UNKNOWN (never PASS), a missing pin row is ACTION-NEEDED, and a planted half key pair in the chart FAILs, and requires release-rehearsal.yml to report every repository secret and variable release.yml reads.",
+      "description": "Hermetic: computes the next version through the real contract gate in a fixture repository, proves catalog fetch errors are UNKNOWN (never PASS) and a planted half key pair in the chart FAILs, and requires release-rehearsal.yml to report every repository secret and variable release.yml reads.",
       "command": "make test-release-rehearsal",
       "timeout_seconds": 180,
       "paths": [
@@ -674,12 +661,10 @@
         ".github/workflows/release-rehearsal.yml",
         "scripts/release/rehearse.py",
         "scripts/release/rehearse_test.py",
+        "scripts/ci/git_fixture.py",
         "scripts/release/check_version_drift.py",
         "scripts/release/version_drift_*.py",
-        "scripts/release/console_local_sidecar.py",
-        "scripts/release/console_sidecar_format.py",
         "scripts/ci/contract_breaking.sh",
-        "release/console-local-sidecar-pins.json",
         "release/version-surfaces.yaml",
         "Makefile"
       ]
@@ -695,7 +680,6 @@
         ".github/workflows/release.yml",
         "scripts/release/rehearse.py",
         "deploy/helm-chart/**",
-        "release/console-local-sidecar-pins.json",
         "api/openapi/helm.openapi.yaml",
         "VERSION"
       ]
@@ -742,6 +726,7 @@
         "scripts/ci/contract_breaking.sh",
         "scripts/ci/check_proto_lint_exemptions.sh",
         "scripts/ci/test_proto_gates.sh",
+        "scripts/ci/git_fixture.sh",
         "Makefile"
       ]
     },
@@ -1141,7 +1126,7 @@
     },
     {
       "id": "gate-self-tests",
-      "seconds": 7,
+      "seconds": 25,
       "title": "Gate script self-tests",
       "command": "python3 -m unittest discover -s scripts/ci -p '*_test.py' && python3 -m unittest discover -s scripts/ci -p 'test_*.py'",
       "timeout_seconds": 600,

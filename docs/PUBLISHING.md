@@ -35,8 +35,8 @@ The repository retains packaging metadata for the kernel binaries, container ima
 | TypeScript SDK | `@mindburn/helm-ai-kernel` |
 | Python SDK | `helm-sdk` |
 | Rust SDK | `helm-sdk` |
-| Java SDK | Maven Central coordinate `io.github.mindburnlabs:helm-sdk:0.13.2` |
-| Go SDK | `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.13.2`; publish with the subdirectory tag `sdk/go/v0.13.2` |
+| Java SDK | Maven Central coordinate `io.github.mindburnlabs:helm-sdk:0.14.0` |
+| Go SDK | `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.0`; publish with the subdirectory tag `sdk/go/v0.14.0` |
 
 ## Rehearse Before Tagging
 
@@ -45,9 +45,8 @@ tag exists, whether the next release would pass `release.yml`. It picks the
 version the tag would carry: `VERSION` when it is ahead of the latest `v*`
 tag, otherwise the smallest bump the contract gates accept (a break needs a
 major bump, or a minor bump while the version is `0.y.z`). It then checks the
-contract gates against the last tag, the `contracts-catalog` spec blob, the
-Console sidecar pin row and its annotated `helm-console-sidecar-v<version>`
-tag, version lockstep, the npm, PyPI and crates.io packages, the production
+contract gates against the last tag, the `contracts-catalog` spec blob, version
+lockstep, the npm, PyPI and crates.io packages, the production
 chart render and its key pairs, the deployment environments, and every
 repository secret and variable `release.yml` reads.
 
@@ -95,15 +94,15 @@ The retained workflow set under `.github/workflows/` covers:
 - GitHub Release creation for tagged versions
 - Homebrew formula generation for `Mindburn-Labs/homebrew-tap`
 - GHCR image publication for `latest`, version tag, and slim tag
-- Go SDK subdirectory tag publication for `sdk/go/v0.13.2`
+- Go SDK subdirectory tag publication for `sdk/go/v0.14.0`
 - tag-triggered npm, PyPI, crates.io, and Maven-compatible SDK publication
 - daily published registry drift monitoring through `make version-drift-published`
 - a daily release rehearsal of `main` through `make release-rehearsal`
 
-Release target: `v0.13.2`. The release is complete only after the tagged
+Release target: `v0.14.0`. The release is complete only after the tagged
 workflow publishes every lockstep channel, attaches `version-status.json` to
 the GitHub Release, and `make version-drift-published` passes for that version:
-<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.2>.
+<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.14.0>.
 
 There is no public GitHub Release object for `v0.4.1`; use `v0.4.0` as the
 actual release baseline when auditing the `v0.5.0` delta.
@@ -117,17 +116,14 @@ The release workflow attaches these assets:
 - `helm-ai-kernel-windows-amd64.exe`
 - `SHA256SUMS.txt`
 - `sbom.json`
-- `v0.13.2.openvex.json`
+- `v0.14.0.openvex.json`
 - `release-attestation.json`
 - `evidence-pack.tar`
 - `release.high_risk.v3.toml`
 - `sample-policy-material.tar`
 - `helm-ai-kernel.mcpb`
-- `helm-console-local-sidecar-*`
-- `helm-ai-kernel-*-console.tar.gz`
-- `CONSOLE-SHA256SUMS.txt`
 - `helm-ai-kernel.rb`
-- `v0.13.2.json`
+- `v0.14.0.json`
 - matching `*.cosign.bundle` files for every primary asset
 
 From the first release after `v0.11.3`, the workflow also attaches the
@@ -151,10 +147,8 @@ checked by size and executable header. See
 [LLM audit receipts](use-cases/llm-audit-receipts.md) for the command a user runs.
 
 `sample-policy-material.tar` includes the sample policy and its referenced EU
-AI Act high-risk reference pack. The local Console sidecars and standalone
-browser UI layouts are Kernel release assets; the Homebrew formula does not
-install them.
-The retained release workflow attaches a `helm-ai-kernel.rb` formula asset for version `0.13.2`
+AI Act high-risk reference pack.
+The retained release workflow attaches a `helm-ai-kernel.rb` formula asset for version `0.14.0`
 and publishes the same version to `Mindburn-Labs/homebrew-tap`;
 `version-status.json` must include a passing `homebrew-tap` surface before
 documenting `brew install mindburn-labs/tap/helm-ai-kernel` as current.
@@ -187,7 +181,7 @@ writes the final `SHA256SUMS.txt`.
 
 Every public release must include enough material to verify what was downloaded.
 For the current release target, use `SHA256SUMS.txt`, `sbom.json`,
-`v0.13.2.openvex.json`, `release-attestation.json`, the platform binary assets,
+`v0.14.0.openvex.json`, `release-attestation.json`, the platform binary assets,
 attached `*.cosign.bundle` files, and the offline `evidence-pack.tar`.
 
 Every release signature is made by the tag release workflow, so its signing

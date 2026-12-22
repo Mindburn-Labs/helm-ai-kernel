@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	cliui "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	evidencepkg "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence"
 	lpreceipts "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/nativepack"
@@ -117,9 +118,7 @@ func runEvidenceInspect(args []string, stdout, stderr io.Writer) int {
 	// 0 on a FAILED pack, which a script reads as success.
 	exitCode := boolExit(report.Outcome == receiptverify.VerdictVerified)
 	if jsonOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(report)
+		_ = cliui.WriteJSON(stdout, report)
 		return exitCode
 	}
 	// The merkle and graph roots are read from files in the pack, so every
@@ -163,13 +162,11 @@ func runEvidenceDiff(args []string, stdout, stderr io.Writer) int {
 	}
 	report, err := diffEvidenceBundles(positionals[0], positionals[1])
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
+		writeText(stderr, "Error: %s\n", err)
 		return 2
 	}
 	if jsonOutput {
-		enc := json.NewEncoder(stdout)
-		enc.SetIndent("", "  ")
-		_ = enc.Encode(report)
+		_ = cliui.WriteJSON(stdout, report)
 		return 0
 	}
 	fmt.Fprintf(stdout, "EvidencePack diff\n")

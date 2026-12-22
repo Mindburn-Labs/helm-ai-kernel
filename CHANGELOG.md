@@ -28,16 +28,24 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.14.0]
+
+This release fixes `helm-ai-kernel verify receipt`, which called a genuine
+receipt tampered, and drops the bundled browser Console. v0.13.2 was tagged but
+never published, so its changes are part of this release. Gateway operators
+should read the upgrade notes before migrating the gateway database.
+
 - `helm-ai-kernel verify receipt` no longer prints `TAMPERED` for a genuine
-  receipt that carries no `public_key_set`. A receipt whose signature verifies
-  under `--trusted-public-key-file` is `ADMISSIBLE` and exits 0; one that fails
-  under it and carries no key of its own is `UNVERIFIED`. The command also takes
-  a JSON array of receipts or a `{"receipts": [...]}` bundle. When every
-  signature verifies but a receipt is missing between two others, repeated or
-  out of order, it exits 1 with `BROKEN_CHAIN`; it cannot see one left out at
-  either end. `--json`
-  keeps its fields and adds `outcome`, `integrity_status`, `receipt_count` and
-  `checks`; `integrity_valid` is still false when the file carries no key.
+  `receipt.v5` receipt in a file that carries no public key. Such a receipt,
+  alone in its file, is `ADMISSIBLE` and exits 0 when its signature verifies
+  under `--trusted-public-key-file`, and `UNVERIFIED` when it does not. The
+  command also takes a JSON array of receipts or a `{"receipts": [...]}` bundle.
+  A receipt missing between two others, repeated or out of order breaks the
+  chain: the command exits 1, with `BROKEN_CHAIN` if the signatures and keys are
+  in order. The chain check does not report a receipt left out at either end.
+  `--json` keeps its fields and adds `outcome`, `integrity_status`,
+  `receipt_count` and `checks`; `integrity_valid` is still false when the file
+  carries no key.
 
 - Standalone MCP now honors `DATABASE_URL` for receipt persistence, validates the
   migrated Postgres schema and restricted runtime role, and refuses local fallback
@@ -47,18 +55,133 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - Standalone `mcp serve` persists signed receipt.v5 admission records before allowing tool dispatch or returning policy denials, including its no-policy default. It exposes the stored receipt ID and portable evidence, binds local scope to the configured tenant and refuses dispatch if receipt persistence fails. These local admission records do not establish completed effects or isolated signing-key custody.
 - Go, Python and TypeScript SDKs expose exact receipt JSON fetches and offline classical receipt.v5 signature verification using caller-pinned public keys. Shared reference vectors cover malformed and tampered inputs. The merge gate exercises authenticated ALLOW/DENY round trips, then verifies saved receipts with the server stopped. This signature check does not establish chain closure, permits, bindings or effect completion.
 
+- `helm-gateway` can classify a resource and limit where its contents go next.
+  After a principal or work item reads a classified result, later effects to
+  other destinations are refused with `INFORMATION_FLOW_DENIED`. An owner can
+  also authorize one fixed computation over a private table, so that a separate
+  scheduler publishes only that answer. This covers effects routed through the
+  gateway, not data learned outside it. See
+  `docs/architecture/gateway-effect-api.md`.
+
+- With a Docker sandbox configured, `helm-gateway` offers
+  `sandbox.aggregate_tsv`, which runs one fixed tabular computation, and
+  `sandbox.read_tsv`, which reads its output. A mandate can grant either one
+  without granting command execution. `sandbox.read_tsv` also needs a disclosure
+  rule for its sandbox, and is refused with `INFORMATION_FLOW_DENIED` without one.
+
+- An OpenRouter model route can name one provider with `openrouter_upstream`.
+  The gateway sends the call to that provider alone, without fallback and with
+  `data_collection` set to `deny`, and records the provider named in the
+  response. If the response names none or another one, the attempt stays
+  unknown and keeps its reservation.
+
+- The Helm chart serves model routes on the gateway's main mTLS listener without a worker or executor listener. `gateway.models.routesConfigMap` no longer requires an episode listener; provider keys still mount only in the gateway Pod, and every call is admitted against the caller's `model.inference` mandate and limits.
+
+- An emergency-stop write that finds the store locked answers `503` with
+  `Retry-After` instead of `409`, so the caller resends the same signed command.
+  A `409` now always means a real conflict.
+
+- Every Lite mode command, not only `serve`, now keeps the SQLite write-ahead
+  log files of `helm.db` after its last connection closes, so a read-only backup
+  client can open the database.
+
+- The Helm chart annotates the data volume claim it creates with
+  `helm.sh/resource-policy: keep`. `helm uninstall` leaves the receipt store in
+  place; delete the claim yourself when you no longer need it.
+
+- An EvidencePack's EU AI Act profile can declare record-keeping and deployer
+  guardrail sections, and the verifier checks a declared section for missing
+  fields. This checks the evidence format. It does not establish compliance.
+
+### Upgrade notes
+
+- **Gateway database.** The gateway needs PostgreSQL 14 or newer. This release
+  applies schema migrations 18 to 23, and there is no down migration. Afterwards
+  v0.13.1 fails its readiness check and cannot issue permits.
+  1. Scale the gateway Deployment to 0 and wait until its Pods are gone.
+  2. Back up the gateway database.
+  3. Run `helm upgrade`; its hook migrates the database. Without the chart, run
+     `helm-gateway migrate`, then start the new replicas. If you set
+     `gateway.serving.image`, point it at a build based on v0.14.0 in the same
+     upgrade: an older build never becomes ready.
+
+  A permit that was not used before the migration is refused. Cancel its
+  attempt, or its hold keeps counting against your budgets, and propose the
+  effect again with a new idempotency key.
+
+  To roll back, stop the new gateway, restore the backup into an empty
+  database, and reinstall the v0.13.1 chart with any earlier
+  `gateway.serving.image`. Do not restore over the migrated database: its new
+  tables and later rows stay, and the next upgrade fails. A rollback loses every
+  attempt, receipt and budget entry made since the backup, so reconcile those
+  effects with their providers before you resend anything.
+- **Gateway grants.** If you do not use `gateway.database.bootstrap`, grant the
+  runtime role `SELECT, INSERT` on `authority_disclosure_sources`,
+  `authority_disclosure_restrictions`, `authority_projection_scopes` and
+  `authority_projection_bindings`, and `SELECT` on `gateway_policy_generation`,
+  after migrating. Without these grants proposals fail, although `/readyz` can
+  still pass.
+- **Gateway budgets.** A windowed sum limit now also counts open holds and
+  unresolved estimates from earlier windows. A call that v0.13.1 admitted can
+  be refused with `BUDGET_EXCEEDED`.
+- **Model routes.** The gateway refuses a model routes file with a duplicate
+  JSON key.
+- **`mcp serve`.** The data directory must be writable, and `root.key` and
+  `root.pub` in it must be regular files: a symlink, as in a mounted Kubernetes
+  Secret, stops the start. With `DATABASE_URL` set it needs a reachable Postgres
+  that `helm-ai-kernel migrate` has already migrated, `sslmode=require` or
+  stronger in the URL, and the same restricted login role that
+  `helm-ai-kernel serve` requires. It refuses to start when
+  `HELM_MIGRATION_DATABASE_URL` is set.
+  A tenant header or OAuth tenant claim that differs from
+  `HELM_RUNTIME_TENANT_ID` (default `default`) gets a 403.
+- **Command line.** `quickstart`, `setup` and `onboard` reject `--console`,
+  `--console-port` and `--no-open`; remove them from scripts. `verify receipt`
+  exits 2 when it gets a second file or a second `--receipt`.
+- **Python SDK.** It needs Python 3.9.2 or newer and `cryptography` 50.0.2 or
+  newer, below 51.
+- **Go modules.** They need Go 1.26.12 or newer.
+- **Go SDK.** Install it by version, with
+  `go get github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.0`. Until it is
+  retracted, `@latest` selects `v1.2.3`, an empty module that a test published
+  by accident, and so does `go get -u` with the module path. If your `go.mod`
+  already names `v1.2.3`, run the same command.
+
+### Removed
+
+- The Kernel release no longer contains a browser Console. `quickstart`, `setup`
+  and `onboard` lose `--console`, `--console-port` and `--no-open`, and the
+  release has no `helm-console-local-sidecar-*`,
+  `helm-ai-kernel-<os>-<arch>-console.tar.gz` or `CONSOLE-SHA256SUMS.txt`
+  assets. The bundled Console was an unfinished preview, and building it made
+  every Kernel release depend on another repository. The Console read routes
+  and the public API contract are unchanged. `release-attestation.json` loses
+  `offline_checks.console_local_sidecar_verified`, which was `false` because
+  that file never covered the Console. `verify_cosign.sh` refuses the Console
+  signature, so verify a download from v0.8.3 to v0.13.1 with the script from
+  its own tag. It also no longer reads the release tag from the Console files:
+  set `KERNEL_RELEASE_TAG` to require one exact release.
+
 ### Security
 
 - The offline receipt verifiers (`receipt_verify`, `helm-ai-kernel verify
   receipt` and the WASM verifier) quote the member names and string values of a
-  file they refuse and escape what does not print. Before, a crafted file could
-  write terminal escape codes through the error message. The file was refused
-  with a non-zero exit code then too. A name that is not letters, digits, `_`
-  or `-` now reads `$.metadata["a b"]` in an error path.
-- `receipt_verify` and `helm-ai-kernel verify receipt` accept only JSON
-  whitespace around a receipt document, as `jq`, `JSON.parse` and the WASM
-  verifier do. A file that starts or ends with
-  a no-break space, a vertical tab or another Unicode space is refused.
+  file they refuse and escape what does not print. The JSON output of
+  `receipt_verify`, and of `helm-ai-kernel` commands such as `verify`,
+  `evidence`, `receipts` and `replay`, writes DEL and the characters above ASCII
+  that do not print, such as C1 controls, direction overrides and no-break
+  spaces, as `\u` escapes, which keeps every value. Before, a crafted file could
+  write terminal control codes through an error message or a value such as
+  `key_id`; a refused file had a non-zero exit code then too. A name that is not
+  letters, digits, `_` or `-` now reads `$.metadata["a b"]` in an error path.
+- `receipt_verify` and `helm-ai-kernel verify receipt` refuse two kinds of
+  receipt file that the WASM verifier already refused. Only JSON whitespace may
+  surround the document, as in `jq` and `JSON.parse`: a no-break space, a
+  vertical tab or another Unicode space there is refused. The file must also be
+  UTF-8: before, a byte that is not UTF-8 in a member the signature does not
+  cover was read as U+FFFD and the receipt verified. The chain checks of
+  `helm-ai-kernel verify` fail a pack when a receipt file they read is not
+  UTF-8. The WASM verifier now applies the whitespace rule to its trust root too.
 - The integrity check says what a signed `prev_hash` covers of the receipt
   before it: the members the receipt format defines, as decoded. It lists what
   decoding drops and the hash does not cover, such as a member name the format
@@ -71,8 +194,6 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   carry GO-2026-7051 and GO-2026-7052, which `govulncheck` reports as
   reachable. Every module now declares `go 1.26.12`, so consumers need Go
   1.26.12 or newer.
-
-- The Helm chart serves model routes on the gateway's main mTLS listener without a worker or executor listener. `gateway.models.routesConfigMap` no longer requires an episode listener; provider keys still mount only in the gateway Pod, and every call is admitted against the caller's `model.inference` mandate and limits.
 
 ## [0.13.1]
 

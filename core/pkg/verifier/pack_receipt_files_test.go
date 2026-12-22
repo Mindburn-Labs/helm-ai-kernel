@@ -195,7 +195,7 @@ func TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust(t *testing.T) {
 		t.Fatalf("a forged receipt nested 70 levels deep was skipped by embedded_signature_trust and the pack verified: %+v", check)
 	}
 
-	const refusedUnread = "1 file(s) refused unread: JSON exceeds the 64-level nesting limit"
+	const refusedUnread = "1 file(s) refused unread: JSON exceeds the 64-level nesting limit: "
 	deepArray := []byte(strings.Repeat("[", 65) + strings.Repeat("]", 65))
 	for _, tc := range []struct {
 		name         string
@@ -203,11 +203,11 @@ func TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust(t *testing.T) {
 		attestations map[string][]byte
 		reason       string
 	}{
-		{"a deep receipt", map[string][]byte{"r1.json": deep}, nil, refusedUnread},
+		{"a deep receipt", map[string][]byte{"r1.json": deep}, nil, refusedUnread + "receipts/r1.json"},
 		{"a deep array beside a genuine receipt and a shallow array", map[string][]byte{"r1.json": genuine},
-			map[string][]byte{"deep.json": deepArray, "shallow.json": []byte(`[[[]]]`)}, refusedUnread},
+			map[string][]byte{"deep.json": deepArray, "shallow.json": []byte(`[[[]]]`)}, refusedUnread + "07_ATTESTATIONS/deep.json"},
 		{"a deep array beside a forged receipt", map[string][]byte{"r1.json": forged}, map[string][]byte{"deep.json": deepArray},
-			"1/1 embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone; " + refusedUnread},
+			"1/1 embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone; not verified in receipts/r1.json; " + refusedUnread + "07_ATTESTATIONS/deep.json"},
 	} {
 		check := packCheck(t, verifyTeamPackWith(t, tc.receipts, tc.attestations), "embedded_signature_trust")
 		if check.Pass || check.Reason != tc.reason {
@@ -217,8 +217,8 @@ func TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust(t *testing.T) {
 }
 
 // TestReceiptThatIsNotUTF8FailsItsPack: receiptverify refuses a document that
-// is not UTF-8. The signature check must count such a receipt as one that did
-// not verify, not skip it as a file that is not a receipt.
+// is not UTF-8. The signature check must fail on such a file and name it, not
+// skip it as a file that is not a receipt.
 func TestReceiptThatIsNotUTF8FailsItsPack(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -239,8 +239,8 @@ func TestReceiptThatIsNotUTF8FailsItsPack(t *testing.T) {
 	if report.Verified {
 		t.Fatalf("a pack verified with a receipt that is not UTF-8: %+v", report.Checks)
 	}
-	if check := packCheck(t, report, "embedded_signature_trust"); check.Pass || !strings.HasPrefix(check.Reason, "1/1 embedded receipt") {
-		t.Errorf("embedded_signature_trust must count the receipt as one that did not verify, got %+v", check)
+	if check := packCheck(t, report, "embedded_signature_trust"); check.Pass || !strings.Contains(check.Reason, "receipts/r1.json") || !strings.Contains(check.Reason, "UTF-8") {
+		t.Errorf("embedded_signature_trust must name the receipt that is not UTF-8, got %+v", check)
 	}
 
 	// A receipt that is neither signed nor chained is no reason to skip it.
@@ -303,25 +303,31 @@ func verifyTeamPack(t *testing.T, receipts map[string][]byte) *VerifyReport {
 // verifyTeamPackWith is verifyTeamPack with files under 07_ATTESTATIONS/ too.
 func verifyTeamPackWith(t *testing.T, receipts, attestations map[string][]byte) *VerifyReport {
 	t.Helper()
-	dir := createValidBundleFixture(t)
-	t.Setenv("HELM_ALLOW_SELF_ATTESTED_EVIDENCE", "")
-	receiptsDir := filepath.Join(dir, "receipts")
-	if err := os.RemoveAll(receiptsDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(receiptsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	files := map[string][]byte{}
 	for name, data := range receipts {
-		if err := os.WriteFile(filepath.Join(receiptsDir, name), bytes.TrimSpace(data), 0o600); err != nil {
-			t.Fatal(err)
-		}
+		files["receipts/"+name] = bytes.TrimSpace(data)
 	}
 	for name, data := range attestations {
-		if err := os.MkdirAll(filepath.Join(dir, "07_ATTESTATIONS"), 0o755); err != nil {
+		files["07_ATTESTATIONS/"+name] = data
+	}
+	return verifyTeamPackFiles(t, files)
+}
+
+// verifyTeamPackFiles is verifyTeamPack for a pack whose receipt and
+// attestation files are named by their path in the pack.
+func verifyTeamPackFiles(t *testing.T, files map[string][]byte) *VerifyReport {
+	t.Helper()
+	dir := createValidBundleFixture(t)
+	t.Setenv("HELM_ALLOW_SELF_ATTESTED_EVIDENCE", "")
+	if err := os.RemoveAll(filepath.Join(dir, "receipts")); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range files {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "07_ATTESTATIONS", name), data, 0o600); err != nil {
+		if err := os.WriteFile(file, data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

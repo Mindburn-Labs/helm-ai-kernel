@@ -69,7 +69,6 @@ G122 core/cmd/helm-ai-kernel/boundary_profile_cmd.go cea0f3d77997
 G122 core/cmd/helm-ai-kernel/demo_cmd.go dbfffc239169
 G122 core/cmd/helm-ai-kernel/demo_finance_cmd.go dbfffc239169
 G122 core/cmd/helm-ai-kernel/evaluate_receipt_file.go 4ad234d21eb4
-G122 core/cmd/helm-ai-kernel/host_evidence_cmd.go dbfffc239169
 G122 core/cmd/helm-ai-kernel/pack_evidence_cmd.go dbfffc239169
 G122 core/pkg/conform/engine.go dbfffc239169
 G122 core/pkg/spendproxy/savings.go dbfffc239169
@@ -148,7 +147,6 @@ G304 core/cmd/helm-ai-kernel/hook_doomloop_lock_unix.go 45c701d74d8a
 G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go 0f8b2ba8a28e
 G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go 4b98502b0349
 G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go 7250a300d7cb
-G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go dbfffc239169
 G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go dbfffc239169
 G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go dbfffc239169
 G304 core/cmd/helm-ai-kernel/host_evidence_cmd.go dbfffc239169

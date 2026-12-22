@@ -17,20 +17,16 @@ func checkPolicyDecisionHashes(bundlePath string) CheckResult {
 	// (raw authorization inputs), avoiding an unsigned compatibility field.
 	pack := openPack(bundlePath)
 	defer pack.close()
-	receiptsDir, err := receiptDir(pack)
+	files, found, err := pack.receiptFiles()
 	if err != nil {
 		return failed("policy_decision_hashes", err.Error())
 	}
-	if has, err := pack.hasDir(receiptsDir); err != nil || !has {
-		if err != nil {
-			return failed("policy_decision_hashes", fmt.Sprintf("cannot read receipts: %v", err))
-		}
+	if !found {
 		// Already caught by lamport check, but note here too
 		return CheckResult{Name: "policy_decision_hashes", Pass: false, Reason: "no receipts directory (checked receipts/ and 02_PROOFGRAPH/receipts/) — no policy decision binding to look for"}
 	}
 
-	entries, err := pack.readDir(receiptsDir)
-	if err != nil || len(entries) == 0 {
+	if len(files) == 0 {
 		return CheckResult{Name: "policy_decision_hashes", Pass: false, Reason: "no receipt files to look for a policy decision binding in"}
 	}
 
@@ -40,15 +36,12 @@ func checkPolicyDecisionHashes(bundlePath string) CheckResult {
 	legacyTotal := 0
 	mcpPolicyTotal := 0
 	mcpPolicyVerified := 0
-	for _, entry := range entries {
-		if entry.IsDir() {
-			continue
-		}
-		data, err := pack.readFile(receiptsDir + "/" + entry.Name())
+	for _, name := range files {
+		data, err := pack.readFile(name)
 		if err != nil {
 			// A receipt the pack holds but that cannot be read safely (a link
 			// out of the pack, a named pipe) is not one with no binding.
-			return failed("policy_decision_hashes", fmt.Sprintf("cannot read receipt %s: %v", entry.Name(), err))
+			return failed("policy_decision_hashes", fmt.Sprintf("cannot read receipt %s: %v", name, err))
 		}
 		var receipt map[string]any
 		if err := json.Unmarshal(data, &receipt); err != nil {

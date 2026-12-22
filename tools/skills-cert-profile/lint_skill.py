@@ -82,15 +82,6 @@ def parse_frontmatter(text: str) -> dict:
     return parse_map(0, lines[0][0])[0] if lines else {}
 
 
-def dig(node: dict, path: list[str]):
-    cur = node
-    for part in path:
-        if not isinstance(cur, dict) or part not in cur:
-            return None
-        cur = cur[part]
-    return cur
-
-
 def lint(path: Path) -> list[str]:
     problems: list[str] = []
     text = path.read_text(encoding="utf-8")

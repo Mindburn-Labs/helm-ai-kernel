@@ -16,7 +16,6 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-TEST_FUNC = re.compile(r"^func (Test\w+)\(", re.MULTILINE)
 GATE = 'Getenv("HELM_TEST_POSTGRES_URL")'
 RESULT = re.compile(r"^(\s*)--- (PASS|FAIL|SKIP): (\S+)", re.MULTILINE)
 MODES = ("race", "plain")

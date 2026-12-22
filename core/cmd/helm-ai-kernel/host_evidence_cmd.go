@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -22,7 +23,9 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidence/externalhost"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidencepack"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/externalreceipt"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/packfs"
 )
 
 func runVerifyExternalReceiptCmd(args []string, stdout, stderr io.Writer) int {
@@ -417,34 +420,41 @@ func loadCombinedHostChain(bundleRoot string) (*contracts.ExternalReceiptChain, 
 }
 
 func loadHELMReceipts(bundleRoot string) ([]contracts.Receipt, error) {
-	dir := filepath.Join(bundleRoot, "receipts")
-	if _, err := os.Stat(dir); err != nil {
-		dir = filepath.Join(bundleRoot, "02_PROOFGRAPH", "receipts")
+	pack, err := packfs.Open(bundleRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = pack.Close() }()
+	files, _, err := verifier.ReceiptFiles(pack)
+	if err != nil {
+		return nil, err
 	}
 	var receipts []contracts.Receipt
-	if _, err := os.Stat(dir); err != nil {
-		return receipts, nil
-	}
-	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || filepath.Ext(path) != ".json" {
-			return walkErr
-		}
-		data, err := os.ReadFile(path)
+	for _, name := range files {
+		data, err := pack.ReadFile(name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// encoding/json binds "Verdict" to verdict: a receipt that says DENY to
 		// every exact-name reader would correlate as allowed (helm-tracker#305).
 		if err := receiptverify.ValidateReceiptMemberNames(data); err != nil {
-			return fmt.Errorf("receipt %s is refused: %w", entry.Name(), err)
+			return nil, fmt.Errorf("receipt %s is refused: %w", name, err)
 		}
 		var receipt contracts.Receipt
-		if err := json.Unmarshal(data, &receipt); err == nil && receipt.ReceiptID != "" {
+		var bundle struct {
+			Receipts json.RawMessage `json:"receipts"`
+		}
+		if err := errors.Join(json.Unmarshal(data, &receipt), json.Unmarshal(data, &bundle)); err != nil {
+			return nil, fmt.Errorf("receipt %s is refused: %w", name, err)
+		}
+		if bundle.Receipts != nil || receipt.ReceiptID == "" && verifier.HoldsReceipt(data) {
+			return nil, fmt.Errorf("receipt %s is refused: it holds a receipt inside another object, and a pack keeps one receipt in a file", name)
+		}
+		if receipt.ReceiptID != "" {
 			receipts = append(receipts, receipt)
 		}
-		return nil
-	})
-	return receipts, err
+	}
+	return receipts, nil
 }
 
 func countBoundaryDrift(results []contracts.HostCorrelationResult) int {

@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"path/filepath"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
@@ -49,12 +47,8 @@ func checkChainIntegrity(bundlePath string) CheckResult {
 	// check — it never read prev_hash and never walked a parent, so a chain with
 	// its middle removed, its order changed, or a fork grafted on reported
 	// "chain integrity: PASS" (F-03). Actually link the receipts.
-	receipts, err := receiptDir(pack)
-	if err != nil {
-		return failed("chain_integrity", err.Error())
-	}
-	if !packClaimsAChain(pack, receipts) {
-		return unchainedPackResult(pack, "chain_integrity", receipts)
+	if n, claimed := packClaimsAChain(pack); !claimed {
+		return unchainedPackResult("chain_integrity", n)
 	}
 	chains, res := loadReceiptChains(bundlePath, "chain_integrity")
 	if res != nil {
@@ -95,12 +89,8 @@ func checkChainIntegrity(bundlePath string) CheckResult {
 func checkLamportMonotonicity(bundlePath string) CheckResult {
 	pack := openPack(bundlePath)
 	defer pack.close()
-	receipts, err := receiptDir(pack)
-	if err != nil {
-		return failed("lamport_monotonicity", err.Error())
-	}
-	if !packClaimsAChain(pack, receipts) {
-		return unchainedPackResult(pack, "lamport_monotonicity", receipts)
+	if n, claimed := packClaimsAChain(pack); !claimed {
+		return unchainedPackResult("lamport_monotonicity", n)
 	}
 	chains, res := loadReceiptChains(bundlePath, "lamport_monotonicity")
 	if res != nil {
@@ -209,40 +199,29 @@ func loadReceiptChains(bundlePath, checkName string) ([]receiptChain, *CheckResu
 
 	pack := openPack(bundlePath)
 	defer pack.close()
-	receiptsDir, err := receiptDir(pack)
+	files, found, err := pack.receiptFiles()
 	if err != nil {
 		return fail("%v", err)
 	}
-	if has, err := pack.hasDir(receiptsDir); err != nil || !has {
-		if err != nil {
-			return fail("cannot read receipts: %v", err)
-		}
+	if !found {
 		return fail("missing receipts directory (checked receipts/ and 02_PROOFGRAPH/receipts/) — chain of custody cannot be verified")
-	}
-	entries, err := pack.readDir(receiptsDir)
-	if err != nil {
-		return fail("cannot read receipts: %v", err)
 	}
 
 	bySession := map[string][]receiptNode{}
-	total := 0
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		data, err := pack.readFile(receiptsDir + "/" + entry.Name())
+	for _, name := range files {
+		data, err := pack.readFile(name)
 		if err != nil {
-			return fail("cannot read receipt %s: %v", entry.Name(), err)
+			return fail("cannot read receipt %s: %v", name, err)
 		}
 		// encoding/json binds a member spelled in another letter case to the
 		// field: "PREV_HASH" would link a chain whose signed prev_hash does
 		// not (helm-tracker#305).
 		if err := receiptverify.ValidateReceiptMemberNames(data); err != nil {
-			return fail("receipt %s is refused: %v", entry.Name(), err)
+			return fail("receipt %s is refused: %v", name, err)
 		}
 		var receipt contracts.Receipt
 		if err := json.Unmarshal(data, &receipt); err != nil {
-			return fail("receipt %s is not valid JSON: %v", entry.Name(), err)
+			return fail("receipt %s is not valid JSON: %v", name, err)
 		}
 
 		// EvidencePacks carry more than one receipt schema, and they do not
@@ -263,7 +242,10 @@ func loadReceiptChains(bundlePath, checkName string) ([]receiptChain, *CheckResu
 		// that each node's contents are bound to its identity.
 		var raw map[string]any
 		if err := json.Unmarshal(data, &raw); err != nil {
-			return fail("receipt %s is not a JSON object: %v", entry.Name(), err)
+			return fail("receipt %s is not a JSON object: %v", name, err)
+		}
+		if declares(raw, "receipts") {
+			return fail("receipt %s is a bundle of receipts, not one receipt: the receipts in it are not linked", name)
 		}
 
 		var hashes []string
@@ -282,7 +264,7 @@ func loadReceiptChains(bundlePath, checkName string) ([]receiptChain, *CheckResu
 			// ordering it does not actually occupy.
 			if v, ok := raw["lamport"].(float64); ok {
 				if v != math.Trunc(v) || v < 0 {
-					return fail("receipt %s has a non-integral lamport clock %v", entry.Name(), v)
+					return fail("receipt %s has a non-integral lamport clock %v", name, v)
 				}
 				receipt.LamportClock = uint64(v)
 			}
@@ -299,12 +281,11 @@ func loadReceiptChains(bundlePath, checkName string) ([]receiptChain, *CheckResu
 			session = receipt.SessionID
 		}
 		bySession[session] = append(bySession[session], receiptNode{
-			receipt: &receipt, hashes: hashes, declared: declared, file: entry.Name(),
+			receipt: &receipt, hashes: hashes, declared: declared, file: name,
 		})
-		total++
 	}
 
-	if total == 0 {
+	if len(files) == 0 {
 		return fail("receipts directory contains no receipts — no chain of custody to verify")
 	}
 
@@ -403,51 +384,39 @@ func linkChain(nodes []receiptNode) ([]receiptNode, error) {
 // what the pack claims, and the report says so in plain text instead of
 // reporting a verified chain. A missing or empty receipts directory is not "no
 // chain claimed" — it is a pack with no evidence, so it falls through and fails.
-func packClaimsAChain(pack *packFiles, receiptsDir string) bool {
-	if has, err := pack.hasDir(receiptsDir); err != nil || !has {
-		return true
-	}
-	entries, err := pack.readDir(receiptsDir)
+//
+// It also returns how many receipt files the pack holds.
+func packClaimsAChain(pack *packFiles) (receipts int, claimed bool) {
+	files, _, err := pack.receiptFiles()
 	if err != nil {
-		return true
+		return 0, true
 	}
-	receipts := 0
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		receipts++
-		data, err := pack.readFile(receiptsDir + "/" + entry.Name())
+	for _, name := range files {
+		data, err := pack.readFile(name)
 		if err != nil {
 			// An unreadable receipt must not be read as "no chain claimed" —
 			// that would let a corrupt or deliberately unreadable file skip the
 			// walk entirely. Claim a chain so the caller falls through to
 			// loadReceiptChains and fails there with the real reason.
-			return true
+			return len(files), true
 		}
-		// json.Unmarshal reads a file that is not UTF-8 by replacing bytes; the
-		// walk refuses it.
+		// The walk refuses a file one reader reads differently from another: a
+		// "Verdict" beside verdict, a member written twice, bytes that are not
+		// UTF-8. json.Unmarshal reads all of those.
 		var raw map[string]any
-		if !utf8.Valid(data) || json.Unmarshal(data, &raw) != nil {
-			return true
+		if receiptverify.ValidateReceiptMemberNames(data) != nil || json.Unmarshal(data, &raw) != nil || declares(raw, "receipts") {
+			return len(files), true
 		}
 		if s, _ := raw["prev_hash"].(string); strings.TrimSpace(s) != "" {
-			return true
+			return len(files), true
 		}
 	}
-	return receipts == 0
+	return len(files), len(files) == 0
 }
 
 // unchainedPackResult describes a pack that makes no chaining claim. There is
 // no chain to walk, so the check did not run; it used to be counted as passed.
-func unchainedPackResult(pack *packFiles, checkName, receiptsDir string) CheckResult {
-	entries, _ := pack.readDir(receiptsDir)
-	n := 0
-	for _, e := range entries {
-		if !e.IsDir() && filepath.Ext(e.Name()) == ".json" {
-			n++
-		}
-	}
+func unchainedPackResult(checkName string, receipts int) CheckResult {
 	return notRun(checkName, fmt.Sprintf("%d receipts carry no prev_hash: this pack asserts no chain of custody, "+
-		"so there is no chain to check", n))
+		"so there is no chain to check", receipts))
 }

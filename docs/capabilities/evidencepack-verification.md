@@ -48,7 +48,12 @@ intact and never `VERIFIED`. A receipt with no `signature_version` is not
 checked and is `UNVERIFIABLE` too. Every receipt file is read by the parser
 `receipt_verify` uses: a file that writes a member twice, or spells a receipt
 member in another letter case, fails `bundle_format` and no receipt check
-runs. The route evaluates no policy. The route and the
+runs. `receipt_signatures` also covers the signed receipts inside those files
+and in the JSON files under `07_ATTESTATIONS/`, and lists its first 100 errors.
+A bundle whose files under `receipts/` and `02_PROOFGRAPH/receipts/` and JSON
+files under `07_ATTESTATIONS/` hold more than 32 MiB or 1,000,000 JSON values
+together fails `bundle_format`.
+The route evaluates no policy. The route and the
 CLI derive their outcome with one rule: any failed check fails the result, an
 unverifiable or missing required check leaves it `UNVERIFIABLE`, and a result
 in which no check ran is never a pass.

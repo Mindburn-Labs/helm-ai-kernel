@@ -28,6 +28,37 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+### Security
+
+- `helm-ai-kernel verify` reads every receipt file of a pack. It reads
+  `receipts/` and `02_PROOFGRAPH/receipts/` together, takes a file there that
+  holds JSON with a receipt in it whatever its name, and checks signed receipts
+  inside arrays, bundles and other objects, also in `07_ATTESTATIONS/`. A signed
+  receipt that spells a receipt member in another letter case, such as
+  `Verdict`, fails. `--require-tee` and `evidence correlate-host` use the same
+  list of receipt files. See [Verification](docs/VERIFICATION.md) for what is
+  read.
+- `POST /api/v1/evidence/verify` checks the same signed receipts as
+  `helm-ai-kernel verify`. The counts in its `receipt_signatures` check include
+  all of them. It fails a bundle with more than 10,000 receipts that are not a
+  receipt file of their own, and lists the first 100 errors of that check.
+
+### Changed
+
+- A pack that verified before can fail now. `embedded_signature_trust` fails,
+  and names up to five files, for a receipt or attestation file that cannot be
+  read, is not JSON or writes a member twice, as well as for a signature that
+  does not verify. The chain checks fail for a chain stored in both receipts
+  directories, for a receipts directory with a bundle, an array or a file of
+  several JSON lines, and for a receipt that spells a member in another letter
+  case. `evidence correlate-host` exits 2 for a bundle, an array or a receipt
+  member of the wrong type.
+- Upgrade note: all files under the receipts directories of a pack and the JSON
+  files under `07_ATTESTATIONS/` may hold 32 MiB and 1,000,000 JSON values
+  together. `helm-ai-kernel verify`, `evidence correlate-host` and
+  `POST /api/v1/evidence/verify` refuse a larger pack, and name the limit and the
+  size they measured. No option raises the limit. An evidence export holds at
+  most 10,000 receipts; at 1 KB each they are about 10 MB.
 - The local agent hook now decides commands that delete hosted data, as it does
   `aws s3 rm` and `terraform destroy`: `gh repo delete` and the other `gh`
   delete commands, `gh api -X DELETE`, AWS `delete-*` and `terminate-*`
@@ -42,6 +73,8 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   where a word computed at run time may be the subcommand or an option, as in
   `gh api $URL` or `docker compose $FILES up`. See
   `docs/reference/workstation-governance.md`.
+
+### Fixed
 
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
   `terraform`, `git` and `kubectl`.

@@ -170,7 +170,7 @@ func TestEvidenceVerifyUnderAKeyRingReportsALegacyReceiptAsNotChecked(t *testing
 		t.Fatalf("verifyTrustedEvidenceReceipt under a KeyRing = %v, want the legacy refusal", err)
 	}
 	result := evidenceVerification{}
-	checkEvidenceReceiptSignatures(&result, []*contracts.Receipt{legacy}, svc)
+	checkEvidenceReceiptSignatures(&result, &evidenceBundle{}, []*contracts.Receipt{legacy}, svc)
 	if len(result.ChecksRun) != 1 || result.ChecksRun[0].Status != "UNVERIFIABLE" {
 		t.Fatalf("receipt_signatures under a KeyRing = %+v for an unversioned receipt, want UNVERIFIABLE (not checked)", result.ChecksRun)
 	}
@@ -184,13 +184,13 @@ func TestEvidenceVerifyUnderAKeyRingReportsALegacyReceiptAsNotChecked(t *testing
 		t.Fatal(err)
 	}
 	result = evidenceVerification{}
-	checkEvidenceReceiptSignatures(&result, []*contracts.Receipt{current}, svc)
+	checkEvidenceReceiptSignatures(&result, &evidenceBundle{}, []*contracts.Receipt{current}, svc)
 	if len(result.ChecksRun) != 1 || result.ChecksRun[0].Status != "VERIFIED" {
 		t.Fatalf("a receipt.v5 receipt under a KeyRing = %+v, want VERIFIED", result.ChecksRun)
 	}
 	current.Status = "TAMPERED"
 	result = evidenceVerification{}
-	checkEvidenceReceiptSignatures(&result, []*contracts.Receipt{current}, svc)
+	checkEvidenceReceiptSignatures(&result, &evidenceBundle{}, []*contracts.Receipt{current}, svc)
 	if len(result.ChecksRun) != 1 || result.ChecksRun[0].Status != "FAILED" {
 		t.Fatalf("a tampered receipt.v5 receipt under a KeyRing = %+v, want FAILED", result.ChecksRun)
 	}
@@ -322,5 +322,15 @@ func TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes(t *testing.T) {
 				t.Fatalf("the refusal must name the file and the reason (%s): %+v", tc.want, result["errors"])
 			}
 		})
+	}
+
+	// The same receipt under a name the route did not take for a receipt was
+	// left out of the count and of every check.
+	for _, file := range []string{"receipts/deny-2.JSON", "receipts/deny-2.ndjson", "receipts/deny-2.txt", "02_PROOFGRAPH/receipts/deny-2.json"} {
+		bundle := sealedEvidenceBundleOfFiles(t, svc, "sess-a", map[string][]byte{"receipts/deny-1.json": genuine, file: shadow}, []*contracts.Receipt{denial})
+		result := postEvidenceVerification(t, mux, "/api/v1/evidence/verify", bundle)
+		if result["outcome"] != "FAILED" || !resultErrorsContain(result, file) {
+			t.Errorf("%s: outcome = %v, want FAILED naming the file: %+v", file, result["outcome"], result)
+		}
 	}
 }

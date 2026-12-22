@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -131,9 +132,9 @@ func cloneReceipt(t *testing.T, receipt map[string]any, changes map[string]any) 
 	return out
 }
 
-// otherEd25519Key is a well-formed public key that signed nothing here: the
-// first RFC 8032 test vector's.
-const otherEd25519Key = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+// otherEd25519Key is a well-formed public key that signed nothing here: the one
+// of the all-zero seed.
+var otherEd25519Key = hex.EncodeToString(ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)).Public().(ed25519.PublicKey))
 
 // A receipt with no public_key_set printed TAMPERED and exited 1 with
 // trusted: true beside it: "the file carries no key" was reported as "the

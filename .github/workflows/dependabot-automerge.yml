@@ -40,7 +40,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: Mindburn-Labs/platform-actions/.github/workflows/dependabot-auto-merge.yml@v2.0.1 # v2.0.4
+    uses: Mindburn-Labs/platform-actions/.github/workflows/dependabot-auto-merge.yml@4c726c2c4629fd2a3f4454991c49ae4e58a416b3 # v2.4.0
     secrets:
       MINDBURN_FLUX_APP_ID: ${{ secrets.MINDBURN_FLUX_APP_ID }}
       MINDBURN_FLUX_PRIVATE_KEY: ${{ secrets.MINDBURN_FLUX_PRIVATE_KEY }}

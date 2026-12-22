@@ -24,7 +24,7 @@ PUSHING_FIXTURES = (
 SKIPPED_FOLDERS = {"node_modules", "target", "venv"}
 CREATES_REPOSITORY = {
     ".py": re.compile(r"""["']git["'][^\])]*?["'](?:init|clone)["']|\bgit\((?:[\w.]+, )?["'](?:init|clone)["']"""),
-    ".sh": re.compile(r"""\bgit (?:-\S+ (?:"[^"]*"|\S+) )*(?:init|clone)\b"""),
+    ".sh": re.compile(r"""\bgit (?:-\S+ (?:"[^"]*"[^\s"]*|[^\s"]\S*) )*(?:init|clone)\b"""),
     ".go": re.compile(r"""["']git["'][^)]*?["'](?:init|clone)["']|\bgit\(["'](?:init|clone)["']"""),
 }
 ISOLATED = {

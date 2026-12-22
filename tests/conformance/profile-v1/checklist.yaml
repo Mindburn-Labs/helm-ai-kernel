@@ -138,12 +138,13 @@ checks:
 
     - id: delegation.session_tools
       axis: 4
-      title: "A delegate cannot use more tools than its session was granted"
+      title: "A delegate cannot use a tool that its session was not granted"
       verification:
         kind: go_test
-        target: "./core/pkg/identity/..."
-        match: "TestDelegationSession_EffectiveTools"
+        target: "./core/pkg/guardian/..."
+        match: "TestGuardian_Delegation_ValidSession_Allow|TestGuardian_Delegation_ToolScopeViolation_Deny"
       references:
+        - "core/pkg/guardian/interceptor.go"
         - "core/pkg/identity/delegation.go"
       required: true
 

@@ -59,6 +59,10 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `POST /api/v1/evidence/verify` refuse a larger pack, and name the limit and the
   size they measured. No option raises the limit. An evidence export holds at
   most 10,000 receipts; at 1 KB each they are about 10 MB.
+- The conformance checklist requires two more checks.
+  `delegation.narrowing_only` was optional; it now names the managed policy tests
+  and is required. `delegation.session_tools` is new: a delegate cannot use a
+  tool that its session was not granted.
 
 ### Fixed
 

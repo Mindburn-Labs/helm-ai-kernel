@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"math/rand"
 	"strings"
 	"testing"
@@ -87,16 +86,9 @@ func TestManagedPolicyPDPDeniesWhenTheDecisionCannotBeHashed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	original := computeDecisionHash
-	t.Cleanup(func() { computeDecisionHash = original })
-	computeDecisionHash = func(*DecisionResponse) (string, error) { return "", errors.New("no hash") }
+	withFailingDecisionHasher(t)
 	resp, err := p.Evaluate(context.Background(), &DecisionRequest{Action: "READ", Context: map[string]any{"effect_class": "E0"}})
-	if !errors.Is(err, ErrPDPHashFailure) {
-		t.Fatalf("error = %v, want %v", err, ErrPDPHashFailure)
-	}
-	if resp == nil || resp.Allow || resp.DecisionHash != "" || resp.ReasonCode != string(contracts.ReasonPDPError) {
-		t.Fatalf("response = %+v, want a denial with reason %q and no hash", resp, contracts.ReasonPDPError)
-	}
+	assertHashFailureDeny(t, resp, err)
 }
 
 // When the transport bound the kernel catalog's class over a lower or

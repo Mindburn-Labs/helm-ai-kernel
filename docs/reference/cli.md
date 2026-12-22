@@ -136,11 +136,11 @@ The first line of the text output, and `outcome` with `--json`, is one of:
 | `ADMISSIBLE` | 0 | Every signature verifies under `--trusted-public-key-file` and no other check failed. For two or more receipts that includes closure: each signed `prev_hash` matches the receipt before it. |
 | `UNVERIFIED` | 1 | A receipt is not accepted under the supplied key, and no key in the file shows a change. A permit or gateway binding that fails its check is also reported here. |
 | `TAMPERED` | 1 | A signature does not match the key the file itself carries for that receipt. |
-| `BROKEN_CHAIN` | 1 | Every receipt signature verifies under the supplied key, but a receipt is missing, repeated, out of order or altered outside its signed members. The text output prints `BROKEN CHAIN`. |
+| `BROKEN_CHAIN` | 1 | Every receipt signature verifies under the supplied key, but a receipt is missing, repeated, out of order or altered outside its signed members, or the receipts were never one chain. The text output prints `BROKEN CHAIN`. |
 
 A file that cannot be read or parsed, that holds no receipts, or that holds a
 receipt without `signature_version` exits 1 with an error and no report. Bad
-or missing flags, and arguments after the one file, exit 2.
+or missing flags, a second `--receipt` and arguments after the one file exit 2.
 
 The key the file carries for a receipt is its `public_key_set.ed25519`, or
 else the `public_key_hex` of the bundle around it; a bundle key is not

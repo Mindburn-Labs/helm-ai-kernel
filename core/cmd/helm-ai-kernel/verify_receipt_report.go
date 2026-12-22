@@ -212,7 +212,7 @@ func (r receiptReport) writeText(w io.Writer) {
 	writeText(w, "  trusted:   %v\n", r.signerTrusted)
 	writeText(w, "  anchor:    %s\n", r.anchor)
 	if r.verification.GatewayReceipts > 0 {
-		writeText(w, "  gateway:   %d gateway receipt(s), %d binding document(s) checked\n", r.verification.GatewayReceipts, r.verification.BindingsChecked)
+		writeText(w, "  gateway:   %d gateway receipt(s), %d binding document(s) verified\n", r.verification.GatewayReceipts, r.verification.BindingsChecked)
 	}
 	if r.file.chain {
 		r.writeChain(w)
@@ -240,7 +240,7 @@ func (r receiptReport) writeIntegrity(w io.Writer, signed int) {
 	case notChecked > 0:
 		writeText(w, "  integrity: %d valid, %d invalid, %d not checked (the signature over the %d signed members, under the key the file carries for each receipt, where it carries one)\n", valid, invalid, notChecked, signed)
 	default:
-		writeText(w, "  integrity: %v (the signature over the %d signed members, under the key the file carries)\n", invalid == 0, signed)
+		writeText(w, "  integrity: %v (the signature over the %d signed members, under the key the file carries for each receipt)\n", invalid == 0, signed)
 	}
 }
 
@@ -271,7 +271,7 @@ func (r receiptReport) writeHeadline(w io.Writer) {
 		}
 	case receiptBrokenChain:
 		headline(ColorRed, "BROKEN CHAIN — every receipt signature verifies under the supplied key, but the receipts are not an unbroken sequence")
-		_, _ = fmt.Fprintf(w, "  A receipt is missing, repeated, out of order or altered outside its signed members. Do not read the file as the whole record.\n")
+		_, _ = fmt.Fprintf(w, "  A receipt is missing, repeated, out of order or altered outside its signed members, or these receipts were never one chain.\n  Do not read the file as one complete record.\n")
 	default:
 		r.writeUnverifiedHeadline(w, headline)
 	}
@@ -289,7 +289,7 @@ func (r receiptReport) writeUnverifiedHeadline(w io.Writer, headline func(color,
 			writeText(w, "  Each signature matches the key the file carries, but a key that arrives inside the file is not a trust root.\n")
 		}
 	default:
-		headline(ColorRed, "UNVERIFIED — no check ran on this file")
+		headline(ColorRed, "UNVERIFIED — no check ran under the supplied key")
 	}
 }
 
@@ -320,14 +320,21 @@ func (r receiptReport) writeUnsigned(w io.Writer) {
 		}
 		return
 	}
+	listed := false
 	for i, unsigned := range r.file.unsigned {
 		if len(unsigned) > 0 {
+			listed = true
 			writeText(w, "  unsigned:  receipt[%d]: %s\n", i, strings.Join(unsigned, ", "))
 		}
 	}
 	if len(r.file.unsignedOuter) > 0 {
+		listed = true
 		writeText(w, "  unsigned:  beside the receipts: %s\n", strings.Join(r.file.unsignedOuter, ", "))
 	}
-	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins the ones the\n")
-	writeText(w, "             receipt format defines, except transparency, log_id and leaf_index; nothing pins any other name or the last receipt's\n")
+	if !listed {
+		return
+	}
+	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins what this verifier\n")
+	writeText(w, "             reads from the ones the receipt format defines, except transparency, log_id and leaf_index. Nothing pins a name the\n")
+	writeText(w, "             format does not define, at any level, or these members of the last receipt\n")
 }

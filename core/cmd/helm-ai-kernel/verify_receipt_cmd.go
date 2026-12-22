@@ -44,7 +44,15 @@ func runVerifyReceiptCmd(args []string, stdout, stderr io.Writer) int {
 		trustedPublicKeyFile string
 		jsonOutput           bool
 	)
-	cmd.StringVar(&receiptPath, "receipt", "", "Kernel receipt.v5 JSON file: one receipt, an array of receipts, or a {\"receipts\": [...]} bundle")
+	// A second --receipt would replace the first, and a pass would then read as
+	// a pass for both files.
+	cmd.Func("receipt", "Kernel receipt.v5 JSON file: one receipt, an array of receipts, or a {\"receipts\": [...]} bundle", func(path string) error {
+		if receiptPath != "" {
+			return errors.New("--receipt takes one file and was given more than once")
+		}
+		receiptPath = path
+		return nil
+	})
 	cmd.StringVar(&trustedPublicKeyFile, "trusted-public-key-file", "", "Caller-owned Ed25519 public key file")
 	cmd.BoolVar(&jsonOutput, "json", false, "Print JSON (alias for --format=json)")
 	formatFlag := cliui.RegisterFormat(cmd, cliui.FormatText)
@@ -138,8 +146,9 @@ type receiptFileMembers struct {
 	chain bool
 	// unsigned lists, for each receipt, its members outside the signed envelope.
 	unsigned [][]string
-	// unsignedOuter lists the members of a bundle that no check reads: every
-	// one but the receipts, permits and gateway bindings.
+	// unsignedOuter lists the members of a bundle that nothing signs: every one
+	// but the receipts, permits and gateway bindings. public_key_hex is among
+	// them; it is compared with keyless receipts and never trusted.
 	unsignedOuter []string
 }
 

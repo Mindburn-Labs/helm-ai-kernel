@@ -60,9 +60,11 @@ the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
 `unsigned_members`: no signature covers them, and rewriting them in a single
 receipt changes neither `integrity_valid` nor the exit status. In a chain, the
-next receipt's signed `prev_hash` pins the members the receipt format defines,
-except `transparency`, `log_id` and `leaf_index`. Nothing pins a member with
-any other name, or those of the last receipt. The file is read by the parser
+next receipt's signed `prev_hash` pins what the verifier reads from the members
+the receipt format defines, except `transparency`, `log_id` and `leaf_index`.
+It reads numbers in free-form members such as `metadata` at double precision.
+Nothing pins a name the format does not define, at any level, or the unsigned
+members of the last receipt. The file is read by the parser
 `receipt_verify` uses, so the rules under
 [Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
 

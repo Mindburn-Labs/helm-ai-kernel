@@ -4,12 +4,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
+	helmcrypto "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/crypto"
 )
 
 // frozenChain is the receipts bundle the public sample is cut from. Its
@@ -452,12 +458,12 @@ func TestVerifyReceiptCLICountsGatewayBindings(t *testing.T) {
 	}
 	all := verifyReceiptBytes(t, raw, export.PublicKeyHex)
 	all.requireOutcome(t, 0, "ADMISSIBLE")
-	if want := fmt.Sprintf("gateway:   %d gateway receipt(s), %d binding document(s) checked", receipts, bindings); !strings.Contains(all.text, want) {
+	if want := fmt.Sprintf("gateway:   %d gateway receipt(s), %d binding document(s) verified", receipts, bindings); !strings.Contains(all.text, want) {
 		t.Fatalf("missing %q:\n%s", want, all.text)
 	}
 	one := verifyReceiptDocument(t, export.Receipts[0], export.PublicKeyHex)
 	one.requireOutcome(t, 0, "ADMISSIBLE")
-	if !strings.Contains(one.text, "gateway:   1 gateway receipt(s), 0 binding document(s) checked") {
+	if !strings.Contains(one.text, "gateway:   1 gateway receipt(s), 0 binding document(s) verified") {
 		t.Fatalf("the report must say the gateway facts went unchecked:\n%s", one.text)
 	}
 }
@@ -482,6 +488,23 @@ func TestVerifyReceiptCLIEscapesTheFile(t *testing.T) {
 		"receipt":  verifyReceiptDocument(t, hostile, chain.PublicKeyHex),
 		"chain":    verifyReceiptDocument(t, []any{hostile, chain.Receipts[1]}, chain.PublicKeyHex),
 		"tampered": verifyReceiptDocument(t, map[string]any{"receipts": []any{hostile}, "public_key_hex": chain.PublicKeyHex, forged: 1}, chain.PublicKeyHex),
+	}
+	// The reason of a failed check quotes the document it read.
+	binding := []byte(`{` + string(quoted) + `:{"a":1,"a":2}}`)
+	digest := sha256.Sum256(binding)
+	signer, err := helmcrypto.NewEd25519Signer("verify-receipt-escape")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := &contracts.Receipt{ReceiptID: "bound", DecisionID: "d", EffectID: "e", Status: "s", Verdict: "DENY", OutputHash: hex.EncodeToString(digest[:]), LamportClock: 1, Timestamp: time.Unix(1700000000, 0).UTC()}
+	if err := signer.SignReceipt(bound); err != nil {
+		t.Fatal(err)
+	}
+	reports["failed check"] = verifyReceiptDocument(t, map[string]any{
+		"receipts": []any{bound}, "gateway_bindings": map[string][]byte{"bound": binding},
+	}, signer.PublicKey())
+	if failed := reports["failed check"]; failed.checks["identity"] != "pass" || failed.checks["binding"] != "fail" {
+		t.Fatalf("the binding must be what fails: %v", failed.checks)
 	}
 	refusals := map[string]verifyReceiptRun{
 		"member path":    verifyReceiptBytes(t, nested, chain.PublicKeyHex),
@@ -513,6 +536,7 @@ func TestVerifyReceiptCLIEscapesTheFile(t *testing.T) {
 func TestVerifyReceiptCLIRefusesFilesItWouldNotCheck(t *testing.T) {
 	receiptPath, keyPath, _ := persistEvaluateReceiptFile(t)
 	for name, args := range map[string][]string{
+		"second flag":    {"--receipt", "second.json", "--receipt", receiptPath, "--trusted-public-key-file", keyPath},
 		"after the flag": {"--receipt", receiptPath, "second.json", "--trusted-public-key-file", keyPath},
 		"positional":     {receiptPath, "second.json", "--trusted-public-key-file", keyPath},
 	} {

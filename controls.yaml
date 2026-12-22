@@ -2026,6 +2026,12 @@ removal_proofs:
     tests:
       - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
   - control: CTL-064
+    file: core/cmd/helm-ai-kernel/verify_cmd.go
+    find: "os.WriteFile(jsonOutFile, safejson.Escape(data), 0644)"
+    replace: "os.WriteFile(jsonOutFile, append(safejson.Escape(nil), data...), 0644)"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
+  - control: CTL-064
     file: core/cmd/helm-ai-kernel/host_evidence_cmd.go
     find: "\t\twriteText(stderr, \"Error: correlate host evidence: %s\\n\", err)\n"
     replace: "\t\tfmt.Fprintf(stderr, \"Error: correlate host evidence: %s\\n\", err)\n"
@@ -6773,8 +6779,8 @@ controls:
       reader cannot take a top-level verdict for a checked receipt's. Only
       JSON whitespace is allowed around a receipt document and around the
       trust root of VerifyJSON. The parser refuses a document that is not
-      UTF-8, and chain_integrity and lamport_monotonicity fail a pack whose
-      receipts directory holds such a file. A refusal of the parser quotes the
+      UTF-8, and chain_integrity and lamport_monotonicity fail a pack when a
+      receipt file they read is not UTF-8. A refusal of the parser quotes the
       member names and string values it takes from the document and escapes
       what does not print, so a refused file cannot write control characters
       to the terminal through it. The JSON output of receipt_verify, of
@@ -6903,6 +6909,7 @@ controls:
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
       removal:
         - "core/pkg/receiptverify.TestCaseVariantMembersCannotShadowSignedFields"
         - "core/pkg/receiptverify.TestCaseVariantSpellingsOfKnownMembersAreRejected"
@@ -6957,6 +6964,7 @@ controls:
         - "core/cmd/helm-ai-kernel.TestVerifyReceiptCLIJSONCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestJSONOutputOfAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
+        - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
       bypass:
         - "core/pkg/receiptverify.TestIntegrityDetailIsTrueOfAChain"
         - "core/pkg/receiptverify.TestIntegrityDetailSaysWhatPrevHashCovers"

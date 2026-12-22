@@ -224,9 +224,11 @@ func TestJSONOutputOfAPackCannotWriteTheTerminal(t *testing.T) {
 		"verify --proof":   {runVerifyCmd, []string{"--proof", proofPath, "--json"}, "pack" + forgedC1},
 		"decision receipt": {runVerifyCmd, []string{"decision-receipt", decisionPath, "--json"}, "who" + forgedC1},
 		"external receipt": {runVerifyCmd, []string{"external-receipt", "--chain", chainPath, "--public-key", chainKey, "--json"}, "chain" + forgedC1},
-		"correlate-host":   {runEvidenceCmd, []string{"correlate-host", "--bundle", attached, "--json"}, "host" + forgedC1},
-		"replay":           {runReplayCmd, []string{"--json", "--evidence", tapeDir}, "run" + forgedC1},
-		"replay, refused":  {runReplayCmd, []string{"--json", "--evidence", brokenTape}, ""},
+		"attach-host-chain": {runEvidenceCmd, []string{"attach-host-chain", "--bundle", hostPack, "--chain", chainPath,
+			"--out", filepath.Join(dataDir, "out"+forgedC1), "--source", "test", "--json"}, "out" + forgedC1},
+		"correlate-host":  {runEvidenceCmd, []string{"correlate-host", "--bundle", attached, "--json"}, "host" + forgedC1},
+		"replay":          {runReplayCmd, []string{"--json", "--evidence", tapeDir}, "run" + forgedC1},
+		"replay, refused": {runReplayCmd, []string{"--json", "--evidence", brokenTape}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
@@ -259,6 +261,26 @@ func writeJSONFile(t *testing.T, path string, value any) {
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The audit report verify writes to a file is the same JSON, and --json-out can
+// name the terminal.
+func TestVerifyJSONOutFileCannotWriteTheTerminal(t *testing.T) {
+	dataDir := t.TempDir()
+	t.Setenv("HELM_DATA_DIR", dataDir)
+	packDir := writeCLIPack(t, dataDir, cliPack{indexFields: map[string]any{"envelope_id": "ep_" + forgedC1}})
+	path := filepath.Join(dataDir, "audit.json")
+	var stdout, stderr bytes.Buffer
+	runVerifyCmd([]string{"--allow-self-attested", "--json-out", path, packDir}, &stdout, &stderr)
+	written, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v\nstdout: %q\nstderr: %q", err, stdout.String(), stderr.String())
+	}
+	assertNoForgedOutput(t, string(written))
+	var report any
+	if err := json.Unmarshal(written, &report); err != nil || !holdsString(report, "ep_"+forgedC1) {
+		t.Fatalf("a JSON reader must get envelope_id as the pack states it (%v): %q", err, written)
 	}
 }
 

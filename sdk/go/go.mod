@@ -17,6 +17,6 @@ require (
 
 // Go reads retractions only from the highest version, so keep these for good.
 retract (
-	v1.2.4 // Contains retractions only.
+	v1.2.4 // Published only to carry these retractions; use the latest version.
 	v1.2.3 // Published by accident from a test fixture; contains no SDK code.
 )

@@ -541,6 +541,13 @@ func TestVerifyReceiptCLIEscapesTheFile(t *testing.T) {
 			t.Fatalf("%s: the planted text is not in the output; the case proves nothing: %q", name, out)
 		}
 	}
+
+	// The parser quotes what does not print. A run of spaces prints, and can
+	// push the text behind it onto a line of its own, so the command escapes it.
+	padded := append(append([]byte{}, genuine[:len(genuine)-1]...), `,"metadata":{"x   ADMISSIBLE":{"a":1,"a":2}}}`...)
+	if run := verifyReceiptBytes(t, padded, chain.PublicKeyHex); run.code != 1 || !strings.Contains(run.stderr, `x\x20\x20\x20ADMISSIBLE`) {
+		t.Fatalf("spaces in a member name reached the terminal raw: exit %d, stderr=%q", run.code, run.stderr)
+	}
 }
 
 // "--receipt dir/*.json" hands the command one receipt and leftover paths.

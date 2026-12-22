@@ -128,9 +128,11 @@ func runVerifyReceiptCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// refuseReceiptFile reports a file that did not parse. The parser's reason can
-// quote the file, member names included, so the text form is escaped: a raw
-// one could clear the terminal and print an ADMISSIBLE line of its own.
+// refuseReceiptFile reports a file that did not parse. The parser's reason
+// quotes the file, member names included. The parser escapes what does not
+// print; textSafe also escapes runs of spaces and characters that print blank,
+// which could push the file's text onto a line of its own. A backslash the
+// parser wrote is doubled by it.
 func refuseReceiptFile(stderr io.Writer, err error, format cliui.Format) int {
 	if !format.IsJSON() {
 		err = errors.New(textSafe(err.Error()))

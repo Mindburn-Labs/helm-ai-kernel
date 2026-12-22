@@ -570,7 +570,7 @@ func TestIntegrityDetailSaysWhatPrevHashCovers(t *testing.T) {
 			}
 			for _, want := range []string{"members the receipt format defines", "every key inside metadata, subject, evidence and public_key_set",
 				"except transparency, log_id and leaf_index", "does not define, on the receipt or on an object it holds",
-				"absent, null or empty", "below double precision", "below a nanosecond", "such as Z or +00:00", "ill-formed text"} {
+				"absent, null or empty", "below double precision", "below a nanosecond", "a number, or a time at one offset, is spelled, such as Z or +00:00", "ill-formed text"} {
 				if !strings.Contains(detail, want) {
 					t.Errorf("the integrity detail must say what prev_hash covers (missing %q): %s", want, detail)
 				}

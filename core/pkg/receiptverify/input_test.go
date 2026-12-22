@@ -221,7 +221,7 @@ func TestRefusalsNameWhereTheMemberIs(t *testing.T) {
 // hostileText is what a file can hold to rewrite the output of a command that
 // prints it raw: clear the screen, go to the top left corner, turn green and
 // print a verdict on a line of its own.
-const hostileText = "\x1b[2J\x1b[H\x1b[32mADMISSIBLE\nVERIFIED \u202e\u009b"
+const hostileText = "\x1b[2J\x1b[H\x1b[32mADMISSIBLE\nVERIFIED \u202e\u009b\x7f"
 
 // requireOneSafeLine fails when a refusal holds a character that moves the
 // cursor, reorders text or does not print.
@@ -274,6 +274,10 @@ func TestRefusalsQuoteTextFromTheFile(t *testing.T) {
 		// Ordinary names and values read as before.
 		"plain names": {string(appendMembers(raw, `"metadata":{"trace-id":{"Span_7":[{"c":1,"c":2}]}}`)),
 			`duplicate object member "c" at $.metadata.trace-id.Span_7[0]`},
+		"a time that is not one": {string(replaceOnce(t, raw, `"created_at":"0001-01-01T00:00:00Z"`, `"created_at":`+string(hostile))),
+			`parse receipt[0]: parsing time "\\u001b[2J`},
+		"a permit's time that is not one": {`{"receipts":[` + string(raw) + `],"permits":[{"expires_at":` + string(hostile) + `}]}`,
+			`parse receipts bundle: permits: parsing time "\\u001b[2J`},
 		"trailing object": {string(raw) + ` {}`, `receipt has a trailing JSON value beginning with {`},
 		"trailing number": {string(raw) + ` 1.50`, `receipt has a trailing JSON value beginning with 1.50`},
 		"trailing word":   {string(raw) + ` true`, `receipt has a trailing JSON value beginning with true`},

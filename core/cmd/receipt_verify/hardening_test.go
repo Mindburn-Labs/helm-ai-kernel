@@ -83,6 +83,7 @@ func TestRefusalCannotWriteTheTerminal(t *testing.T) {
 		"a member name on the path": withMember(`"metadata":{` + forged + `:{"a":1,"a":2}}`),
 		"a repeated member name":    withMember(`"metadata":{` + forged + `:1,` + forged + `:2}`),
 		"a trailing string":         []byte(string(raw) + "\n" + forged),
+		"a time that is not one":    withMember(`"provenance":{"generated_at":` + strings.TrimSuffix(forged, `"`) + "\x7f\"}"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			code, stdout, stderr := execute(t, "--receipt", writeFile(t, "forged.json", doc), "--key", key)
@@ -98,8 +99,8 @@ func TestRefusalCannotWriteTheTerminal(t *testing.T) {
 					t.Fatalf("the refusal prints %q from the file raw: %q", r, stderr)
 				}
 			}
-			if !strings.Contains(line, `"\x1b[2J\x1b[H\x1b[32mVERIFIED`) {
-				t.Errorf("the refusal must name the text it refused, quoted: %q", stderr)
+			if !strings.Contains(line, `[2J`) || !strings.Contains(line, `[32mVERIFIED`) {
+				t.Errorf("the refusal must name the text it refused, escaped: %q", stderr)
 			}
 		})
 	}

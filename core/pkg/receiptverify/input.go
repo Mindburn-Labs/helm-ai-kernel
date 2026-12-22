@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"reflect"
 	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 )
@@ -56,7 +59,7 @@ func (input rawReceiptInput) bundle(anyProfile bool) (Bundle, error) {
 		}
 		var receipt *contracts.Receipt
 		if err := json.Unmarshal(rawReceipt, &receipt); err != nil {
-			return Bundle{}, fmt.Errorf("parse receipt[%d]: %w", i, err)
+			return Bundle{}, fmt.Errorf("parse receipt[%d]: %w", i, decodeError{err})
 		}
 		b.Receipts = append(b.Receipts, receipt)
 	}
@@ -154,6 +157,28 @@ func bundleDecoyMember(object map[string]json.RawMessage) (member, receiptMember
 	return "", "", false
 }
 
+// decodeError is a decoding failure whose text may quote the document. The
+// time package quotes the value it could not parse but leaves DEL as it is, so
+// what does not print is escaped here, whichever decoder wrote the text.
+type decodeError struct{ err error }
+
+func (e decodeError) Unwrap() error { return e.err }
+
+func (e decodeError) Error() string {
+	var b strings.Builder
+	for text := e.err.Error(); text != ""; {
+		r, size := utf8.DecodeRuneInString(text)
+		if (r == utf8.RuneError && size == 1) || !strconv.IsPrint(r) {
+			quoted := strconv.Quote(text[:size])
+			b.WriteString(quoted[1 : len(quoted)-1])
+		} else {
+			b.WriteString(text[:size])
+		}
+		text = text[size:]
+	}
+	return b.String()
+}
+
 // jsonWhitespace is the whitespace RFC 8259 allows around a document.
 // bytes.TrimSpace also drops Unicode whitespace (no-break space, NEL, vertical
 // tab, form feed), and this verifier would then verify a file that jq,
@@ -215,7 +240,7 @@ func normalizeReceiptInput(raw []byte) (rawReceiptInput, error) {
 			value, ok := object[key]
 			if ok {
 				if err := json.Unmarshal(value, target); err != nil {
-					return rawReceiptInput{}, fmt.Errorf("parse receipts bundle: %s: %w", key, err)
+					return rawReceiptInput{}, fmt.Errorf("parse receipts bundle: %s: %w", key, decodeError{err})
 				}
 			}
 		}

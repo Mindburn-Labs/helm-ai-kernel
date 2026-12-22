@@ -873,12 +873,14 @@ const unsignedMemberExamples = "timestamp, tool_name, executor_id, metadata, key
 
 // prevHashCovers says what a signed prev_hash covers of the receipt before it.
 // contracts.ReceiptChainHash hashes the decoded contracts.Receipt, not the
-// bytes of the file: what decoding drops or rounds is outside the hash.
+// bytes of the file, so a difference that decoding drops is outside the hash.
 // TestIntegrityDetailSaysWhatPrevHashCovers keeps each part true.
-const prevHashCovers = "covers the members the receipt format defines, as this verifier decodes them, " +
-	"except transparency, log_id and leaf_index. It does not cover a member name the format does not define, at any level; " +
-	"whether a defined member is absent, null or an empty string; or a change to a number in metadata or subject " +
-	"that is lost at double precision"
+const prevHashCovers = "covers the members the receipt format defines, with every key inside metadata, subject, evidence and public_key_set, " +
+	"except transparency, log_id and leaf_index. It is computed from the decoded receipt, so it does not cover what decoding drops: " +
+	"a member name the format does not define, on the receipt or on an object it holds; " +
+	"for most members, whether the member is absent, null or empty (\"\", 0, [], {} or the year-1 time); " +
+	"a change to a number in metadata or subject below double precision, or to a time below a nanosecond; " +
+	"whether UTC is written Z or +00:00; and which ill-formed text stood where U+FFFD is read"
 
 // checkIntegrity recomputes each receipt's chain hash and compares it with
 // nothing: a receipt does not carry its own hash. It is therefore never a

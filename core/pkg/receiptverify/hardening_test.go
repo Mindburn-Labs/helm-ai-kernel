@@ -495,7 +495,9 @@ func TestIntegrityDetailSaysWhatPrevHashCovers(t *testing.T) {
 	sign := func(clock uint64, prev string) *contracts.Receipt {
 		r := &contracts.Receipt{ReceiptID: "rcpt-" + strconv.FormatUint(clock, 10), DecisionID: "d", EffectID: "e", Status: "DENIED",
 			Verdict: "DENY", LamportClock: clock, PrevHash: prev, Timestamp: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC),
-			Metadata: map[string]any{"note": "n", "amount": float64(1 << 53)}, Provenance: &contracts.ReceiptProvenance{GeneratedBy: "g"}}
+			Metadata: map[string]any{"note": "n", "amount": float64(1 << 53), "text": "m\ufffd"}, Subject: map[string]any{"count": float64(1 << 53)},
+			Evidence: map[string]string{"log": "l"},
+			ToolName: "t\ufffd", Provenance: &contracts.ReceiptProvenance{GeneratedBy: "g"}}
 		if err := signer.SignReceipt(r); err != nil {
 			t.Fatal(err)
 		}
@@ -528,15 +530,29 @@ func TestIntegrityDetailSaysWhatPrevHashCovers(t *testing.T) {
 		edited  []byte
 		covered bool
 	}{
-		"a defined member":             {replaceOnce(t, firstRaw, `"generated_by":"g"`, `"generated_by":"h"`), true},
-		"a metadata key":               {replaceOnce(t, firstRaw, `"note":"n"`, `"note":"n","added":1`), true},
-		"a metadata number":            {replaceOnce(t, firstRaw, `9007199254740992`, `9007199254740994`), true},
-		"an undefined member":          {appendMembers(firstRaw, `"approved_by":"someone"`), false},
-		"an undefined nested member":   {replaceOnce(t, firstRaw, `"generated_by":"g"`, `"generated_by":"g","approved_by":"someone"`), false},
-		"a number below double":        {replaceOnce(t, firstRaw, `9007199254740992`, `9007199254740993`), false},
-		"an absent member, now empty":  {appendMembers(firstRaw, `"tool_name":""`), false},
-		"an absent member, now a null": {appendMembers(firstRaw, `"tool_name":null`), false},
-		"an anchoring member":          {appendMembers(firstRaw, `"leaf_index":7`), false},
+		"a defined member":               {replaceOnce(t, firstRaw, `"generated_by":"g"`, `"generated_by":"h"`), true},
+		"a metadata key":                 {replaceOnce(t, firstRaw, `"note":"n"`, `"note":"n","added":1`), true},
+		"an empty metadata key":          {replaceOnce(t, firstRaw, `"note":"n"`, `"note":"n","added":null`), true},
+		"a subject key":                  {replaceOnce(t, firstRaw, `"count":`, `"added":1,"count":`), true},
+		"an evidence key":                {replaceOnce(t, firstRaw, `"log":"l"`, `"log":"l","added":""`), true},
+		"a public_key_set key":           {replaceOnce(t, firstRaw, `"public_key_set":{`, `"public_key_set":{"added":"",`), true},
+		"a metadata number":              {replaceOnce(t, firstRaw, `"amount":9007199254740992`, `"amount":9007199254740994`), true},
+		"a time by a nanosecond":         {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00.000000001Z"`), true},
+		"a time in another offset":       {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T14:00:00+02:00"`), true},
+		"an undefined member":            {appendMembers(firstRaw, `"approved_by":"someone"`), false},
+		"an undefined nested member":     {replaceOnce(t, firstRaw, `"generated_by":"g"`, `"generated_by":"g","approved_by":"someone"`), false},
+		`an absent member, now ""`:       {appendMembers(firstRaw, `"action":""`), false},
+		"an absent member, now null":     {appendMembers(firstRaw, `"action":null`), false},
+		"an absent member, now 0":        {appendMembers(firstRaw, `"retry_count":0`), false},
+		"an absent member, now []":       {appendMembers(firstRaw, `"witness_signatures":[]`), false},
+		"an absent time, now null":       {replaceOnce(t, firstRaw, `"created_at":"0001-01-01T00:00:00Z"`, `"created_at":null`), false},
+		"a metadata number below double": {replaceOnce(t, firstRaw, `"amount":9007199254740992`, `"amount":9007199254740993`), false},
+		"a subject number below double":  {replaceOnce(t, firstRaw, `"count":9007199254740992`, `"count":9007199254740993`), false},
+		"a time below a nanosecond":      {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00.0000000009Z"`), false},
+		"another spelling of UTC":        {replaceOnce(t, firstRaw, `"timestamp":"2026-09-01T12:00:00Z"`, `"timestamp":"2026-09-01T12:00:00+00:00"`), false},
+		"ill-formed text":                {replaceOnce(t, firstRaw, "\"t\ufffd\"", `"t\udfff"`), false},
+		"ill-formed metadata text":       {replaceOnce(t, firstRaw, "\"m\ufffd\"", `"m\udfff"`), false},
+		"an anchoring member":            {appendMembers(firstRaw, `"leaf_index":7`), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res := verify(tc.edited)
@@ -549,8 +565,9 @@ func TestIntegrityDetailSaysWhatPrevHashCovers(t *testing.T) {
 					t.Errorf("the integrity detail still claims %q: %s", overclaim, detail)
 				}
 			}
-			for _, want := range []string{"members the receipt format defines", "except transparency, log_id and leaf_index",
-				"does not define, at any level", "double precision", "absent"} {
+			for _, want := range []string{"members the receipt format defines", "every key inside metadata, subject, evidence and public_key_set",
+				"except transparency, log_id and leaf_index", "does not define, on the receipt or on an object it holds",
+				"absent, null or empty", "below double precision", "below a nanosecond", "Z or +00:00", "ill-formed text"} {
 				if !strings.Contains(detail, want) {
 					t.Errorf("the integrity detail must say what prev_hash covers (missing %q): %s", want, detail)
 				}

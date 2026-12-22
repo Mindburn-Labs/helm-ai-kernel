@@ -880,7 +880,7 @@ const prevHashCovers = "covers the members the receipt format defines, with ever
 	"a member name the format does not define, on the receipt or on an object it holds; " +
 	"for most members, whether the member is absent, null or empty (\"\", 0, [], {} or the year-1 time); " +
 	"a change to a number in metadata or subject below double precision, or to a time below a nanosecond; " +
-	"how one time or number is spelled, such as Z or +00:00; and which ill-formed text stood where U+FFFD is read"
+	"how a number, or a time at one offset, is spelled, such as Z or +00:00; and which ill-formed text stood where U+FFFD is read"
 
 // checkIntegrity recomputes each receipt's chain hash and compares it with
 // nothing: a receipt does not carry its own hash. It is therefore never a

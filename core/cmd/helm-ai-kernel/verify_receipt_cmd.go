@@ -159,8 +159,8 @@ type receiptFileMembers struct {
 // other receipts than the ones checked.
 func readReceiptFileMembers(raw []byte, want int) (receiptFileMembers, error) {
 	file := receiptFileMembers{chain: true, unsignedOuter: []string{}}
-	// ParseBundle trims with the same call, which takes more than JSON's own
-	// whitespace.
+	// ParseBundle refuses a file with anything but JSON whitespace around the
+	// document, so this trims what it trimmed.
 	raw = bytes.TrimSpace(raw)
 	var documents []json.RawMessage
 	if bytes.HasPrefix(raw, []byte("[")) {

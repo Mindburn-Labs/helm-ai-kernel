@@ -564,8 +564,9 @@ func TestVerifyReceiptCLIRefusesFilesItWouldNotCheck(t *testing.T) {
 	}
 }
 
-// ParseBundle trims Unicode whitespace around the document; the report reads
-// the same bytes.
+// ParseBundle trims JSON whitespace around the document and the report reads
+// the same bytes. Unicode whitespace there is refused, as jq and JSON.parse
+// refuse it.
 func TestVerifyReceiptCLITrimsWhatTheParserTrims(t *testing.T) {
 	chain := loadFrozenChain(t)
 	for _, document := range []any{chain.Receipts[0], chain.Receipts, chain} {
@@ -573,6 +574,13 @@ func TestVerifyReceiptCLITrimsWhatTheParserTrims(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		verifyReceiptBytes(t, []byte("\u00a0\v"+string(raw)+"\u0085\n"), chain.PublicKeyHex).requireOutcome(t, 0, "ADMISSIBLE")
+		verifyReceiptBytes(t, []byte(" \t\r\n"+string(raw)+" \t\r\n"), chain.PublicKeyHex).requireOutcome(t, 0, "ADMISSIBLE")
+		for _, space := range []string{"\u00a0", "\v", "\f", "\u0085"} {
+			for _, text := range []string{space + string(raw), string(raw) + space} {
+				if run := verifyReceiptBytes(t, []byte(text), chain.PublicKeyHex); run.code != 1 || run.text != "" || !strings.Contains(run.stderr, "parse receipt") {
+					t.Errorf("%q beside the document: exit %d, want 1 and a parse refusal\nstdout=%s\nstderr=%s", space, run.code, run.text, run.stderr)
+				}
+			}
+		}
 	}
 }

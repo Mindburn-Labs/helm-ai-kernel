@@ -39,7 +39,8 @@ const (
 const verifyReceiptIntegrityScope = "integrity_valid is the receipt.v5 signature checked over signed_members under the key the file carries for the receipt: " +
 	"its public_key_set.ed25519, or else the public_key_hex of the bundle. " +
 	"It is also false when the file has neither: integrity_status is then not_checked, which shows no change to the file; " +
-	"signer_trusted is the same signature under the caller's key. Neither covers unsigned_members, which can be rewritten without changing either"
+	"signer_trusted is the same signature under the caller's key, and false when no check ran. Neither covers unsigned_members, which can be rewritten without changing either, " +
+	"except the key integrity_valid is checked under"
 
 // embeddedReceiptIntegrity checks a receipt's signature under the Ed25519 key
 // the file carries for it: the receipt's own public_key_set, or else the
@@ -212,7 +213,7 @@ func (r receiptReport) writeText(w io.Writer) {
 	writeText(w, "  trusted:   %v\n", r.signerTrusted)
 	writeText(w, "  anchor:    %s\n", r.anchor)
 	if r.verification.GatewayReceipts > 0 {
-		writeText(w, "  gateway:   %d gateway receipt(s), %d binding document(s) verified\n", r.verification.GatewayReceipts, r.verification.BindingsChecked)
+		writeText(w, "  gateway:   %d gateway receipt(s), %d binding document(s) verified%s\n", r.verification.GatewayReceipts, r.verification.BindingsChecked, r.unestablished())
 	}
 	if r.file.chain {
 		r.writeChain(w)
@@ -271,7 +272,7 @@ func (r receiptReport) writeHeadline(w io.Writer) {
 		}
 	case receiptBrokenChain:
 		headline(ColorRed, "BROKEN CHAIN — every receipt signature verifies under the supplied key, but the receipts are not an unbroken sequence")
-		_, _ = fmt.Fprintf(w, "  A receipt is missing, repeated, out of order or altered outside its signed members, or these receipts were never one chain.\n  Do not read the file as one complete record.\n")
+		_, _ = fmt.Fprintf(w, "  A receipt is missing, repeated, out of order or altered outside its signed members, its clock does not advance, or these receipts were never one chain.\n  Do not read the file as one complete record.\n")
 	default:
 		r.writeUnverifiedHeadline(w, headline)
 	}
@@ -293,13 +294,22 @@ func (r receiptReport) writeUnverifiedHeadline(w io.Writer, headline func(color,
 	}
 }
 
+// unestablished qualifies a check that passed over receipts the supplied key
+// did not vouch for: a forger's own chain links and binds just as well.
+func (r receiptReport) unestablished() string {
+	if r.signerTrusted {
+		return ""
+	}
+	return " (among these receipts only, which the supplied key does not establish)"
+}
+
 // writeChain states closure and every other check. "Unbroken" is a statement
 // about the receipts in the file, not about the ones that may be missing from
 // either end of it.
 func (r receiptReport) writeChain(w io.Writer) {
 	switch receiptCheckStatus(r.verification, receiptverify.CheckClosure) {
 	case receiptverify.StatusPass:
-		writeText(w, "  chain:     unbroken from the first receipt in the file to the last; receipts before or after them are not visible here\n")
+		writeText(w, "  chain:     unbroken from the first receipt in the file to the last; receipts before or after them are not visible here%s\n", r.unestablished())
 	case receiptverify.StatusFail:
 		writeText(w, "  chain:     broken\n")
 	case receiptverify.StatusNotApplicable:
@@ -335,6 +345,6 @@ func (r receiptReport) writeUnsigned(w io.Writer) {
 		return
 	}
 	writeText(w, "             no signature on the same receipt covers these members. In an unbroken chain the next receipt pins what this verifier\n")
-	writeText(w, "             reads from the ones the receipt format defines, except transparency, log_id and leaf_index. Nothing pins a name the\n")
-	writeText(w, "             format does not define, at any level, or these members of the last receipt\n")
+	writeText(w, "             reads from the ones the receipt format defines, except transparency, log_id and leaf_index. It reads free-form members\n")
+	writeText(w, "             such as metadata whole. Nothing pins any other undefined name, the last receipt's or the ones beside the receipts\n")
 }

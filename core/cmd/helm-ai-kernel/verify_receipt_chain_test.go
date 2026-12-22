@@ -269,7 +269,7 @@ func TestVerifyReceiptCLIAcceptsAChain(t *testing.T) {
 					t.Fatalf("a chain report carries a single-receipt %q", single)
 				}
 			}
-			if !strings.Contains(run.text, "chain:     unbroken") {
+			if !strings.Contains(run.text, "chain:     unbroken") || strings.Contains(run.text, "does not establish") {
 				t.Fatalf("the text report does not state closure:\n%s", run.text)
 			}
 		})
@@ -337,7 +337,12 @@ func TestVerifyReceiptCLITamperedChain(t *testing.T) {
 	// key, show no change.
 	verifyReceiptDocument(t, edited, chain.PublicKeyHex).requireOutcome(t, 1, "UNVERIFIED")
 	verifyReceiptDocument(t, chain.Receipts, otherEd25519Key).requireOutcome(t, 1, "UNVERIFIED")
-	verifyReceiptDocument(t, chain, otherEd25519Key).requireOutcome(t, 1, "UNVERIFIED")
+	foreign := verifyReceiptDocument(t, chain, otherEd25519Key)
+	foreign.requireOutcome(t, 1, "UNVERIFIED")
+	// A forger's own receipts link to each other just as well.
+	if !strings.Contains(foreign.text, "which the supplied key does not establish") {
+		t.Fatalf("an unbroken chain of unproven receipts is reported without that qualifier:\n%s", foreign.text)
+	}
 
 	// A receipt's own key is read before the key of the bundle around it.
 	own := []map[string]any{cloneReceipt(t, chain.Receipts[0], map[string]any{"public_key_set": map[string]any{"ed25519": otherEd25519Key}})}
@@ -461,6 +466,11 @@ func TestVerifyReceiptCLICountsGatewayBindings(t *testing.T) {
 	all.requireOutcome(t, 0, "ADMISSIBLE")
 	if want := fmt.Sprintf("gateway:   %d gateway receipt(s), %d binding document(s) verified", receipts, bindings); !strings.Contains(all.text, want) {
 		t.Fatalf("missing %q:\n%s", want, all.text)
+	}
+	forged := verifyReceiptBytes(t, raw, otherEd25519Key)
+	forged.requireOutcome(t, 1, "UNVERIFIED")
+	if want := fmt.Sprintf("%d binding document(s) verified (among these receipts only", bindings); !strings.Contains(forged.text, want) {
+		t.Fatalf("missing %q:\n%s", want, forged.text)
 	}
 	one := verifyReceiptDocument(t, export.Receipts[0], export.PublicKeyHex)
 	one.requireOutcome(t, 0, "ADMISSIBLE")

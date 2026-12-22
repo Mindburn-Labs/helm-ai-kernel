@@ -1815,7 +1815,7 @@
       "id": "CTL-012",
       "title": "Decision receipts are signed and tampering fails",
       "owner": "Mindburn Labs core team (crypto)",
-      "claim": "Every governed decision is persisted with a signed receipt, and a receipt whose verdict or signature was altered fails `helm-ai-kernel verify receipt`, as does a file of several receipts with one missing, repeated or out of order.",
+      "claim": "Every governed decision is persisted with a signed receipt, and a receipt whose verdict or signature was altered fails `helm-ai-kernel verify receipt`, as does a file of several receipts with one missing between two others, repeated or out of order. Receipts left out before the first or after the last are not detected.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [

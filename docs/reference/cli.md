@@ -133,10 +133,10 @@ The first line of the text output, and `outcome` with `--json`, is one of:
 
 | Outcome | Exit | Meaning |
 | --- | --- | --- |
-| `ADMISSIBLE` | 0 | Every signature verifies under `--trusted-public-key-file` and no other check failed. For two or more receipts that includes closure: each signed `prev_hash` matches the receipt before it. |
+| `ADMISSIBLE` | 0 | Every signature verifies under `--trusted-public-key-file` and no other check failed. For two or more receipts that includes closure: each signed `prev_hash` matches the receipt before it and `lamport_clock` advances. |
 | `UNVERIFIED` | 1 | A receipt is not accepted under the supplied key, and no key in the file shows a change. A permit or gateway binding that fails its check is also reported here. |
 | `TAMPERED` | 1 | A signature does not match the key the file itself carries for that receipt. |
-| `BROKEN_CHAIN` | 1 | Every receipt signature verifies under the supplied key, but a receipt is missing, repeated, out of order or altered outside its signed members, or the receipts were never one chain. The text output prints `BROKEN CHAIN`. |
+| `BROKEN_CHAIN` | 1 | Every receipt signature verifies under the supplied key, but a receipt is missing between two others, repeated, out of order or altered outside its signed members, `lamport_clock` does not advance, or the receipts were never one chain. The text output prints `BROKEN CHAIN`. |
 
 A file that cannot be read or parsed, that holds no receipts, or that holds a
 receipt without `signature_version` exits 1 with an error and no report. Bad
@@ -152,10 +152,10 @@ under yours is still `TAMPERED`, and the report says the key is the wrong part.
 With `--json`, `integrity_valid` is the signature checked under the key the
 file carries. It is also `false` when the file carries no key, so read
 `integrity_status` with it: `valid`, `invalid` or `not_checked`.
-`signer_trusted` is the same signature under your key. `checks` lists every
-check with its status and detail, closure included. A chain report lists its
-receipts under `receipts` and has no `receipt_id`, `decision_id`, `verdict` or
-`reason_code` of its own.
+`signer_trusted` is the same signature under your key, and `false` when no
+check ran. `checks` lists every check with its status and detail, closure
+included. A chain report lists its receipts under `receipts` and has no
+`receipt_id`, `decision_id`, `verdict` or `reason_code` of its own.
 
 Closure covers the receipts in the file. It does not show whether receipts
 before the first or after the last were left out. For more than one trusted

@@ -542,6 +542,9 @@ type wordTok struct {
 	// known is how much of a dynamic word's text comes before its first
 	// computed part.
 	known int
+	// single is true when the word is one argument whatever its computed parts
+	// hold: each is quoted, and none is a list such as "$@".
+	single bool
 }
 
 // hasGlobPattern reports whether an unquoted literal holds an unescaped "*",
@@ -653,7 +656,7 @@ func resolveCommandWord(w *syntax.Word) wordTok {
 
 func resolveWord(w *syntax.Word) wordTok {
 	var b strings.Builder
-	dynamic, glob, known := false, false, 0
+	dynamic, glob, known, single := false, false, 0, true
 	computed := func() {
 		if !dynamic {
 			dynamic, known = true, b.Len()
@@ -681,12 +684,32 @@ func resolveWord(w *syntax.Word) wordTok {
 					b.WriteString(unescapeDoubleQuoted(lit.Value))
 				} else {
 					computed()
+					single = single && !mayBeList(inner)
 				}
 			}
 		default:
 			// ParamExp, CmdSubst, ArithmExp, ProcSubst, ExtGlob, ...
 			computed()
+			single = false
 		}
 	}
-	return wordTok{text: b.String(), dynamic: dynamic, glob: glob, known: known}
+	text := b.String()
+	// zsh reads "$list[@]" as a list; the parser sees a name and literal text.
+	single = single && !glob && !strings.Contains(text, "[")
+	return wordTok{text: text, dynamic: dynamic, glob: glob, known: known, single: single}
+}
+
+// mayBeList reports whether an expansion inside double quotes can still give
+// several words: "$@", "${list[@]}", "${!name}" and the zsh forms that split.
+func mayBeList(part syntax.WordPart) bool {
+	list := false
+	syntax.Walk(part, func(node syntax.Node) bool {
+		if p, ok := node.(*syntax.ParamExp); ok {
+			list = list || p.Param == nil || p.Param.Value == "@" || p.Index != nil || p.Excl ||
+				p.Flags != nil || p.NestedParam != nil || p.Split != 0
+		}
+		_, command := node.(*syntax.CmdSubst) // its quoted output is one word
+		return !command
+	})
+	return list
 }

@@ -280,9 +280,10 @@ way:
 
 An option the guard does not know never hides one of these: the reading of the
 command line that deletes is chosen. A word computed at run time is decided
-where it can hold the subcommand or an option, so `gh api "$URL"`,
-`podman rm "$NAME"` and `docker compose down "$SERVICE"` are, and
-`gh api "repos/$REPO/pulls"` and `docker compose -f "$FILE" up` are not.
+where it can hold the subcommand or an option, so `gh api $URL`,
+`gh api "$@"`, `podman rm "$NAME"` and `docker compose down "$SERVICE"` are, and
+`gh api "repos/$REPO/pulls"` and `docker compose -f "$FILE" up` are not. Nor is
+`gh api "$URL"`: a quoted word that is the only argument has to be the endpoint.
 
 Help and dry runs of these commands (`docker compose --dry-run`,
 `aws ec2 ... --dry-run`, `aws ... --generate-cli-skeleton`) pass;
@@ -292,9 +293,11 @@ message, remove tags or a log retention limit, or close a session pass.
 Not decided: a GraphQL mutation sent with `gh api graphql`, an API call with
 another method, `gh repo archive`, `aws s3 sync --delete` and `aws s3 mv`,
 other AWS operations that lose data (`deregister-image`, `close-account`), the
-anonymous volumes `docker rm -v` removes, `podman pod rm`, a command started by
-a program the guard does not know (`aws-vault exec`, `op run`, `parallel`), and a
-variable that the shell splits into further options.
+anonymous volumes `docker rm -v` removes, `podman pod rm`,
+`podman play kube --down --force` and `podman kube play --down --force`, the
+programs `nerdctl` and `podman-remote`, a command started by a program the guard
+does not know (`aws-vault exec`, `op run`, `parallel`), and a variable that the
+shell splits into further options.
 
 A credential path (`.env`, a private key, `.ssh/`, cloud and registry
 credential files) given to any command is a secret read, whatever the command:

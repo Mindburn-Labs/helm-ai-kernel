@@ -1,6 +1,7 @@
 package shellscan
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,26 +44,30 @@ func commandTokens(args []wordTok) []string {
 
 // commandLine is one command's arguments as its option table reads them.
 type commandLine struct {
-	tokens   []string
 	operands []string          // subcommands and arguments, in order
 	options  map[string]string // the last value given for each option
+	// commands are the words that may be the subcommand: the first operand,
+	// and more when an option the table does not know may take it as its value.
+	commands []string
+	// unknownFirst is true when such an option comes before the subcommand.
+	unknownFirst bool
 	// unresolved is true when a word computed at run time may be an option, or
 	// is the value of a switch.
 	unresolved bool
-	// unknownFirst is true when an option the table does not know comes before
-	// the first operand, which may then be the value of that option.
-	unknownFirst bool
 }
 
 func readCommandLine(spec cliSpec, tokens []string) commandLine {
-	line := commandLine{tokens: tokens, options: map[string]string{}}
-	unknown := false // the option just read is not in the table
+	line := commandLine{options: map[string]string{}}
+	current := ""    // the token being read
+	unknown := false // the option just read is not in the table and may take the next word
+	settled := false // no later operand can be the subcommand
 	walkCLI(spec, tokens, cliVisitor{
+		token: func(token string) { current = token },
 		option: func(name string, _ optRole, value string) {
 			if _, isSwitch := spec.optional[name]; isSwitch && isComputed(value) {
 				line.unresolved = true
 			}
-			if unknown && (name == "help" || name == "dry-run") {
+			if unknown && spec.pflag && (name == "help" || name == "dry-run") {
 				value = "false" // it may be the unknown option's value
 			}
 			line.options[name] = value
@@ -71,32 +76,44 @@ func readCommandLine(spec cliSpec, tokens []string) commandLine {
 		operand: func(token string) {
 			line.operands = append(line.operands, token)
 			line.unresolved = line.unresolved || token == computedWord
+			if !settled {
+				line.commands = append(line.commands, token)
+			}
+			settled = settled || !unknown
 			unknown = false
 		},
 		invalid: func(reason string) { // the reason names the option
-			line.unresolved = line.unresolved || isComputed(reason)
-			line.unknownFirst = line.unknownFirst || len(line.operands) == 0
-			unknown = true
+			if isComputed(reason) {
+				line.unresolved = true
+				if !settled {
+					line.commands = append(line.commands, computedWord)
+				}
+			}
+			line.unknownFirst = line.unknownFirst || !settled
+			unknown = !strings.Contains(current, "=")
 		},
 	})
+	if spec.pflag && line.unknownFirst {
+		// The unknown option may take another option as its value, and that
+		// one's value is then a word of its own: any word may be the subcommand.
+		line.commands = append(line.commands, tokens...)
+	}
 	return line
 }
 
-// command returns the subcommand: the first operand. After an unknown option
-// any later word may be the subcommand, and one that deletes is chosen.
+// command returns the subcommand. Of several candidates, one that deletes is
+// chosen, then one computed at run time.
 func (l commandLine) command(deletes func(word string) bool) string {
-	if l.unknownFirst {
-		if index := slices.IndexFunc(l.tokens, deletes); index >= 0 {
-			return l.tokens[index]
-		}
-		if l.unresolved {
-			return computedWord
+	computed := func(word string) bool { return isComputed(word) && !strings.HasPrefix(word, "-") }
+	for _, chosen := range []func(string) bool{deletes, computed} {
+		if index := slices.IndexFunc(l.commands, chosen); index >= 0 {
+			return l.commands[index]
 		}
 	}
-	if len(l.operands) == 0 {
+	if len(l.commands) == 0 {
 		return ""
 	}
-	return l.operands[0]
+	return l.commands[0]
 }
 
 // switchedOn reports a switch that is given alone or with a true value.
@@ -154,6 +171,7 @@ func ghCommandWords(tokens []string) []int {
 		switch {
 		case token == "--":
 			return words
+		case token == "": // gh skips an empty word
 		case !strings.HasPrefix(token, "-"):
 			words = append(words, i)
 		case strings.Contains(token, "="), token == "--help", token == "--version",
@@ -179,18 +197,18 @@ func (c *collector) matchGH(args []wordTok) {
 		}
 		_, deletes := ghDeleteActions[word]
 		if deletes = deletes && depth > 0; deletes || depth == 0 && word == "api" {
-			rest := slices.Clone(tokens)
+			rest := slices.Clone(args)
 			for _, used := range slices.Backward(words[:depth+1]) {
 				rest = slices.Delete(rest, used, used+1)
 			}
-			line := readCommandLine(ghSpec, rest)
+			line := readCommandLine(ghSpec, commandTokens(rest))
 			switch {
 			case line.inert():
 			case deletes:
 				c.recordDestructiveEffect()
 				c.decide("gh " + path + " " + word)
 			default:
-				c.matchGHAPI(line)
+				c.matchGHAPI(line, rest)
 			}
 			return
 		}
@@ -201,7 +219,7 @@ func (c *collector) matchGH(args []wordTok) {
 	}
 }
 
-func (c *collector) matchGHAPI(line commandLine) {
+func (c *collector) matchGHAPI(line commandLine, args []wordTok) {
 	// -X=DELETE is DELETE, and gh sends the method in upper case.
 	method := strings.ToUpper(strings.TrimPrefix(line.options["method"], "="))
 	switch {
@@ -210,9 +228,23 @@ func (c *collector) matchGHAPI(line commandLine) {
 		c.decide("gh api with method DELETE")
 	case isComputed(method):
 		c.decide("gh api with a method that cannot be resolved statically (fail-closed)")
-	case line.unresolved:
+	case line.unresolved && !onlyEndpointComputed(args):
 		c.decide("gh api with an argument that cannot be resolved statically and may be -X DELETE (fail-closed)")
 	}
+}
+
+// onlyEndpointComputed reports that the arguments of "gh api" hold one operand
+// and that it is a quoted word. Such a word is the endpoint: if it held an
+// option, gh would refuse the command for want of an endpoint.
+func onlyEndpointComputed(args []wordTok) bool {
+	args = slices.Clone(args)
+	for i, arg := range args {
+		if arg.dynamic && arg.single && arg.known == 0 {
+			args[i] = wordTok{text: "endpoint"}
+		}
+	}
+	line := readCommandLine(ghSpec, commandTokens(args))
+	return len(line.operands) == 1 && !line.unresolved
 }
 
 // volumeDeletes lists, for a command of a container engine, the subcommands
@@ -227,8 +259,8 @@ var volumeDeletes = map[string]map[string]string{
 	"kube":    {"down": "force"},       // podman
 }
 
-// composeSpec holds the options of docker compose, of its down command, and
-// of the docker-compose and podman-compose programs.
+// composeSpec holds the options of docker compose and its down command, and of
+// the docker-compose program.
 var composeSpec = cliSpec{
 	short: map[byte]string{
 		'D': "debug", 'H': "host", 'c': "context", 'f': "file", 'l': "log-level", 'p': "project-name",
@@ -241,14 +273,24 @@ var composeSpec = cliSpec{
 	optional: names(`
 		all-resources compatibility debug dry-run help no-ansi remove-orphans
 		skip-hostname-check tls tlsverify verbose version volumes`),
-	// podman-compose accepts any unambiguous start of an option's name.
-	words: map[string]string{
-		"--v": "volumes", "--vo": "volumes", "--vol": "volumes",
-		"--volu": "volumes", "--volum": "volumes", "--volume": "volumes",
-	},
 	equals: true,
 	pflag:  true,
 }
+
+// podmanComposeSpec is composeSpec as podman-compose reads it. Its parser never
+// takes an option for the value of another, accepts any unambiguous start of an
+// option's name, and lets --rmi stand alone, which Compose refuses.
+var podmanComposeSpec = func() cliSpec {
+	spec := composeSpec
+	spec.value, spec.optional = maps.Clone(spec.value), withRoles(names("rmi"), spec.optional)
+	delete(spec.value, "rmi")
+	spec.words = map[string]string{
+		"--v": "volumes", "--vo": "volumes", "--vol": "volumes",
+		"--volu": "volumes", "--volum": "volumes", "--volume": "volumes",
+	}
+	spec.pflag = false
+	return spec
+}()
 
 // engineSpec holds the options of the other commands in volumeDeletes.
 var engineSpec = cliSpec{
@@ -262,7 +304,10 @@ var engineSpec = cliSpec{
 // matchVolumes decides the subcommands of group that delete named volumes.
 func (c *collector) matchVolumes(name, group string, args []wordTok) {
 	spec := engineSpec
-	if group == "compose" {
+	switch {
+	case name == "podman-compose":
+		spec = podmanComposeSpec
+	case group == "compose":
 		spec = composeSpec
 	}
 	line := readCommandLine(spec, commandTokens(args))

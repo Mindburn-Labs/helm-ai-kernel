@@ -38,7 +38,9 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `podman machine rm` and `reset`, and `podman kube down --force`.
   Before, they ran without a decision or a receipt. Under the default profile
   they are denied; a profile that grants `shell.operate` allows them and keeps
-  the receipt. Reads, help and dry runs of the same tools still pass. See
+  the receipt. Reads, help and dry runs of the same tools still pass, except
+  where a word computed at run time may be the subcommand or an option, as in
+  `gh api $URL` or `docker compose $FILES up`. See
   `docs/reference/workstation-governance.md`.
 
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,

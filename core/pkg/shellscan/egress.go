@@ -60,6 +60,8 @@ type cliVisitor struct {
 	// invalid reports a token that cannot be placed: an unknown option or an
 	// option whose value is missing.
 	invalid func(reason string)
+	// token, when set, is called with each option or operand before it is read.
+	token func(token string)
 }
 
 func walkCLI(spec cliSpec, tokens []string, visit cliVisitor) {
@@ -67,6 +69,9 @@ func walkCLI(spec cliSpec, tokens []string, visit cliVisitor) {
 	operands := 0
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
+		if visit.token != nil {
+			visit.token(token)
+		}
 		if operandsOnly || token == "" || token == "-" || !strings.HasPrefix(token, "-") {
 			visit.operand(token)
 			operands++

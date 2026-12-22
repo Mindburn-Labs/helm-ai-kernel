@@ -103,8 +103,8 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 		}
 	case cmd.Name == "docker" || cmd.Name == "podman":
 		c.matchDocker(cmd.Name, args)
-	case cmd.Name == "docker-compose":
-		c.matchCompose(cmd.Name, args[1:])
+	case cmd.Name == "docker-compose" || cmd.Name == "podman-compose":
+		c.matchVolumes(cmd.Name, "compose", args[1:])
 	case cmd.Name == "gh":
 		c.matchGH(args[1:])
 	case cmd.Name == "find":
@@ -284,6 +284,9 @@ func forceSuffix(force bool) string {
 	return ""
 }
 
+// infoFlags print help or a version. Terraform spells them with one dash.
+var infoFlags = map[string]bool{"--help": true, "--version": true, "-help": true, "-version": true}
+
 // firstSubcommand finds the first positional token, skipping flags and the
 // values of known value-flags. dynamic is true when scanning hit a word that
 // cannot be resolved statically (the subcommand may be hidden).
@@ -310,7 +313,7 @@ func firstSubcommand(args []wordTok, vals, bools map[string]bool) (sub string, i
 				i++
 				continue
 			}
-			if bools[tok.text] {
+			if bools[tok.text] || infoFlags[tok.text] {
 				continue
 			}
 			if flag, value, attached := strings.Cut(tok.text, "="); attached && vals[flag] && value != "" {
@@ -503,14 +506,15 @@ func (c *collector) matchAWS(args []wordTok) {
 		return
 	}
 	rest := args[serviceIndex+2:]
-	line := readCommandLine(awsSpec, rest)
-	operation := line.word(0)
+	line := readCommandLine(awsSpec, commandTokens(rest))
+	operation := line.command(func(word string) bool { return awsDeletes(service, word) })
 	if isComputed(operation) {
 		c.decide(fmt.Sprintf("aws %.64s invocation with a dynamic operation (fail-closed)", service))
 		return
 	}
-	helpOnly := len(rest) == 2 && (rest[1].text == "help" || rest[1].text == "--help")
-	if !awsDeletes(service, operation) || helpOnly {
+	last := len(rest) - 1
+	asksHelp := last > 0 && rest[last].text == "help" && rest[last-1].text == operation
+	if !awsDeletes(service, operation) || asksHelp {
 		return
 	}
 	// The AWS CLI accepts any unambiguous start of an option's name.
@@ -529,7 +533,7 @@ func awsDeletes(service, operation string) bool {
 	switch operation {
 	case "rm", "rb":
 		return service == "s3"
-	case "schedule-key-deletion":
+	case "schedule-key-deletion", "purge-queue":
 		return true
 	case "delete-message", "delete-message-batch", // acknowledges a consumed message
 		"delete-tags",             // changes a label
@@ -660,11 +664,10 @@ func gitConfigEntries(args []wordTok) ([]wordTok, bool) {
 
 // matchDocker decides docker, and podman, which takes the same subcommands.
 func (c *collector) matchDocker(name string, args []wordTok) {
-	valueFlags, boolFlags := dockerValueFlags, map[string]bool(nil)
+	sub, subIndex, dynamic, found := firstSubcommand(args[1:], dockerValueFlags, nil)
 	if name == "podman" {
-		valueFlags, boolFlags = podmanValueFlags, podmanBoolFlags
+		sub, subIndex, dynamic, found = podmanSubcommand(args[1:])
 	}
-	sub, subIndex, dynamic, found := firstSubcommand(args[1:], valueFlags, boolFlags)
 	if dynamic {
 		c.decide(name + " invocation with a dynamic subcommand (fail-closed)")
 		return
@@ -672,18 +675,14 @@ func (c *collector) matchDocker(name string, args []wordTok) {
 	if !found {
 		return
 	}
-	rest := args[1:]
-	switch sub {
-	case "compose":
-		c.matchCompose(name+" compose", rest[subIndex+1:])
-		return
-	case "volume", "system":
-		c.matchEngineVolumes(name, sub, rest[subIndex+1:])
+	rest := args[subIndex+2:]
+	if _, listed := volumeDeletes[sub]; listed {
+		c.matchVolumes(name+" "+sub, sub, rest)
 		return
 	}
 	isRm := sub == "rm"
 	if sub == "container" {
-		next, _, nextDynamic, nextFound := firstSubcommand(rest[subIndex+1:], nil, nil)
+		next, _, nextDynamic, nextFound := firstSubcommand(rest, nil, nil)
 		if nextDynamic {
 			c.decide(name + " container with a dynamic subcommand (fail-closed)")
 			return

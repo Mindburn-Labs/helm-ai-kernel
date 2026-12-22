@@ -978,25 +978,10 @@ var dockerValueFlags = map[string]bool{
 	"-H": true, "--host": true, "--context": true, "--config": true, "--log-level": true,
 }
 
-var podmanValueFlags = map[string]bool{
-	"-c": true, "--connection": true, "--url": true, "--identity": true, "--ssh": true,
-	"--log-level": true, "--out": true, "--config": true, "--module": true,
-	"--root": true, "--runroot": true, "--imagestore": true, "--tmpdir": true, "--volumepath": true,
-	"--runtime": true, "--runtime-flag": true, "--conmon": true, "--cgroup-manager": true,
-	"--events-backend": true, "--hooks-dir": true, "--cdi-spec-dir": true,
-	"--network-cmd-path": true, "--network-config-dir": true,
-	"--storage-driver": true, "--storage-opt": true,
-}
-
-var podmanBoolFlags = map[string]bool{
-	"-r": true, "--remote": true, "--noout": true, "--syslog": true, "--transient-store": true,
-	"-h": true, "--help": true, "-v": true, "--version": true,
-}
-
 var awsValueFlags = map[string]bool{
 	"--profile": true, "--region": true, "--output": true, "--endpoint-url": true,
 	"--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true,
-	"--color": true, "--query": true,
+	"--color": true, "--query": true, "--cli-binary-format": true, "--cli-error-format": true,
 }
 
 var awsBoolFlags = map[string]bool{
@@ -1006,17 +991,20 @@ var awsBoolFlags = map[string]bool{
 }
 
 // awsSpec reads the words after an AWS service: the operation, the global
-// options that take a value, and --dry-run.
+// options, and the ones that keep the CLI from calling AWS.
 var awsSpec = cliSpec{
-	value: func() map[string]optRole {
-		value := map[string]optRole{}
-		for flag := range awsValueFlags {
-			value[strings.TrimPrefix(flag, "--")] = rolePlain
-		}
-		return value
-	}(),
-	optional: names("dry-run"),
+	value:    longOptions(awsValueFlags),
+	optional: withRoles(names("dry-run help"), longOptions(awsBoolFlags)),
+	words:    map[string]string{"--generate-cli-skeleton": "dry-run"},
 	equals:   true,
+}
+
+func longOptions(flags map[string]bool) map[string]optRole {
+	options := map[string]optRole{}
+	for flag := range flags {
+		options[strings.TrimPrefix(flag, "--")] = rolePlain
+	}
+	return options
 }
 
 // legacyNeedleHit reproduces the pre-AST substring classification verbatim.

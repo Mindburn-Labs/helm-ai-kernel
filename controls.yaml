@@ -4631,7 +4631,7 @@ controls:
       - "BASH_ENV or ENV set on a command line makes its network destinations undetermined; a shell started with one runs the file it names, which is not read."
       - "HELM is not on the network path: a redirect, a DNS answer, an alias in `~/.ssh/config` or a default in `~/.curlrc` is not seen. Clients that follow redirects are refused under an allowlist profile unless redirects are turned off on the command line."
       - "A remote named in git configuration is treated as operator configuration and is not decided."
-      - "Deletes of hosted data are recognised for the gh, aws, docker, docker-compose and podman commands that docs/reference/workstation-governance.md lists. A GraphQL mutation, another cloud's command line and a variable the shell splits into further options are not decided."
+      - "Deletes of hosted data are recognised for the gh, aws, docker, docker-compose, podman and podman-compose commands that docs/reference/workstation-governance.md lists. A GraphQL mutation, another cloud's command line, a program the scanner does not know that starts one of these commands (aws-vault exec, op run) and a variable the shell splits into further options are not decided."
       - "A script file is not read for what it does: `python3 script.py` is decided on its arguments, and on its text only for a literal reference to the signing material. A path computed at run time, a renamed copy of the kernel binary, a `PATH` override and a recursive read of a directory above the data directory are not detected."
       - "A profile that grants `shell.operate` allows opaque shell forms, which can open connections the allowlist does not see."
       - "A program outside the client table is not classified as egress: package managers, language toolchains, DNS tools and HTTP clients the table does not list connect without a network decision."
@@ -4698,6 +4698,7 @@ controls:
         - "core/pkg/shellscan.TestClassifyStricterTablesLeaveEverydayCommandsAlone"
         - "core/pkg/shellscan.TestPathGuardResolvesMixedCaseSymlinksBeforeMatchingGlobs"
         - "core/pkg/shellscan.TestClassifyPassesHostedDataNearMisses"
+        - "core/pkg/shellscan.TestClassifyPassesHelpAndVersion"
       forbidden:
         - "core/cmd/helm-ai-kernel.TestHookPreToolDeniesDestructiveBashAndWritesReceipt"
         - "core/cmd/helm-ai-kernel.TestHookPreToolFailsClosedWhenReceiptCannotPersist"
@@ -4743,6 +4744,7 @@ controls:
         - "core/pkg/shellscan.TestClassifyDecidesHostedDataDeletes"
       removal: []
       bypass:
+        - "core/pkg/shellscan.TestClassifyReadsPodmanGlobalOptions"
         - "core/cmd/helm-ai-kernel.TestHookBypassCorpus"
         - "core/cmd/helm-ai-kernel.TestHookRefusesMixedProtocolCurlRemappings"
         - "core/cmd/helm-ai-kernel.TestHookRefusesDestinationOverrides"

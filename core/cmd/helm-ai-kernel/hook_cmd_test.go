@@ -897,6 +897,9 @@ func TestHookPreToolDecidesHostedDataDeletes(t *testing.T) {
 	for _, command := range []string{
 		"aws s3 rm s3://backups --recursive",
 		"gh repo delete octo/app --yes",
+		"aws s3 --prof prod rm s3://backups --recursive",
+		"gh --yes octo/app repo delete",
+		"docker compose --workdir . down -v",
 		"gh api -X DELETE repos/octo/app",
 		"gh api -XDELETE repos/octo/app",
 		"gh api --method DELETE repos/octo/app",

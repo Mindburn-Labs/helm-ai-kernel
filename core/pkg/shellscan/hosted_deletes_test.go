@@ -22,20 +22,38 @@ func TestClassifyDecidesHostedDataDeletes(t *testing.T) {
 		{"gh-codespace-alias", "gh cs delete --all", "gh cs delete"},
 		{"gh-release-asset", "gh release delete-asset v1 app.zip", "gh release delete-asset"},
 		{"gh-project-item", "gh project item-delete 1 --owner octo --id X", "gh project item-delete"},
+		{"gh-switch-takes-a-word", "gh --yes octo/app repo delete", "gh repo delete"},
+		{"gh-switch-between-words", "gh repo --yes octo/app delete", "gh repo delete"},
+		{"gh-switch-takes-an-option", "gh --yes -R issue delete octo/app 5", "gh issue delete"},
+		{"gh-deploy-key", "gh repo deploy-key delete 1", "gh repo deploy-key delete"},
+		{"gh-autolink", "gh repo autolink delete 1", "gh repo autolink delete"},
+		{"gh-issue-artifact", "gh issue artifact delete 5 1", "gh issue artifact delete"},
+		{"gh-event-subscription", "gh event subscription delete 1", "gh event subscription delete"},
+		{"gh-unknown-option-before-help", "gh repo delete octo/app --new-option --help", "gh repo delete"},
 		{"gh-help-taken-back", "gh repo delete octo/app --yes --help --help=false", "gh repo delete"},
 		{"gh-help-as-option-value", "gh project delete 5 --owner octo --format json --jq --help", "gh project delete"},
 		{"gh-api-short", "gh api -X DELETE repos/octo/app", "gh api with method DELETE"},
 		{"gh-api-short-attached", "gh api -XDELETE repos/octo/app", "gh api with method DELETE"},
+		{"gh-api-after-unknown-letter", "gh api -ZXDELETE repos/octo/app", "gh api with method DELETE"},
 		{"gh-api-short-equals", "gh api -X=DELETE repos/octo/app", "gh api with method DELETE"},
 		{"gh-api-short-combined", "gh api -iXDELETE repos/octo/app", "gh api with method DELETE"},
 		{"gh-api-long", "gh api repos/octo/app --method DELETE", "gh api with method DELETE"},
 		{"gh-api-long-attached", "gh api repos/octo/app --method=delete", "gh api with method DELETE"},
 		{"gh-api-last-method-wins", "gh api -X GET -X DELETE repos/octo/app", "gh api with method DELETE"},
+		{"gh-api-switch-takes-a-word", "gh --silent repos/octo/app api -X DELETE", "gh api with method DELETE"},
+		{"gh-api-switch-takes-an-option", "gh --silent -X api DELETE repos/octo/app", "gh api with method DELETE"},
 		{"gh-api-method-before-subcommand", "gh -X DELETE api repos/octo/app", "gh api with method DELETE"},
 
 		{"aws-ec2-terminate", "aws ec2 terminate-instances --instance-ids i-0123", "aws ec2 terminate-instances"},
 		{"aws-global-options", "aws --profile prod --region=eu-west-1 ec2 terminate-instances --instance-ids i-0123", "aws ec2 terminate-instances"},
 		{"aws-option-before-operation", "aws ec2 --region eu-west-1 terminate-instances --instance-ids i-0123", "aws ec2 terminate-instances"},
+		{"aws-s3-short-profile", "aws s3 --prof prod rm s3://backups --recursive", "aws s3 rm"},
+		{"aws-s3-short-region", "aws s3 --reg eu-west-1 rm s3://backups --recursive", "aws s3 rm"},
+		{"aws-s3-short-endpoint", "aws s3 --endpoint http://localhost rm s3://backups/k", "aws s3 rm"},
+		{"aws-s3-binary-format", "aws s3 --cli-binary-format raw-in-base64-out rm s3://backups --recursive", "aws s3 rm"},
+		{"aws-ec2-short-region", "aws ec2 --reg eu-west-1 terminate-instances --instance-ids i-0123", "aws ec2 terminate-instances"},
+		{"aws-unknown-option-computed", `aws s3 --new-option x "$OPERATION" s3://backups`, "aws s3 invocation with a dynamic operation"},
+		{"aws-query-named-dry-run", "aws ec2 terminate-instances --instance-ids i-0123 --query --dry-run", "aws ec2 terminate-instances"},
 		{"aws-dry-run-negated", "aws ec2 terminate-instances --instance-ids i-0123 --dry-run --no-dry-run", "aws ec2 terminate-instances"},
 		{"aws-dry-run-negated-short", "aws ec2 terminate-instances --instance-ids i-0123 --dry-run --no-dry", "aws ec2 terminate-instances"},
 		{"aws-rds-delete", "aws rds delete-db-instance --db-instance-identifier prod --skip-final-snapshot", "aws rds delete-db-instance"},
@@ -43,20 +61,31 @@ func TestClassifyDecidesHostedDataDeletes(t *testing.T) {
 		{"aws-dynamodb-delete-table", "aws dynamodb delete-table --table-name users", "aws dynamodb delete-table"},
 		{"aws-ecr-batch-delete", "aws ecr batch-delete-image --repository-name app --image-ids imageTag=v1", "aws ecr batch-delete-image"},
 		{"aws-kms-schedule-deletion", "aws kms schedule-key-deletion --key-id k", "aws kms schedule-key-deletion"},
+		{"aws-sqs-purge", "aws sqs purge-queue --queue-url q", "aws sqs purge-queue"},
 		{"aws-s3-rb", "aws s3 rb s3://backups --force", "aws s3 rb"},
 
 		{"compose-down-short", "docker compose down -v", "docker compose down --volumes"},
 		{"compose-down-long", "docker compose down --volumes", "docker compose down --volumes"},
 		{"compose-down-attached", "docker compose down --volumes=true", "docker compose down --volumes"},
 		{"compose-down-combined", "docker compose down -vt 5", "docker compose down --volumes"},
+		{"compose-down-short-value", "docker compose down -v=true", "docker compose down --volumes"},
+		{"compose-down-after-unknown-letter", "docker compose down -Zv", "docker compose down --volumes"},
 		{"compose-down-after-service", "docker compose down db --timeout 5 -v", "docker compose down --volumes"},
 		{"compose-options-first", "docker compose -f a.yml -fb.yml --profile dev -p app down -v", "docker compose down --volumes"},
 		{"compose-computed-file", `docker compose -f "$FILE" down -v`, "docker compose down --volumes"},
+		{"compose-workdir", "docker compose --workdir . down -v", "docker compose down --volumes"},
+		{"compose-insecure-registry", "docker compose --insecure-registry r down -v", "docker compose down --volumes"},
+		{"compose-workdir-named-dry-run", "docker compose --workdir --dry-run down -v", "docker compose down --volumes"},
+		{"compose-unknown-option", "docker compose --new-option x down -v", "docker compose down --volumes"},
+		{"compose-unknown-option-takes-option", "docker compose --new-option -f down -v", "docker compose down --volumes"},
 		{"compose-dry-run-off", "docker compose --dry-run down -v --dry-run=false", "docker compose down --volumes"},
 		{"compose-docker-context", "docker --context prod compose down -v", "docker compose down --volumes"},
 		{"compose-one-word", "docker-compose -f prod.yml down -v", "docker-compose down --volumes"},
+		{"podman-compose", "podman-compose --in-pod false down -v", "podman-compose down --volumes"},
+		{"podman-compose-short", "podman-compose down --vol", "podman-compose down --volumes"},
 		{"volume-rm", "docker volume rm pgdata", "docker volume rm"},
 		{"volume-remove", "docker volume remove -f pgdata", "docker volume remove"},
+		{"volume-help-taken-back", "docker volume rm pgdata -h=false", "docker volume rm"},
 		{"volume-named-like-an-option", "docker volume rm pgdata -- --help", "docker volume rm"},
 		{"volume-prune", "docker volume prune --all --force", "docker volume prune"},
 		{"system-prune-volumes", "docker system prune -af --volumes", "docker system prune --volumes"},
@@ -64,6 +93,10 @@ func TestClassifyDecidesHostedDataDeletes(t *testing.T) {
 		{"podman-compose-down", "podman compose down -v", "podman compose down --volumes"},
 		{"podman-system-prune", "podman system prune --volumes", "podman system prune --volumes"},
 		{"podman-system-reset", "podman system reset --force", "podman system reset"},
+		{"podman-machine-reset", "podman machine reset --force", "podman machine reset"},
+		{"podman-machine-rm", "podman machine rm -f default", "podman machine rm"},
+		{"podman-kube-down", "podman kube down --force pod.yml", "podman kube down --force"},
+		{"podman-rm-computed", `podman rm "$CONTAINER"`, "podman rm with unresolvable flags"},
 		{"podman-rm-force", "podman rm -f web", "podman rm -f"},
 
 		// Wrappers, chains and pipes.
@@ -83,13 +116,15 @@ func TestClassifyDecidesHostedDataDeletes(t *testing.T) {
 		{"computed-gh-method", `gh api -X "$METHOD" repos/octo/app`, "gh api with a method that cannot be resolved"},
 		{"computed-gh-method-glob", "gh api -X DEL* repos/octo/app", "gh api with a method that cannot be resolved"},
 		{"computed-gh-method-attached", `gh api --method=$METHOD repos/octo/app`, "gh api with a method that cannot be resolved"},
-		{"computed-gh-option", `gh api "$OPTION" repos/octo/app`, "gh api with a method that cannot be resolved"},
-		{"computed-gh-option-head", `gh api "${OPTION}DELETE" repos/octo/app`, "gh api with a method that cannot be resolved"},
+		{"computed-gh-option", `gh api "$OPTION" repos/octo/app`, "gh api with an argument that cannot be resolved statically and may be -X DELETE"},
+		{"computed-gh-option-head", `gh api "${OPTION}DELETE" repos/octo/app`, "gh api with an argument that cannot be resolved statically and may be -X DELETE"},
 		{"computed-gh-help", `gh repo delete octo/app --yes --help "$OPTION"`, "gh repo delete"},
 		{"computed-aws-operation", `aws ec2 "$OPERATION" --instance-ids i-0123`, "aws ec2 invocation with a dynamic operation"},
 		{"computed-aws-dry-run", `aws ec2 terminate-instances --dry-run "$OPTION"`, "aws ec2 terminate-instances"},
 		{"computed-compose-command", `docker compose "$COMMAND" -v`, "docker compose with a dynamic subcommand"},
 		{"computed-compose-option", `docker compose down "$OPTION"`, "docker compose down with unresolvable flags"},
+		{"computed-compose-short", `docker compose down -v$MORE`, "docker compose down --volumes"},
+		{"computed-compose-short-middle", `docker compose down "-${MORE}t"`, "docker compose down with unresolvable flags"},
 		{"computed-compose-switch", `docker compose down --volumes=$ON`, "docker compose down with unresolvable flags"},
 		{"computed-compose-dry-run", `docker compose --dry-run=$ON down -v`, "docker compose down --volumes"},
 		{"computed-volume-command", `docker volume "$COMMAND" pgdata`, "docker volume with a dynamic subcommand"},
@@ -148,6 +183,7 @@ func TestClassifyPassesHostedDataNearMisses(t *testing.T) {
 		"docker compose down",
 		"docker compose down --remove-orphans -t 5",
 		"docker compose down --volumes=false",
+		"docker compose down -v=false",
 		"docker compose -f docker-compose.prod.yml up -d",
 		`docker compose -f "$FILE" --env-file "$ENVFILE" up -d`,
 		"docker compose -p down up -d",
@@ -172,12 +208,17 @@ func TestClassifyPassesHostedDataNearMisses(t *testing.T) {
 		"gh api --help",
 		"aws ec2 terminate-instances help",
 		"aws rds delete-db-instance --help",
+		"aws ec2 terminate-instances --instance-ids i-0123 --help",
+		"aws ec2 --region eu-west-1 terminate-instances help",
+		"aws ec2 terminate-instances --generate-cli-skeleton",
+		"aws ec2 terminate-instances --generate-cli-skeleton output",
 		"aws ec2 terminate-instances --instance-ids i-0123 --dry-run",
 		"docker compose down --help",
 		"docker compose --dry-run down -v",
 		"docker compose down -v --dry-run",
 		"docker volume --help",
 		"docker volume rm --help",
+		"podman volume prune --dry-run --all",
 
 		// The words as data.
 		`git commit -m "gh repo delete octo/app; docker compose down -v"`,
@@ -188,11 +229,100 @@ func TestClassifyPassesHostedDataNearMisses(t *testing.T) {
 		"cat <<'EOF'\naws ec2 terminate-instances\nEOF",
 		"man gh-repo-delete",
 		"gh help repo delete",
+
+		// Options the tool reads before the subcommand, or that carry a value.
+		"gh --json number pr list",
+		"gh issue --state open list --label delete",
+		`gh api -q"$FILTER" repos/octo/app`,
+		"aws s3 --prof prod sync build s3://bucket",
+		"aws lambda --cli-binary-format raw-in-base64-out invoke --function-name delete-user out.json",
+		"aws ec2 --debug describe-instances",
+		"docker compose --workdir . ps",
+		"docker compose --new-option x up -d",
+		`docker compose -f"$FILE" up -d`,
+		`docker compose down -t"$SECONDS_LEFT"`,
+		"podman-compose --in-pod false up -d",
+		"podman kube down pod.yml",
+		"podman machine start",
 	} {
 		t.Run(command, func(t *testing.T) {
 			if res := Classify(command); res.Decide {
 				t.Fatalf("Classify(%q).Decide = true (%s), want false", command, res.Reason)
 			}
 		})
+	}
+}
+
+// TestClassifyReadsPodmanGlobalOptions checks each global option of podman, as
+// its source declares them, in every spelling: none hides a delete after it,
+// and none makes a harmless command need a decision.
+func TestClassifyReadsPodmanGlobalOptions(t *testing.T) {
+	var spellings []string
+	for _, option := range strings.Fields(`
+		--cdi-spec-dir --cgroup-manager --config --connection --conmon --context
+		--cpu-profile --default-mounts-file --events-backend --hooks-dir --host
+		--identity --imagestore --log-level --max-workers --memory-profile
+		--module --namespace --network-backend --network-cmd-path
+		--network-config-dir --out --pull-option --registries-conf --root
+		--runroot --runtime --runtime-flag --ssh --storage-driver --storage-opt
+		--tls-ca --tls-cert --tls-details --tls-key --tmpdir --url --volumepath`) {
+		spellings = append(spellings, option+" x", option+"=x", option+` "$VALUE"`, option+`="$VALUE"`, option+" volume")
+	}
+	for _, option := range []string{"-c", "-H"} {
+		spellings = append(spellings, option+" x", option+"x", option+` "$VALUE"`, option+`"$VALUE"`)
+	}
+	for _, option := range strings.Fields("--debug --noout --remote --syslog --trace --transient-store") {
+		spellings = append(spellings, option, option+"=true", option+"=false")
+	}
+	spellings = append(spellings, "-r", "-r=true", "-D", "-rD", "-rc x", "--remote --url tcp://h:1 --tls-ca ca.crt")
+	for _, spelling := range spellings {
+		if command := "podman " + spelling + " ps --all"; Classify(command).Decide {
+			t.Errorf("Classify(%q).Decide = true (%s), want false", command, Classify(command).Reason)
+		}
+		if command := "podman " + spelling + " rm stopped"; Classify(command).Decide {
+			t.Errorf("Classify(%q).Decide = true (%s), want false", command, Classify(command).Reason)
+		}
+		for tail, reason := range map[string]string{"volume rm pgdata": "podman volume rm", "rm --force web": "podman rm --force"} {
+			if command := "podman " + spelling + " " + tail; !strings.Contains(Classify(command).Reason, reason) {
+				t.Errorf("Classify(%q).Reason = %q, want substring %q", command, Classify(command).Reason, reason)
+			}
+		}
+	}
+	for command, want := range map[string]bool{
+		"podman --help": false, "podman -h": false, "podman --version": false, "podman -v": false, "podman": false,
+		"podman --new-option x volume rm pgdata": true, `podman "$COMMAND" pgdata`: true,
+	} {
+		if res := Classify(command); res.Decide != want {
+			t.Errorf("Classify(%q).Decide = %t (%s), want %t", command, res.Decide, res.Reason, want)
+		}
+	}
+}
+
+// TestClassifyPassesHelpAndVersion covers the information options that come
+// before a subcommand. They are skipped, so a delete after one is still found.
+func TestClassifyPassesHelpAndVersion(t *testing.T) {
+	for _, command := range []string{
+		"docker --version", "docker --help", "docker container --help",
+		"aws --version", "aws --help", "aws s3 --help",
+		"terraform --version", "terraform -version", "terraform --help", "terraform -help",
+		"git --version", "git --help",
+		"kubectl --version", "kubectl --help",
+	} {
+		if res := Classify(command); res.Decide {
+			t.Errorf("Classify(%q).Decide = true (%s), want false", command, res.Reason)
+		}
+	}
+	for command, reason := range map[string]string{
+		"docker --help rm --force web":           "docker rm --force",
+		"aws --version s3 rm s3://b --recursive": "aws s3 rm",
+		"terraform -version destroy":             "terraform destroy",
+		"terraform -help -new-option destroy":    "terraform invocation with a dynamic subcommand",
+		"git --version push --force":             "git push force",
+		"kubectl --help delete pod web":          "kubectl delete",
+		`docker --version "$COMMAND"`:            "docker invocation with a dynamic subcommand",
+	} {
+		if res := Classify(command); !strings.Contains(res.Reason, reason) {
+			t.Errorf("Classify(%q).Reason = %q, want substring %q", command, res.Reason, reason)
+		}
 	}
 }

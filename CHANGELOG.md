@@ -31,12 +31,18 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - The local agent hook now decides commands that delete hosted data, as it does
   `aws s3 rm` and `terraform destroy`: `gh repo delete` and the other `gh`
   delete commands, `gh api -X DELETE`, AWS `delete-*` and `terminate-*`
-  operations, `docker compose down -v`, `docker volume rm` and
-  `docker system prune --volumes`, also through `docker-compose` and `podman`.
+  operations, `aws sqs purge-queue`, `docker compose down -v`,
+  `docker volume rm` and `docker system prune --volumes`, also through
+  `docker-compose`, `podman` and `podman-compose`. For `podman` it also decides
+  `podman rm -f`, `podman rm` with a computed argument, `podman system reset`,
+  `podman machine rm` and `reset`, and `podman kube down --force`.
   Before, they ran without a decision or a receipt. Under the default profile
   they are denied; a profile that grants `shell.operate` allows them and keeps
   the receipt. Reads, help and dry runs of the same tools still pass. See
   `docs/reference/workstation-governance.md`.
+
+- The hook no longer denies `--version` and `--help` of `docker`, `aws`,
+  `terraform`, `git` and `kubectl`.
 
 ## [0.14.0]
 

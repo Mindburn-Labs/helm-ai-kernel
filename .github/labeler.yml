@@ -10,6 +10,7 @@ tier-2:
       - any-glob-to-any-file:
           - '.github/workflows/**'
           - '.github/dependabot.yml'
+          - '.github/labeler.yml'
           - 'CODEOWNERS'
           - '.github/CODEOWNERS'
           - '**/migrations/**'

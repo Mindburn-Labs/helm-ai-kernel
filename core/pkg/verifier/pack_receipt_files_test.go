@@ -242,6 +242,12 @@ func TestReceiptThatIsNotUTF8FailsItsPack(t *testing.T) {
 	if check := packCheck(t, report, "embedded_signature_trust"); check.Pass || !strings.HasPrefix(check.Reason, "1/1 embedded receipt") {
 		t.Errorf("embedded_signature_trust must count the receipt as one that did not verify, got %+v", check)
 	}
+
+	// A receipt that is neither signed nor chained is no reason to skip it.
+	report = verifyTeamPack(t, map[string][]byte{"r1.json": genuine, "r2.json": []byte("{\"receipt_id\":\"r2\",\"tool_name\":\"a\xff\"}")})
+	if check := packCheck(t, report, "chain_integrity"); report.Verified || check.Pass || !strings.Contains(check.Reason, "r2.json") || !strings.Contains(check.Reason, "UTF-8") {
+		t.Errorf("chain_integrity must fail the pack and name the unsigned receipt that is not UTF-8, got %+v", check)
+	}
 }
 
 // teamPackReceipt is a receipt.v5 receipt as the runtime signs it, signed by

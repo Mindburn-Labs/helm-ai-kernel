@@ -1,15 +1,21 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/evidencepack"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/tape"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/decisionreceipt"
 )
 
 // forgedLine is what a hostile pack puts in a string field: a line break, a
@@ -178,6 +184,30 @@ func TestJSONOutputOfAPackCannotWriteTheTerminal(t *testing.T) {
 		return entries
 	})
 	namedPack := writeCLIPack(t, dataDir, cliPack{files: map[string][]byte{"04_EXPORTS/" + forgedC1 + ".txt": []byte("x")}})
+	// The single-file verifiers and correlate-host print members of their files.
+	proof := evidencepack.InclusionProof{}
+	proof.Entry.Path, proof.Binding.PackID = "receipts/a.json", "pack"+forgedC1
+	proofPath, decisionPath := filepath.Join(dataDir, "proof.json"), filepath.Join(dataDir, "decision.json")
+	writeJSONFile(t, proofPath, proof)
+	decision, err := decisionreceipt.SignHelmExternal(contracts.ExternalDecisionReceipt{ReceiptID: "r", Action: "a", Subject: "who" + forgedC1},
+		ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeJSONFile(t, decisionPath, decision)
+	chainPath, chainKey := writeCLIHostChain(t, dataDir, "workload-1", "203.0.113.10")
+	var chain contracts.ExternalReceiptChain
+	if data, err := os.ReadFile(chainPath); err != nil || json.Unmarshal(data, &chain) != nil {
+		t.Fatalf("cannot read the host chain: %v", err)
+	}
+	chain.ChainID, chain.Receipts[0].ReceiptID = "chain"+forgedC1, "host"+forgedC1
+	writeJSONFile(t, chainPath, chain)
+	hostPack := writeCLIPack(t, dataDir, cliPack{files: map[string][]byte{"04_EXPORTS/a.txt": []byte("x")}})
+	attached := filepath.Join(dataDir, "attached")
+	var attachOut bytes.Buffer
+	if code := runEvidenceAttachHostChain([]string{"--bundle", hostPack, "--chain", chainPath, "--out", attached, "--source", "test"}, &attachOut, &attachOut); code != 0 {
+		t.Fatalf("attach exit=%d: %s", code, attachOut.String())
+	}
 	brokenTape := writeReplayTape(t, func(entries []tape.Entry, _ *tape.Manifest) []tape.Entry { return entries })
 	brokenName := "entry_9" + forgedC1
 	if err := os.WriteFile(filepath.Join(brokenTape, "08_TAPES", brokenName+".json"), []byte("{not json"), 0o600); err != nil {
@@ -191,6 +221,10 @@ func TestJSONOutputOfAPackCannotWriteTheTerminal(t *testing.T) {
 		"verify":           {runVerifyCmd, []string{"--json", "--allow-self-attested", packDir}, "ep_" + forgedC1},
 		"evidence inspect": {runEvidenceCmd, []string{"inspect", "--json", "--allow-self-attested", graphPack}, "sha256:" + forgedC1},
 		"evidence diff":    {runEvidenceCmd, []string{"diff", "--json", packDir, namedPack}, "04_EXPORTS/" + forgedC1 + ".txt"},
+		"verify --proof":   {runVerifyCmd, []string{"--proof", proofPath, "--json"}, "pack" + forgedC1},
+		"decision receipt": {runVerifyCmd, []string{"decision-receipt", decisionPath, "--json"}, "who" + forgedC1},
+		"external receipt": {runVerifyCmd, []string{"external-receipt", "--chain", chainPath, "--public-key", chainKey, "--json"}, "chain" + forgedC1},
+		"correlate-host":   {runEvidenceCmd, []string{"correlate-host", "--bundle", attached, "--json"}, "host" + forgedC1},
 		"replay":           {runReplayCmd, []string{"--json", "--evidence", tapeDir}, "run" + forgedC1},
 		"replay, refused":  {runReplayCmd, []string{"--json", "--evidence", brokenTape}, ""},
 	} {
@@ -212,6 +246,54 @@ func TestJSONOutputOfAPackCannotWriteTheTerminal(t *testing.T) {
 			}
 			if tc.text == "" && !strings.Contains(stdout.String(), `\u009b2J`) {
 				t.Fatalf("the refusal does not name the file it could not read:\n%q", stdout.String())
+			}
+		})
+	}
+}
+
+func writeJSONFile(t *testing.T, path string, value any) {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// An error names the file of the pack it could not take, and the pack's author
+// chose that name.
+func TestErrorsAboutAPackCannotWriteTheTerminal(t *testing.T) {
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "evil.tar")
+	var packed bytes.Buffer
+	w := tar.NewWriter(&packed)
+	if err := errors.Join(
+		w.WriteHeader(&tar.Header{Name: "../" + forgedC1, Typeflag: tar.TypeReg, Mode: 0o600, Size: 1, Format: tar.FormatPAX}),
+		func() error { _, err := w.Write([]byte("x")); return err }(), w.Close(),
+		os.WriteFile(archive, packed.Bytes(), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	receipts := filepath.Join(dir, "pack", "receipts")
+	if err := os.MkdirAll(receipts, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(receipts, "r"+forgedC1+".json"), []byte("{\"receipt_id\":\"a\xff\"}"), 0o600); err != nil {
+		t.Skipf("file system refuses the file name: %v", err)
+	}
+	for name, args := range map[string][]string{
+		"evidence diff":  {"diff", "--json", archive, archive},
+		"correlate-host": {"correlate-host", "--json", "--bundle", filepath.Dir(receipts)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := runEvidenceCmd(args, &stdout, &stderr); code != 2 || stdout.Len() != 0 {
+				t.Fatalf("exit=%d, want 2 and no report\nstdout: %q\nstderr: %q", code, stdout.String(), stderr.String())
+			}
+			assertNoForgedOutput(t, stderr.String())
+			if !strings.Contains(stderr.String(), `\x7f\u009b2J\u202e`) {
+				t.Fatalf("the error must name the file, escaped: %q", stderr.String())
 			}
 		})
 	}

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -483,31 +484,28 @@ func TestVerifyReceiptCLICountsGatewayBindings(t *testing.T) {
 
 // --json prints the receipt's own members too, and encoding/json escapes only
 // the control characters below U+0020. What does not print is written as a JSON
-// escape, on the report and on the refusal, and a reader gets the same value.
+// escape, on the report and in the error envelope, and a reader gets the same
+// value.
 func TestVerifyReceiptCLIJSONCannotWriteTheTerminal(t *testing.T) {
 	chain := loadFrozenChain(t)
 	const claimed = "k\x7f\u009b2J\u202e\u2066\ufeff\U000e0041 ключ"
-	receiptPath, keyPath := filepath.Join(t.TempDir(), "receipt.json"), filepath.Join(t.TempDir(), "key.pub")
-	if err := os.WriteFile(keyPath, []byte(chain.PublicKeyHex+"\n"), 0o600); err != nil {
+	dir := t.TempDir()
+	receiptPath, keyPath := filepath.Join(dir, "receipt.json"), filepath.Join(dir, "key.pub")
+	raw, err := json.Marshal(cloneReceipt(t, chain.Receipts[0], map[string]any{"receipt_id": claimed, "verdict": claimed, "key_id": claimed}))
+	if err != nil {
 		t.Fatal(err)
 	}
-	for name, tc := range map[string]struct {
-		document any
-		stdout   bool
-	}{
-		"report":  {cloneReceipt(t, chain.Receipts[0], map[string]any{"receipt_id": claimed, "verdict": claimed, "key_id": claimed}), true},
-		"refusal": {map[string]any{claimed: 1}, false},
-	} {
-		raw, err := json.Marshal(tc.document)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(receiptPath, raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if err := errors.Join(os.WriteFile(keyPath, []byte(chain.PublicKeyHex+"\n"), 0o600), os.WriteFile(receiptPath, raw, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"report": receiptPath, "refusal": filepath.Join(dir, claimed)} {
 		var stdout, stderr bytes.Buffer
-		code := Run([]string{"helm-ai-kernel", "verify", "receipt", "--receipt", receiptPath, "--trusted-public-key-file", keyPath, "--json"}, &stdout, &stderr)
-		if code != 1 || (stdout.Len() > 0) != tc.stdout {
+		code := Run([]string{"helm-ai-kernel", "verify", "receipt", "--receipt", path, "--trusted-public-key-file", keyPath, "--json"}, &stdout, &stderr)
+		output := stdout.Bytes()
+		if name == "refusal" {
+			output = stderr.Bytes()
+		}
+		if code == 0 || stdout.Len()+stderr.Len() != len(output) {
 			t.Fatalf("%s: exit %d\nstdout: %q\nstderr: %q", name, code, stdout.String(), stderr.String())
 		}
 		for _, r := range stdout.String() + stderr.String() {
@@ -515,24 +513,21 @@ func TestVerifyReceiptCLIJSONCannotWriteTheTerminal(t *testing.T) {
 				t.Fatalf("%s: --json prints %q from the file raw\nstdout: %q\nstderr: %q", name, r, stdout.String(), stderr.String())
 			}
 		}
-		if !tc.stdout {
-			continue
+		var decoded any
+		if err := json.Unmarshal(output, &decoded); err != nil {
+			t.Fatalf("%s: %v: %q", name, err, output)
 		}
-		var report any
-		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
-			t.Fatal(err)
-		}
-		if !holdsString(report, claimed) {
-			t.Errorf("a JSON reader must get the member as the receipt states it: %q", stdout.String())
+		if !holdsString(decoded, claimed) {
+			t.Errorf("%s: a JSON reader must get the text unchanged: %q", name, output)
 		}
 	}
 }
 
-// holdsString reports whether a decoded JSON value is or holds text.
+// holdsString reports whether a decoded JSON value holds text in a string.
 func holdsString(value any, text string) bool {
 	switch value := value.(type) {
 	case string:
-		return value == text
+		return strings.Contains(value, text)
 	case []any:
 		return slices.ContainsFunc(value, func(item any) bool { return holdsString(item, text) })
 	case map[string]any:

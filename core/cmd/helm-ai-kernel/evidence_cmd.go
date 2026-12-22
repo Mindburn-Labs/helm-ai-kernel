@@ -162,7 +162,7 @@ func runEvidenceDiff(args []string, stdout, stderr io.Writer) int {
 	}
 	report, err := diffEvidenceBundles(positionals[0], positionals[1])
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: %v\n", err)
+		writeText(stderr, "Error: %s\n", err)
 		return 2
 	}
 	if jsonOutput {

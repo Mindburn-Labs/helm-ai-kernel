@@ -8,9 +8,11 @@ import (
 	"unicode/utf8"
 )
 
-// Escape returns the JSON text data with every character above ASCII that does
-// not print, and DEL, written as a \u escape. The value a JSON reader decodes
-// is the same.
+// Escape returns the JSON text data with DEL and every character above ASCII
+// that unicode.IsPrint does not count as printable written as a \u escape. The
+// value a JSON reader decodes is the same. That includes spaces other than the
+// ASCII one and the joiners inside some emoji and words. U+FFFD, which prints,
+// is escaped too.
 //
 // encoding/json escapes the control characters below U+0020 and leaves the
 // rest: DEL, the C1 controls (U+009B starts a control sequence as ESC [ does)

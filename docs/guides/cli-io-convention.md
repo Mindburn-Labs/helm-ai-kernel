@@ -90,7 +90,7 @@ Rules:
   keep that flag and do NOT consume it at Dispatch.
 - JSON payloads are emitted with `cliui.WriteJSON(stdout, v)`. It writes
   characters that do not print as `\u` escapes, which keeps every value and
-  stops text from a file from controlling the terminal.
+  keeps text from a file from controlling the terminal.
 - `help --json` / `help --format=json` is the generated machine catalog.
   `help --all` prints the same command set.
 

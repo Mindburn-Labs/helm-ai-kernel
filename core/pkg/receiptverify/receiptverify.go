@@ -377,8 +377,9 @@ func validateDocument(raw []byte, target reflect.Type, subject string) error {
 	if err := checkJSONDepth(raw); err != nil {
 		return err
 	}
-	// encoding/json reads a byte that is not UTF-8 as U+FFFD instead of
-	// refusing it, so a check would pass on text the document does not hold.
+	// Inside a string encoding/json reads a byte that is not UTF-8 as U+FFFD
+	// instead of refusing it, so a check would pass on text the document does
+	// not hold.
 	if !utf8.Valid(raw) {
 		return fmt.Errorf("%s is not UTF-8 text", subject)
 	}

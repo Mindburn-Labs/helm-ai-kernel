@@ -445,7 +445,8 @@ compared exactly. A bundle that carries a receipt member beside `receipts` is
 refused, because `{"verdict":"ALLOW","receipts":[<a DENY receipt>]}` verified
 while its reader read ALLOW. `POST /api/v1/evidence/verify`,
 `helm-ai-kernel verify receipt` and `POST /api/demo/verify` read a receipt
-with the same parser (`receiptverify.ParseReceipt`), and the demo routes read
+with the same parser (`receiptverify.ParseReceipt`, or `ParseBundle` where a
+chain is accepted), and the demo routes read
 their request body by exact member name, so a `"Receipt"` beside `"receipt"`
 is refused. The chain checks of `helm-ai-kernel verify` decode each receipt
 file into a Go struct only after `receiptverify.ValidateReceiptMemberNames`

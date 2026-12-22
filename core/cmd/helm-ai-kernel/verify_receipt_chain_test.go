@@ -222,6 +222,22 @@ func TestVerifyReceiptCLIOwnKeyMismatchIsTampered(t *testing.T) {
 	}
 }
 
+// requireUnsignedNote holds the end of the report to the list of unsigned
+// members and one note that is true of all of them. In a chain the list includes
+// the last receipt's members and the ones beside the receipts, which no
+// prev_hash pins, so the report must not say that the next receipt covers them.
+func requireUnsignedNote(t *testing.T, text string) {
+	t.Helper()
+	lists := strings.Split(text, "\n  unsigned:  ")
+	_, note, _ := strings.Cut(lists[len(lists)-1], "\n")
+	if len(lists) < 2 || note != "             the receipt.v5 signature does not cover these members\n" {
+		t.Fatalf("want the lists of unsigned members, then the note and nothing after it:\n%s", text)
+	}
+	if strings.Contains(text, "next receipt") {
+		t.Fatalf("the report claims that something else covers unsigned members:\n%s", text)
+	}
+}
+
 // The command takes every shape receiptverify.ParseBundle takes and reports
 // closure for the sequence.
 func TestVerifyReceiptCLIAcceptsAChain(t *testing.T) {
@@ -275,6 +291,7 @@ func TestVerifyReceiptCLIAcceptsAChain(t *testing.T) {
 			if !strings.Contains(run.text, "chain:     unbroken") || strings.Contains(run.text, "does not establish") {
 				t.Fatalf("the text report does not state closure:\n%s", run.text)
 			}
+			requireUnsignedNote(t, run.text)
 		})
 	}
 

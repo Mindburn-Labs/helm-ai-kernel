@@ -59,13 +59,19 @@ Integrity here is the `receipt.v5` signature over its 13 signed members, not
 the whole file. The report lists those as `signed_members` and the file's
 other members (`tool_name`, `timestamp`, `key_id` among them) as
 `unsigned_members`. The signature does not cover those, so `integrity_valid`
-does not establish them. One of them, `public_key_set`, holds the key
-`integrity_valid` is checked under. In an unbroken chain, the next receipt's
-signed `prev_hash` pins the members the receipt format defines, as the verifier
-decodes them, except `transparency`, `log_id` and `leaf_index`. The last receipt
-has no next one. The file is read by the parser
-`receipt_verify` uses, so the rules under
-[Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) apply.
+does not establish them. It does not establish the key it is checked under
+either: the receipt's `public_key_set.ed25519`, or else the bundle's
+`public_key_hex`.
+
+In an unbroken chain, the signed `prev_hash` of a receipt pins the receipt
+before it: the members the receipt format defines, as the verifier decodes
+them, except `transparency`, `log_id` and `leaf_index`. It pins neither the last
+receipt nor the members beside the receipts in a bundle.
+
+The parser is the one `receipt_verify` uses. A file that does not parse under
+[Verify A Receipt Chain Offline](#verify-a-receipt-chain-offline) is refused
+here too, with exit 1 instead of 2. `--allow-legacy-v4` is not a flag of this
+command: it refuses a legacy receipt.
 
 For a single workstation receipt:
 

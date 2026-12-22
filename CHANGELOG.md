@@ -36,15 +36,16 @@ never published, so its changes are part of this release. Gateway operators
 should read the upgrade notes before migrating the gateway database.
 
 - `helm-ai-kernel verify receipt` no longer prints `TAMPERED` for a genuine
-  receipt that carries no `public_key_set`. Such a receipt is `ADMISSIBLE` and
-  exits 0 when its signature verifies under `--trusted-public-key-file`, and
-  `UNVERIFIED` when it does not. The command also takes
-  a JSON array of receipts or a `{"receipts": [...]}` bundle. When every
-  signature verifies but a receipt is missing between two others, repeated or
-  out of order, it exits 1 with `BROKEN_CHAIN`; it cannot see one left out at
-  either end. `--json`
-  keeps its fields and adds `outcome`, `integrity_status`, `receipt_count` and
-  `checks`; `integrity_valid` is still false when the file carries no key.
+  `receipt.v5` receipt in a file that carries no public key. Such a receipt,
+  alone in its file, is `ADMISSIBLE` and exits 0 when its signature verifies
+  under `--trusted-public-key-file`, and `UNVERIFIED` when it does not. The
+  command also takes a JSON array of receipts or a `{"receipts": [...]}` bundle.
+  A receipt missing between two others, repeated or out of order breaks the
+  chain: the command exits 1, with `BROKEN_CHAIN` if the signatures and keys are
+  in order. The chain check does not report a receipt left out at either end.
+  `--json` keeps its fields and adds `outcome`, `integrity_status`,
+  `receipt_count` and `checks`; `integrity_valid` is still false when the file
+  carries no key.
 
 - Standalone MCP now honors `DATABASE_URL` for receipt persistence, validates the
   migrated Postgres schema and restricted runtime role, and refuses local fallback

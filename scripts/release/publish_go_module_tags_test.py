@@ -3,23 +3,30 @@
 
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+
+import git_fixture  # noqa: E402
+
 
 SCRIPT = Path(__file__).with_name("publish_go_module_tags.sh")
+setUpModule = git_fixture.isolate
 
 
 class PublishGoModuleTagsTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        root = Path(self.temp.name)
-        self.repo = root / "source"
-        self.remote = root / "remote.git"
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "source"
+        self.remote = self.root / "remote.git"
         self.repo.mkdir()
         self.git("init", "--bare", str(self.remote))
         self.git("init")
+        git_fixture.require_inside(self.repo, self.root)
         self.git("config", "user.name", "Module publication test")
         self.git("config", "user.email", "test@example.invalid")
         self.git("config", "commit.gpgsign", "false")
@@ -38,11 +45,14 @@ class PublishGoModuleTagsTest(unittest.TestCase):
         self.git("push", "origin", "refs/tags/v1.2.3")
 
     def git(self, *args, check=True):
+        if args[0] == "push":
+            git_fixture.require_inside(self.repo, self.root)
         return subprocess.run(
             ["git", *args], cwd=self.repo, text=True, capture_output=True, check=check
         )
 
     def publish(self):
+        git_fixture.require_inside(self.repo, self.root)
         return subprocess.run(
             ["bash", str(SCRIPT), "v1.2.3"],
             cwd=self.repo, text=True, capture_output=True,

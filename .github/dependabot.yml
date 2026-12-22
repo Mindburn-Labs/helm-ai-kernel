@@ -35,6 +35,11 @@ updates:
       prefix: fix
       prefix-development: chore
       include: scope
+    # ts-proto generates the TypeScript SDK code: it moves by hand, with
+    # regenerated code.
+    ignore:
+      - dependency-name: ts-proto
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     groups:
       patch-and-minor:
         update-types: [patch, minor]
@@ -48,6 +53,16 @@ updates:
       prefix: fix
       prefix-development: chore
       include: scope
+    # grpcio-tools carries the protoc that generates the SDK code, and the generated
+    # Python names the protobuf runtime it needs. They move together, by hand, with
+    # regenerated code. These rules do not cover security updates.
+    ignore:
+      - dependency-name: grpcio
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: grpcio-tools
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: protobuf
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
     groups:
       patch-and-minor:
         update-types: [patch, minor]

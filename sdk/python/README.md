@@ -11,7 +11,7 @@ cd sdk/python
 python -m pip install .
 ```
 
-Package metadata identifies source target `0.13.2`; this README does not claim
+Package metadata identifies source target `0.14.0`; this README does not claim
 that a registry package has been published.
 
 ## Local Development

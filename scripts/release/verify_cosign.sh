@@ -9,7 +9,7 @@
 # Set KERNEL_RELEASE_TAG=vX.Y.Z to require the exact release identity
 # `release.yml@refs/tags/vX.Y.Z`. Otherwise the default identity accepts only
 # release.yml on a v* tag ref: no branch, no other workflow, no other
-# repository. Releases from v0.8.0 to v0.13.1 also carry a Console bundle
+# repository. Releases from v0.8.3 to v0.13.1 also carry a Console bundle
 # signed by another repository, which this script refuses: verify them with the
 # script from their own tag.
 #

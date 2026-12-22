@@ -556,7 +556,7 @@
       "seconds": 18,
       "title": "Java SDK tests",
       "command": "make test-sdk-java",
-      "timeout_seconds": 900,
+      "timeout_seconds": 1200,
       "paths": [
         "sdk/java/**",
         "protocols/proto/**"

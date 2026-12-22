@@ -51,14 +51,14 @@ flowchart TD
 ```
 
 
-Current source release target: `v0.13.2`:
-<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.13.2>. The
+Current source release target: `v0.14.0`:
+<https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.14.0>. The
 release is complete only when GitHub shows Darwin/Linux/Windows binaries,
 `SHA256SUMS.txt`, `sbom.json`,
-`v0.13.2.openvex.json`, `release-attestation.json`, `evidence-pack.tar`,
+`v0.14.0.openvex.json`, `release-attestation.json`, `evidence-pack.tar`,
 `release.high_risk.v3.toml`, `sample-policy-material.tar`,
 `helm-ai-kernel.mcpb`, `helm-ai-kernel.rb`,
-`v0.13.2.json`, `version-status.json`, and matching `*.cosign.bundle` files for
+`v0.14.0.json`, `version-status.json`, and matching `*.cosign.bundle` files for
 each primary asset. Browser UI bundles are not Kernel release assets.
 
 ## Binary SLSA provenance
@@ -155,10 +155,10 @@ check these records offline while retention is active.
 
 To use the published verifier configuration, first authenticate it against the
 expected Kernel release workflow identity. In a directory containing the public
-release assets, run:
+release assets, set `HELM_TAG` to the release you downloaded and run:
 
 ```bash
-HELM_TAG=v0.13.1
+HELM_TAG=vX.Y.Z
 cosign verify-blob --bundle evidence-verifier-trust.json.cosign.bundle \
   --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${HELM_TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \

@@ -683,10 +683,10 @@ jobs:
         id: precheck
         working-directory: sdk/java
         run: bash ../../scripts/release/workflow/check_maven_sdk_version.sh
-      - name: Build
+      - name: Build, and download what the publish step needs
         if: steps.precheck.outputs.skip != 'true'
         working-directory: sdk/java
-        run: mvn -q test package
+        run: bash ../../scripts/ci/maven_retry.sh -q dependency:go-offline test package
       - name: Import GPG key
         if: steps.precheck.outputs.skip != 'true'
         env:

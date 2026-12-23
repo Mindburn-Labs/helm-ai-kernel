@@ -35,6 +35,20 @@ func installSetupMCP(opts setupOptions, bin string) error {
 				return err
 			}
 		}
+		// `claude mcp add` refuses a name that the scope already holds.
+		path := setupClientConfigPath(opts)
+		if setupMCPInstalled(opts, path, bin) {
+			return nil
+		}
+		if setupMCPIsForeign(opts, path) {
+			fmt.Fprintf(os.Stderr, "setup: left the MCP server %s in %s alone: it is not the one that setup writes for the data folder %s. If it starts HELM from an old path, change its command to %s\n", setupMCPServerName, path, opts.DataDir, bin)
+			return nil
+		}
+		if _, named := setupMCPEntry(opts, path); named {
+			if err := removeSetupMCP(opts); err != nil {
+				return err
+			}
+		}
 		return setupExecCommand(setupCommandDir(opts), "claude", "mcp", "add", "--transport", "stdio", "--scope", opts.Scope, setupMCPServerName, "--", bin, "mcp", "serve", "--transport", "stdio", "--data-dir", opts.DataDir)
 	case "codex":
 		if opts.Scope == "project" {
@@ -250,6 +264,91 @@ func codexProjectTrustPending(workspace string) bool {
 		return false
 	}
 	return true
+}
+
+// setupMCPServer is the command of an MCP server in a client's configuration.
+// A remote server has none.
+type setupMCPServer struct {
+	Command string   `json:"command" toml:"command"`
+	Args    []string `json:"args" toml:"args"`
+}
+
+// setupMCPEntry reads the server that the client's configuration holds under
+// HELM's name, whatever that server starts.
+func setupMCPEntry(opts setupOptions, path string) (setupMCPServer, bool) {
+	if root := setupPrivateFileRoot(opts); root != "" {
+		resolved, err := privateFileWritePath(path, root)
+		if err != nil {
+			return setupMCPServer{}, false
+		}
+		path = resolved
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return setupMCPServer{}, false
+	}
+	var config struct {
+		Claude map[string]setupMCPServer `json:"mcpServers" toml:"-"`
+		Codex  map[string]setupMCPServer `json:"-" toml:"mcp_servers"`
+	}
+	servers := &config.Claude
+	switch opts.Target {
+	case "claude-code":
+		err = json.Unmarshal(raw, &config)
+	case "codex":
+		_, err = toml.Decode(string(raw), &config)
+		servers = &config.Codex
+	default:
+		return setupMCPServer{}, false
+	}
+	if err != nil {
+		return setupMCPServer{}, false
+	}
+	server, named := (*servers)[setupMCPServerName]
+	return server, named
+}
+
+// setupMCPIsForeign reports a Claude Code server under HELM's name that differs
+// from what setup writes by more than the program's path: `connect` wrote it,
+// or the user gave it a policy, an environment or another setting. Setup
+// replaces a server whole, so it must leave this one alone.
+func setupMCPIsForeign(opts setupOptions, path string) bool {
+	if opts.Target != "claude-code" {
+		return false
+	}
+	server, named := setupMCPEntry(opts, path)
+	if !named {
+		return false
+	}
+	if !helmProgramName.MatchString(server.Command) || !equalSetupStrings(server.Args, setupMCPArgs(opts.DataDir)) {
+		return true
+	}
+	root, err := readJSONObject(path)
+	if err != nil {
+		return true
+	}
+	for name, value := range objectValue(objectValue(root, "mcpServers"), setupMCPServerName) {
+		switch name {
+		case "type", "command", "args":
+		case "env":
+			if env, ok := value.(map[string]any); !ok || len(env) > 0 {
+				return true
+			}
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// setupMCPFound reports whether this install's MCP server is there, also when
+// it starts another copy of the program.
+func setupMCPFound(opts setupOptions, path, bin string) bool {
+	if setupMCPInstalled(opts, path, bin) {
+		return true
+	}
+	server, named := setupMCPEntry(opts, path)
+	return named && helmProgramName.MatchString(server.Command) && equalSetupStrings(server.Args, setupMCPArgs(opts.DataDir))
 }
 
 func claudeMCPInstalled(path, bin, dataDir string) bool {

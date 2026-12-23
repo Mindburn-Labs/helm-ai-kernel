@@ -42,6 +42,14 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `helm-ai-kernel verify`. The counts in its `receipt_signatures` check include
   all of them. It fails a bundle with more than 10,000 receipts that are not a
   receipt file of their own, and lists the first 100 errors of that check.
+- A Claude Code hook that crashes, times out or cannot start no longer lets the
+  action through. Claude Code runs the action in that case unless the hook says
+  `"onFailure": "block"`, and `setup claude-code` did not write it. Now it does.
+  Claude Code 2.1.295 or later is needed; older versions ignore the field.
+  **Update an existing install:** run `helm-ai-kernel setup status claude-code`
+  in the project, or with `--scope user` for a user install, then the
+  `setup repair` command that it prints. It keeps your policy profile and signing seed. Codex has no such
+  setting, so a broken hook there still lets calls through.
 
 ### Changed
 
@@ -78,6 +86,24 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ### Fixed
 
+- The MCP page now says what a money limit counts. A call that an agent makes
+  through the gateway's MCP endpoint is quoted at zero in money unless its effect
+  type declares a fixed price, so a money limit does not count it. See
+  [Gateway MCP endpoint](docs/architecture/gateway-mcp.md).
+- `mcp wrap` says that it prints configuration only: it starts no proxy, checks no
+  call and signs nothing. The JSON output keeps its fields; they describe what a
+  proxy would have to do.
+- `setup claude-code` can be run again over an install. It stopped at the MCP
+  server that Claude Code already had and left the hook as it was. Setup now also
+  keeps the policy profile and signing seed of the install unless you name others;
+  `--policy-profile ""` goes back to the built-in policy.
+- `setup`, `setup repair` and `setup remove` find the HELM hook after the program
+  moved, and `setup status` reports it. Setup used to add a second hook, and
+  remove left the first one. A hook that starts a program of another name,
+  such as your own wrapper around HELM, is left alone.
+- For Claude Code, setup without `--data-dir` keeps the data folder of the
+  install. An MCP server that `connect` wrote, or that you gave a policy, an
+  environment or another setting, is left alone.
 - `POST /api/v1/evidence/verify` says that a bundle holds too many signed objects
   to check. It gave a count of invalid receipts that it had not checked.
 - `verify --require-tee` names a receipt that it cannot read, and no longer adds

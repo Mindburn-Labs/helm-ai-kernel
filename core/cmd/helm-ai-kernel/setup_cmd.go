@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"flag"
 	"fmt"
@@ -28,6 +29,7 @@ var (
 	setupRunAutoconfigure   = runSetupAutoconfigure
 	setupInstallMCP         = installSetupMCP
 	setupInstallHook        = installSetupHook
+	setupExecutable         = os.Executable
 	setupExecCommand        = func(dir, name string, args ...string) error {
 		cmd := exec.Command(name, args...)
 		if dir != "" {
@@ -63,21 +65,27 @@ var (
 )
 
 type setupOptions struct {
-	Target              string
-	Operation           string
-	Scope               string
-	Workspace           string
-	WorkspaceSet        bool
-	Yes                 bool
-	DryRun              bool
-	JSON                bool
-	NoQuickstart        bool
-	Quickstart          bool
-	DataDir             string
-	SigningSeedFile     string
-	PolicyProfile       string
-	PolicyProfileSet    bool
+	Target           string
+	Operation        string
+	Scope            string
+	Workspace        string
+	WorkspaceSet     bool
+	Yes              bool
+	DryRun           bool
+	JSON             bool
+	NoQuickstart     bool
+	Quickstart       bool
+	DataDir          string
+	SigningSeedFile  string
+	PolicyProfile    string
+	PolicyProfileSet bool
+	// installedSeedFile is the signing seed that the installed hook names. A
+	// repair keeps it; status does not print it.
+	installedSeedFile   string
 	PolicyProfileSHA256 string
+	// dataDirDefault says that nobody named DataDir, so an inspection uses the
+	// folder that the installed hook names.
+	dataDirDefault bool
 }
 
 func init() {
@@ -470,8 +478,11 @@ func parseSetupInstallArgs(args []string, stderr io.Writer) (setupOptions, int) 
 	}
 	opts.JSON = opts.JSON || formatFlag.IsJSON()
 	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "workspace" {
+		switch f.Name {
+		case "workspace":
 			opts.WorkspaceSet = true
+		case "policy-profile":
+			opts.PolicyProfileSet = true
 		}
 	})
 	if opts.Quickstart {
@@ -542,7 +553,8 @@ func normalizeSetupOptions(opts setupOptions, stderr io.Writer) (setupOptions, i
 		fmt.Fprintln(stderr, "setup: --workspace is only valid with --scope project")
 		return opts, 2
 	}
-	if opts.DataDir == "" {
+	opts.dataDirDefault = opts.DataDir == ""
+	if opts.dataDirDefault {
 		opts.DataDir = defaultSetupDataDir()
 	}
 	if opts.DataDir == "" {
@@ -591,6 +603,14 @@ func normalizeSetupOptions(opts setupOptions, stderr io.Writer) (setupOptions, i
 	if !info.IsDir() {
 		fmt.Fprintf(stderr, "setup: workspace must be a directory, got %q\n", opts.Workspace)
 		return opts, 2
+	}
+	if opts.dataDirDefault {
+		installed, err := installedHookDataDir(opts)
+		if err != nil {
+			fmt.Fprintf(stderr, "setup: %v\n", err)
+			return opts, 2
+		}
+		opts.DataDir = cmp.Or(installed, opts.DataDir)
 	}
 	return opts, 0
 }

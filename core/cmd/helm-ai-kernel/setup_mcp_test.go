@@ -105,7 +105,7 @@ func TestSetupStatusRejectsStaleMCPDataDir(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(test.target), setupHookCommand(opts, summary.BinaryPath), setupPrivateFileRoot(opts)); err != nil {
+			if err := upsertHookConfig(test.target, summary.HookConfigPath, setupHookMatcher(test.target), setupHookCommand(opts, summary.BinaryPath), setupPrivateFileRoot(opts)); err != nil {
 				t.Fatalf("write exact hook config: %v", err)
 			}
 			writeSetupMCPTestConfig(t, test.target, summary.ClientConfigPath, summary.BinaryPath, filepath.Join(tmp, "stale-data"))

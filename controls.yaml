@@ -4946,6 +4946,7 @@ controls:
     protected_operations:
       - "Tool calls that a coding-agent client routes to `helm-ai-kernel hook pre-tool`."
     bypass_assumptions:
+      - "A hook that crashes, times out or cannot start decides nothing. Setup asks Claude Code to block the action then (`onFailure`, 2.1.295 and later); older Claude Code versions ignore the field, and Codex, which has no such setting, runs the action."
       - "A call the client does not route to the hook is not seen. The installed matcher routes shell, file, read and fetch tools, tools that run code or load an image, and MCP calls including Claude Code's MCP resource tools. Not routed: Claude Code WebSearch (it names no URL), Task (a subagent, whose own calls reach the hook) and TodoWrite; Hermes web_search, skill_manage, memory, cronjob_manage and process_manage. An install made by an earlier release keeps its narrower matcher until setup is run again; setup status reports it as outdated."
       - "BASH_ENV or ENV set on a command line makes its network destinations undetermined; a shell started with one runs the file it names, which is not read."
       - "HELM is not on the network path: a redirect, a DNS answer, an alias in `~/.ssh/config` or a default in `~/.curlrc` is not seen. Clients that follow redirects are refused under an allowlist profile unless redirects are turned off on the command line."

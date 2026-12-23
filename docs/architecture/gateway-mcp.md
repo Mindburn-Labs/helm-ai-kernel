@@ -110,8 +110,9 @@ the full schema itself before anything is admitted. `helm_attempt_get` takes
 only at `CallTimeout` (five minutes, never cut short by the client hanging up),
 so a permit that was issued is never left unclaimed:
 
-1. **Propose** under the caller's mandates, with a quote of zero in every unit
-   its chains sum, the work reference from the claim and the key below.
+1. **Propose** under the caller's mandates, with the effect type's fixed quote
+   and zero in every other unit its chains sum, the work reference from the
+   claim and the key below.
 2. **Admitted:** claim the permit, dispatch through the adapter and read back,
    in the same call. The permit is claimed by the worker's own principal, which
    is what the attempt was proposed through, and the claim records it with the
@@ -183,8 +184,13 @@ and list-change notifications (`listChanged` is false); the tasks extension;
 multi round-trip results; pagination (a cursor is refused); resumable streams;
 and `ping` in the stateless revision, which removed it.
 
-A call is quoted at zero in every unit its chains sum, so a mandate that limits
-an effect by a distinct-value limit (which needs a value digest the tool input
+A call carries only the fixed quote its effect type declares, and zero in every
+other unit. **A money limit therefore does not count a call made through MCP
+unless the effect type declares a fixed price.** The shipped GitHub and sandbox
+effects declare a count of one and no money, so limit those by count. A model
+call goes through the model gateway, which prices it.
+
+A mandate that limits an effect by a distinct-value limit (which needs a value digest the tool input
 cannot carry) is refused at admission with `invalid`, and such an effect is not
 callable as a tool until its input can name the value.
 

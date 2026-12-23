@@ -388,7 +388,7 @@ func checkDiskSpace(verbose bool) CheckResult {
 
 func checkSetupLifecycle(verbose bool) CheckResult {
 	r := CheckResult{Name: "setup_lifecycle"}
-	opts := setupOptions{Scope: "user", Operation: "status", NoQuickstart: true, DataDir: resolveDataDir()}
+	opts := setupOptions{Scope: "user", Operation: "status", NoQuickstart: true, DataDir: resolveDataDir(), dataDirDefault: true}
 	if workspace, err := os.Getwd(); err == nil {
 		opts.Workspace = workspace
 	}

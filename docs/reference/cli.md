@@ -44,8 +44,8 @@ helm-ai-kernel
 helm-ai-kernel setup status --format json
 helm-ai-kernel setup status cursor --format json
 helm-ai-kernel setup claude-code --dry-run --format json
-helm-ai-kernel setup repair claude-code --dry-run
-helm-ai-kernel setup remove claude-code --dry-run
+helm-ai-kernel setup repair claude-code --scope project --dry-run
+helm-ai-kernel setup remove claude-code --scope project --dry-run
 helm-ai-kernel setup --client cursor --print-config
 ```
 

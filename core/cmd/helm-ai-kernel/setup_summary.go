@@ -61,6 +61,9 @@ type setupSummary struct {
 	HookMatcherOutdated       bool     `json:"hook_matcher_outdated,omitempty"`
 	HookMatcherMissingTools   []string `json:"hook_matcher_missing_tools,omitempty"`
 	HookMatcherUpgradeCommand string   `json:"hook_matcher_upgrade_command,omitempty"`
+	// HookFailsOpen is set when an installed Claude Code hook lacks
+	// "onFailure": "block", so a hook that fails lets the action through.
+	HookFailsOpen bool `json:"hook_fails_open,omitempty"`
 	// Warnings are what setup could not do for the user, such as a shared
 	// hook entry whose matcher it left alone.
 	Warnings []string `json:"warnings,omitempty"`
@@ -123,13 +126,41 @@ func describeSetupResidue(steps []ui.Step) string {
 	return strings.Join(written, ", ") + " (governance is NOT fully active until repair completes)"
 }
 
-func buildSetupSummary(opts setupOptions) (setupSummary, error) {
-	bin, err := os.Executable()
+// setupProgramPath is the program that setup writes into a client's config.
+func setupProgramPath() (string, error) {
+	bin, err := setupExecutable()
 	if err != nil {
-		return setupSummary{}, fmt.Errorf("locate executable: %w", err)
+		return "", fmt.Errorf("locate executable: %w", err)
 	}
 	if abs, err := filepath.Abs(bin); err == nil {
 		bin = abs
+	}
+	return stableBinaryPath(bin), nil
+}
+
+// stableBinaryPath gives the path that outlives a Homebrew upgrade. On Linux
+// the program sees itself in the Cellar folder of its version, which the next
+// upgrade deletes, and a hook that names it would then block every call.
+func stableBinaryPath(bin string) string {
+	prefix, rest, inCellar := strings.Cut(bin, "/Cellar/")
+	if !inCellar {
+		return bin
+	}
+	linked := filepath.Join(prefix, "bin", filepath.Base(rest))
+	have, err := os.Stat(bin)
+	if err != nil {
+		return bin
+	}
+	if link, err := os.Stat(linked); err == nil && os.SameFile(have, link) {
+		return linked
+	}
+	return bin
+}
+
+func buildSetupSummary(opts setupOptions) (setupSummary, error) {
+	bin, err := setupProgramPath()
+	if err != nil {
+		return setupSummary{}, err
 	}
 	return setupSummary{
 		Operation:         opts.Operation,
@@ -302,33 +333,6 @@ func setupUninstallCommand(opts setupOptions) string {
 	}
 	return fmt.Sprintf(
 		"helm-ai-kernel setup remove %s --scope %s%s --yes --data-dir %s%s%s",
-		opts.Target,
-		opts.Scope,
-		workspace,
-		shellQuote(opts.DataDir),
-		signingSeedFile,
-		policyProfile,
-	)
-}
-
-// setupUpgradeCommand is the setup command that installs this release's hook
-// over the install opts describes, with the same scope, workspace, data
-// directory and policy profile.
-func setupUpgradeCommand(opts setupOptions) string {
-	workspace := ""
-	if opts.Scope == "project" {
-		workspace = " --workspace " + shellQuote(opts.Workspace)
-	}
-	signingSeedFile := ""
-	if strings.TrimSpace(opts.SigningSeedFile) != "" {
-		signingSeedFile = " --signing-seed-file " + shellQuote(opts.SigningSeedFile)
-	}
-	policyProfile := ""
-	if strings.TrimSpace(opts.PolicyProfile) != "" {
-		policyProfile = " --policy-profile " + shellQuote(opts.PolicyProfile)
-	}
-	return fmt.Sprintf(
-		"helm-ai-kernel setup %s --scope %s%s --yes --data-dir %s%s%s",
 		opts.Target,
 		opts.Scope,
 		workspace,

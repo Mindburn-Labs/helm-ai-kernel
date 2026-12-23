@@ -398,6 +398,10 @@ as defense in depth. Enforcement for these clients comes from HELM holding the
 credential or the egress path, for example through HELM-served MCP tools, not
 from the hook.
 
+A hook that crashes, times out or cannot start decides nothing. Claude Code
+2.1.295 and later then [block the action](../INTEGRATIONS/claude-code.md#when-the-hook-itself-fails),
+because setup asks for it; older versions and Codex run it.
+
 Setup checks MCP family coverage, not just a sample tool name. The shipped
 matchers, unrestricted wildcard matchers and simple unrestricted MCP-prefix
 branches establish coverage. More complex custom family coverage is unverified

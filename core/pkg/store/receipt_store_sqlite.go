@@ -385,6 +385,37 @@ func (s *SQLiteReceiptStore) CountReceipts(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+// ReceiptChainRow is durable storage detail about one receipt that the receipt
+// itself does not carry.
+type ReceiptChainRow struct {
+	// Session is the key of the hash chain that the receipt was appended to. It
+	// holds the tenant too, so receipts of two tenants with one session ID are
+	// told apart. It is empty for a receipt outside a chain.
+	Session string
+	// Unhashed marks a receipt of a version that did not store every field that
+	// the chain hash covers, so its hash cannot be computed again.
+	Unhashed bool
+}
+
+// ReceiptChainRows returns the chain row of every receipt, by receipt ID.
+func (s *SQLiteReceiptStore) ReceiptChainRows(ctx context.Context) (map[string]ReceiptChainRow, error) {
+	result, err := s.db.QueryContext(ctx, `SELECT receipt_id, causal_session_id, COALESCE(trim(receipt_envelope), '') IN ('', 'null') AND COALESCE(signature_version, '') = '' FROM receipts`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = result.Close() }()
+	rows := make(map[string]ReceiptChainRow)
+	for result.Next() {
+		var receiptID string
+		var row ReceiptChainRow
+		if err := result.Scan(&receiptID, &row.Session, &row.Unhashed); err != nil {
+			return nil, err
+		}
+		rows[receiptID] = row
+	}
+	return rows, result.Err()
+}
+
 func (s *SQLiteReceiptStore) List(ctx context.Context, limit int) ([]*contracts.Receipt, error) {
 	query := `
 		SELECT ` + sqliteReceiptColumns + `

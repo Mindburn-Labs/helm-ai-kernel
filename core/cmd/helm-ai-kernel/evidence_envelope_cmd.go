@@ -20,7 +20,10 @@ func runEvidenceEnvelope(args []string, stdout, stderr io.Writer) int {
 	if answeredSurfaceHelp("Usage: helm-ai-kernel evidence envelope [flags]", args, stdout) {
 		return 0
 	}
-	registry := newLocalSurfaceRegistry()
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	switch args[0] {
 	case "list":
 		cmd := flag.NewFlagSet("evidence envelope list", flag.ContinueOnError)

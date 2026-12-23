@@ -29,14 +29,14 @@ func TestDoctorDefaultsToSetupState(t *testing.T) {
 	if got := resolveDataDir(); got != wantDataDir {
 		t.Fatalf("resolveDataDir()=%q, want %q", got, wantDataDir)
 	}
-	if result := checkDataDirectory(false); result.Status != statusFail || result.Detail != wantDataDir || result.Suggestion != doctorOnboardingSuggestion {
+	if result := checkDataDirectory(false); result.Status != statusWarn || result.Detail != wantDataDir || result.Suggestion != doctorOnboardingSuggestion {
 		t.Fatalf("data directory result=%+v", result)
 	}
-	if result := checkCryptoKeys(false); result.Status != statusFail || result.Suggestion != doctorOnboardingSuggestion {
+	if result := checkCryptoKeys(false); result.Status != statusWarn || result.Suggestion != doctorOnboardingSuggestion {
 		t.Fatalf("crypto result=%+v", result)
 	}
 	for _, check := range []checkFunc{checkConfig, checkDatabase, checkPolicyBundles, checkEvidenceStore} {
-		if result := check(false); result.Suggestion != doctorOnboardingSuggestion {
+		if result := check(false); result.Suggestion != "Run: helm-ai-kernel quickstart" {
 			t.Fatalf("%s suggestion=%q", result.Name, result.Suggestion)
 		}
 	}

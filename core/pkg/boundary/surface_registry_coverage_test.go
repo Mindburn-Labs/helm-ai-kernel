@@ -92,8 +92,9 @@ func TestSurfaceRegistryApprovalEdges(t *testing.T) {
 	now := boundaryTestNow()
 	registry := NewSurfaceRegistry(func() time.Time { return now })
 
-	if approvals := registry.ListApprovals(); len(approvals) == 0 {
-		t.Fatal("seeded registry should include a bootstrap approval")
+	putPendingApproval(t, registry)
+	if approvals := registry.ListApprovals(); len(approvals) != 1 {
+		t.Fatalf("approvals = %+v, want the pending one", approvals)
 	}
 	if _, err := registry.TransitionApproval("missing", contracts.ApprovalCeremonyAllowed, "user", "receipt", "reason"); err == nil {
 		t.Fatal("missing approval transition should fail")
@@ -149,7 +150,7 @@ func TestSurfaceRegistryApprovalEdges(t *testing.T) {
 		t.Fatal("break-glass approval without receipt and reason should fail")
 	}
 
-	challenge, err := registry.CreateApprovalChallenge("approval-bootstrap", "", 0)
+	challenge, err := registry.CreateApprovalChallenge("approval-pending", "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

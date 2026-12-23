@@ -17,7 +17,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestSurfaceRegistrySeedsBoundaryRecordsAndCheckpoint(t *testing.T) {
+func TestSurfaceRegistrySeedsDefaultsAndCheckpoint(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	registry := NewSurfaceRegistry(func() time.Time { return now })
 
@@ -28,8 +28,8 @@ func TestSurfaceRegistrySeedsBoundaryRecordsAndCheckpoint(t *testing.T) {
 	if len(registry.Capabilities()) < 6 {
 		t.Fatal("expected SOTA boundary capability summaries")
 	}
-	if got := registry.ListRecords(contracts.BoundarySearchRequest{Limit: 10}); len(got) == 0 {
-		t.Fatal("expected seeded boundary record")
+	if len(registry.ListAuthProfiles()) == 0 || len(registry.ListBudgets()) == 0 {
+		t.Fatal("expected a default authorization profile and budget")
 	}
 }
 
@@ -63,11 +63,12 @@ func TestSurfaceRegistryVerifyRecordDetectsTamper(t *testing.T) {
 func TestApprovalTransitionFailsClosedWithoutWindow(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	registry := NewSurfaceRegistry(func() time.Time { return now })
+	putPendingApproval(t, registry)
 
-	if _, err := registry.TransitionApproval("approval-bootstrap", contracts.ApprovalCeremonyAllowed, "user:alice", "rcpt-1", "reviewed"); err == nil || !strings.Contains(err.Error(), "timelock_until and expires_at") {
+	if _, err := registry.TransitionApproval("approval-pending", contracts.ApprovalCeremonyAllowed, "user:alice", "rcpt-1", "reviewed"); err == nil || !strings.Contains(err.Error(), "timelock_until and expires_at") {
 		t.Fatalf("zero-value approval transition error = %v", err)
 	}
-	if approval := registry.approvals["approval-bootstrap"]; approval.State != contracts.ApprovalCeremonyPending {
+	if approval := registry.approvals["approval-pending"]; approval.State != contracts.ApprovalCeremonyPending {
 		t.Fatalf("zero-value approval became authoritative: %+v", approval)
 	}
 }
@@ -202,7 +203,8 @@ func (f approvalAssertionVerifierFunc) VerifyApprovalAssertion(challenge contrac
 func TestApprovalChallengeAssertionFailsClosedWithoutVerifier(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	registry := NewSurfaceRegistry(func() time.Time { return now })
-	challenge, err := registry.CreateApprovalChallenge("approval-bootstrap", "passkey", time.Minute)
+	putPendingApproval(t, registry)
+	challenge, err := registry.CreateApprovalChallenge("approval-pending", "passkey", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +220,7 @@ func TestApprovalChallengeAssertionFailsClosedWithoutVerifier(t *testing.T) {
 			if _, err := registry.AssertApprovalChallenge(assertion); !errors.Is(err, ErrApprovalVerificationUnavailable) {
 				t.Fatalf("assertion error = %v, want %v", err, ErrApprovalVerificationUnavailable)
 			}
-			approval := registry.approvals["approval-bootstrap"]
+			approval := registry.approvals["approval-pending"]
 			if approval.State != contracts.ApprovalCeremonyPending {
 				t.Fatalf("approval state = %q, want pending", approval.State)
 			}
@@ -236,10 +238,11 @@ func TestApprovalChallengeAssertionFailsClosedWithoutVerifier(t *testing.T) {
 func TestApprovalChallengeAssertionRejectedByVerifierDoesNotTransition(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	registry := NewSurfaceRegistry(func() time.Time { return now })
+	putPendingApproval(t, registry)
 	registry.SetApprovalAssertionVerifier(approvalAssertionVerifierFunc(func(contracts.ApprovalWebAuthnChallenge, contracts.ApprovalWebAuthnAssertion) error {
 		return errors.New("signature does not match registered credential")
 	}))
-	challenge, err := registry.CreateApprovalChallenge("approval-bootstrap", "passkey", time.Minute)
+	challenge, err := registry.CreateApprovalChallenge("approval-pending", "passkey", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +254,7 @@ func TestApprovalChallengeAssertionRejectedByVerifierDoesNotTransition(t *testin
 	if err == nil || errors.Is(err, ErrApprovalVerificationUnavailable) || !strings.Contains(err.Error(), "approval assertion rejected") {
 		t.Fatalf("rejected assertion error = %v, want rejection distinct from unavailability", err)
 	}
-	if approval := registry.approvals["approval-bootstrap"]; approval.State != contracts.ApprovalCeremonyPending {
+	if approval := registry.approvals["approval-pending"]; approval.State != contracts.ApprovalCeremonyPending {
 		t.Fatalf("rejected assertion transitioned approval: %+v", approval)
 	}
 	if persisted := registry.challenges[challenge.ChallengeID]; persisted.Verified || persisted.AssertionHash != "" {
@@ -262,10 +265,11 @@ func TestApprovalChallengeAssertionRejectedByVerifierDoesNotTransition(t *testin
 func TestApprovalChallengeAssertionVerifierUnavailableForCredentialFailsClosed(t *testing.T) {
 	now := time.Date(2026, 5, 5, 12, 0, 0, 0, time.UTC)
 	registry := NewSurfaceRegistry(func() time.Time { return now })
+	putPendingApproval(t, registry)
 	registry.SetApprovalAssertionVerifier(approvalAssertionVerifierFunc(func(challenge contracts.ApprovalWebAuthnChallenge, _ contracts.ApprovalWebAuthnAssertion) error {
 		return fmt.Errorf("no verifier registered for method %q: %w", challenge.Method, ErrApprovalVerificationUnavailable)
 	}))
-	challenge, err := registry.CreateApprovalChallenge("approval-bootstrap", "hardware-token", time.Minute)
+	challenge, err := registry.CreateApprovalChallenge("approval-pending", "hardware-token", time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +280,7 @@ func TestApprovalChallengeAssertionVerifierUnavailableForCredentialFailsClosed(t
 	}); !errors.Is(err, ErrApprovalVerificationUnavailable) {
 		t.Fatalf("assertion error = %v, want %v", err, ErrApprovalVerificationUnavailable)
 	}
-	if approval := registry.approvals["approval-bootstrap"]; approval.State != contracts.ApprovalCeremonyPending {
+	if approval := registry.approvals["approval-pending"]; approval.State != contracts.ApprovalCeremonyPending {
 		t.Fatalf("unavailable verifier transitioned approval: %+v", approval)
 	}
 }

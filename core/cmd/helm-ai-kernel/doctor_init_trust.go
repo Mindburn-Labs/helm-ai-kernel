@@ -76,6 +76,7 @@ func runInitCmd(args []string, stdout, stderr io.Writer) int {
 	cmd.StringVar(&dir, "dir", ".", "Project directory to initialize")
 	cmd.StringVar(&profileName, "profile", "", "Initialization profile: default|openai|claude|google|codex")
 
+	const usage = "Usage: helm-ai-kernel init [profile] [dir] [--dir DIR] [--profile PROFILE]"
 	flagArgs := make([]string, 0, len(args))
 	remaining := make([]string, 0, len(args))
 	for i := 0; i < len(args); i++ {
@@ -91,6 +92,10 @@ func runInitCmd(args []string, stdout, stderr io.Writer) int {
 		case strings.HasPrefix(arg, "--dir=") || strings.HasPrefix(arg, "-dir=") ||
 			strings.HasPrefix(arg, "--profile=") || strings.HasPrefix(arg, "-profile="):
 			flagArgs = append(flagArgs, arg)
+		case strings.HasPrefix(arg, "-"):
+			// Taken for a directory, a mistyped flag creates one with its name.
+			_, _ = fmt.Fprintf(stderr, "Error: unknown flag %s\n%s\n", arg, usage)
+			return 2
 		default:
 			remaining = append(remaining, arg)
 		}
@@ -111,7 +116,7 @@ func runInitCmd(args []string, stdout, stderr io.Writer) int {
 		remaining = remaining[1:]
 	}
 	if len(remaining) > 0 {
-		_, _ = fmt.Fprintln(stderr, "Usage: helm-ai-kernel init [profile] [dir] [--dir DIR] [--profile PROFILE]")
+		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
 

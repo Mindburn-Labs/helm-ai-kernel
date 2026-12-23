@@ -145,9 +145,16 @@ func runMCPList(args []string, stdout, stderr io.Writer) int {
 	if err := cmd.Parse(args); err != nil {
 		return 2
 	}
-	records := newLocalSurfaceRegistry().ListMCPServers()
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
+	records := registry.ListMCPServers()
 	if *jsonOutput {
 		return writeSurfaceJSON(stdout, records)
+	}
+	if len(records) == 0 {
+		fmt.Fprintln(stderr, "No MCP servers yet. `helm-ai-kernel mcp authorize-call` adds the server that it names.")
 	}
 	for _, record := range records {
 		fmt.Fprintf(stdout, "%s  state=%s risk=%s receipt=%s\n", record.ServerID, record.State, record.Risk, record.ApprovalReceiptID)
@@ -170,7 +177,11 @@ func runMCPGet(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Error: --server-id is required")
 		return 2
 	}
-	if record, ok := newLocalSurfaceRegistry().GetMCPServer(*serverID); ok {
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
+	if record, ok := registry.GetMCPServer(*serverID); ok {
 		if *jsonOutput {
 			return writeSurfaceJSON(stdout, record)
 		}
@@ -192,14 +203,21 @@ func runMCPPending(args []string, stdout, stderr io.Writer) int {
 	if err := cmd.Parse(args); err != nil {
 		return 2
 	}
-	var pending []mcppkg.ServerQuarantineRecord
-	for _, record := range newLocalSurfaceRegistry().ListMCPServers() {
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
+	pending := []mcppkg.ServerQuarantineRecord{}
+	for _, record := range registry.ListMCPServers() {
 		if record.State != mcppkg.QuarantineApproved {
 			pending = append(pending, record)
 		}
 	}
 	if *jsonOutput {
 		return writeSurfaceJSON(stdout, pending)
+	}
+	if len(pending) == 0 {
+		fmt.Fprintln(stderr, "No MCP server waits for approval. `helm-ai-kernel mcp authorize-call` adds the server that it names.")
 	}
 	for _, record := range pending {
 		fmt.Fprintf(stdout, "%s  state=%s reason=%s\n", record.ServerID, record.State, record.Reason)
@@ -215,8 +233,12 @@ func runMCPReceipts(args []string, stdout, stderr io.Writer) int {
 	if err := cmd.Parse(args); err != nil {
 		return 2
 	}
-	records := newLocalSurfaceRegistry().ListRecords(contracts.BoundarySearchRequest{Limit: *limit})
-	var mcpRecords []contracts.ExecutionBoundaryRecord
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
+	records := registry.ListRecords(contracts.BoundarySearchRequest{Limit: *limit})
+	mcpRecords := []contracts.ExecutionBoundaryRecord{}
 	for _, record := range records {
 		if record.MCPServerID != "" {
 			mcpRecords = append(mcpRecords, record)
@@ -224,6 +246,9 @@ func runMCPReceipts(args []string, stdout, stderr io.Writer) int {
 	}
 	if *jsonOutput {
 		return writeSurfaceJSON(stdout, mcpRecords)
+	}
+	if len(mcpRecords) == 0 {
+		fmt.Fprintln(stderr, "No MCP decisions yet. `helm-ai-kernel mcp authorize-call` records one.")
 	}
 	for _, record := range mcpRecords {
 		fmt.Fprintf(stdout, "%s  %s  reason=%s receipt=%s\n", record.RecordID, record.Verdict, record.ReasonCode, record.DecisionReceiptPath)
@@ -248,7 +273,10 @@ func runMCPRevoke(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "Error: --reason is required")
 		return 2
 	}
-	surfaces := newLocalSurfaceRegistry()
+	surfaces, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	registry := mcppkg.NewQuarantineRegistry()
 	hydrateMCPQuarantine(context.Background(), registry, surfaces.ListMCPServers())
 	if _, ok := surfaces.GetMCPServer(*serverID); !ok {
@@ -279,7 +307,10 @@ func runMCPAuthProfile(args []string, stdout, stderr io.Writer) int {
 	if answeredSurfaceHelp("Usage: helm-ai-kernel mcp auth-profile [flags]", args, stdout) {
 		return 0
 	}
-	registry := newLocalSurfaceRegistry()
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	switch args[0] {
 	case "list":
 		return runMCPAuthProfileList(args[1:], registry, stdout, stderr)
@@ -419,11 +450,29 @@ func runMCPAuthorizeCall(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	surfaces := newLocalSurfaceRegistry()
+	surfaces, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	quarantine := mcppkg.NewQuarantineRegistry()
 	hydrateMCPQuarantine(context.Background(), quarantine, surfaces.ListMCPServers())
 	if _, ok := surfaces.GetMCPServer(*serverID); !ok {
-		_, _ = quarantine.Discover(context.Background(), mcppkg.DiscoverServerRequest{ServerID: *serverID, ToolNames: []string{*toolName}})
+		// Store the server the call names, so mcp pending lists it. Quarantine
+		// is also what the firewall assumes for a server it does not know, so
+		// this grants nothing.
+		discovered, err := quarantine.Discover(context.Background(), mcppkg.DiscoverServerRequest{
+			ServerID:  *serverID,
+			ToolNames: []string{*toolName},
+			Reason:    "first seen in mcp authorize-call; not reviewed",
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 2
+		}
+		if _, err := surfaces.PutMCPServer(discovered); err != nil {
+			fmt.Fprintf(stderr, "Error: %v\n", err)
+			return 1
+		}
 	}
 	firewall := mcppkg.NewExecutionFirewall(catalog, quarantine, "local-cli")
 	authorization := mcppkg.ToolCallAuthorization{

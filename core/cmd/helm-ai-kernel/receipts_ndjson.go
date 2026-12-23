@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	cliui "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier"
 )
 
 const receiptEnvelopeSchema = "helm-ai-kernel.receipt-envelope.v1"
@@ -87,6 +88,9 @@ func collectReceiptEnvelopes(file, dir, server string, limit int) ([]receiptNDJS
 		if err != nil {
 			return nil, fmt.Errorf("parse %s: %w", file, err)
 		}
+		if !verifier.HoldsReceipt(compact) {
+			return nil, fmt.Errorf("%s is not a receipt", file)
+		}
 		raws = append(raws, compact)
 	}
 	if dir != "" {
@@ -96,7 +100,7 @@ func collectReceiptEnvelopes(file, dir, server string, limit int) ([]receiptNDJS
 		}
 		names := make([]string, 0, len(entries))
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
+			if e.IsDir() || e.Name() == "proofgraph.json" || !strings.HasSuffix(strings.ToLower(e.Name()), ".json") {
 				continue
 			}
 			names = append(names, e.Name())
@@ -111,6 +115,9 @@ func collectReceiptEnvelopes(file, dir, server string, limit int) ([]receiptNDJS
 			compact, err := compactReceiptJSON(raw)
 			if err != nil {
 				return nil, fmt.Errorf("parse %s: %w", path, err)
+			}
+			if !verifier.HoldsReceipt(compact) {
+				return nil, fmt.Errorf("%s is not a receipt", path)
 			}
 			raws = append(raws, compact)
 		}

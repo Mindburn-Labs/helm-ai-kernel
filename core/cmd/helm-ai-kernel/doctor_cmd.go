@@ -41,7 +41,9 @@ type CheckResult struct {
 	Suggestion string      `json:"suggestion,omitempty"`
 }
 
-const doctorOnboardingSuggestion = "Run: helm-ai-kernel setup status"
+// doctorOnboardingSuggestion inspects first and then names the command that
+// creates what is missing. setup status alone changes nothing.
+const doctorOnboardingSuggestion = "Run: helm-ai-kernel setup status, then helm-ai-kernel setup <client>"
 
 const doctorMCPScanSuggestion = "Run: helm-ai-kernel mcp scan"
 
@@ -103,7 +105,13 @@ func runDoctorCmd(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// A machine that was not set up has nothing broken and is not healthy.
 	healthy := summary.Fail == 0
+	for _, r := range results {
+		if (r.Name == "crypto_keys" || r.Name == "data_directory") && r.Status != statusPass {
+			healthy = false
+		}
+	}
 
 	if jsonOutput {
 		return renderJSON(stdout, results, summary, healthy)
@@ -123,7 +131,7 @@ func renderJSON(out io.Writer, results []CheckResult, summary doctorSummary, hea
 		_, _ = fmt.Fprintf(out, `{"error": %q}`+"\n", err.Error())
 		return 2
 	}
-	if !healthy {
+	if summary.Fail > 0 {
 		return 2
 	}
 	if summary.Warn > 0 {

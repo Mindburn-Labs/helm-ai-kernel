@@ -24,53 +24,76 @@ func resolveDataDir() string {
 	return "data"
 }
 
-// resolveKeysDir returns candidate directories for Ed25519 keypairs.
-func resolveKeysDir() []string {
-	dirs := []string{filepath.Join(resolveDataDir(), "keys")}
+// doctorDataDirs returns the folders that hold local kernel state: the data
+// directory, and the quickstart folder inside it that quickstart uses.
+func doctorDataDirs() []string {
+	dataDir := resolveDataDir()
+	return []string{dataDir, filepath.Join(dataDir, "quickstart")}
+}
 
-	home, err := os.UserHomeDir()
-	if err == nil {
-		dirs = append(dirs, filepath.Join(home, ".helm", "keys"))
+// doctorQuickstartSuggestion names the command that creates the local state
+// doctor looks for. Quickstart does not read HELM_DATA_DIR, so a data directory
+// set there is passed on.
+func doctorQuickstartSuggestion() string {
+	if dataDir := os.Getenv("HELM_DATA_DIR"); dataDir != "" {
+		return "Run: helm-ai-kernel quickstart --data-dir " + shellQuote(dataDir)
 	}
+	return "Run: helm-ai-kernel quickstart"
+}
 
-	// Also check the root data dir for root.key (the actual convention used by lite mode).
-	dirs = append(dirs, resolveDataDir())
-
-	return dirs
+func isFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && !info.IsDir()
 }
 
 func checkCryptoKeys(verbose bool) CheckResult {
 	r := CheckResult{Name: "crypto_keys"}
-
-	// Check for root.key / root.pub in known locations.
-	for _, dir := range resolveKeysDir() {
-		keyPath := filepath.Join(dir, "root.key")
-		if info, err := os.Stat(keyPath); err == nil && !info.IsDir() {
-			detail := fmt.Sprintf("key at %s", keyPath)
-			if pubDetail := rootPublicKeyDetail(dir); pubDetail != "" {
-				detail = fmt.Sprintf("key at %s (%s)", keyPath, pubDetail)
-			}
-			r.Status = statusPass
-			r.Message = "Ed25519 keypair loaded"
-			r.Detail = detail
+	dirs := doctorDataDirs()
+	for _, dir := range dirs {
+		if isFile(filepath.Join(dir, "root.pub")) && !isFile(filepath.Join(dir, "root.key")) {
+			r.Status = statusFail
+			r.Message = "The key that signed the receipts is missing: " + filepath.Join(dir, "root.key")
+			r.Suggestion = "Restore root.key from a backup"
 			return r
 		}
-
-		// Also check for any .key files in a keys/ subdirectory.
-		if entries, err := os.ReadDir(dir); err == nil {
-			for _, entry := range entries {
-				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".key") {
-					r.Status = statusPass
-					r.Message = "Ed25519 keypair loaded"
-					r.Detail = fmt.Sprintf("key at %s", filepath.Join(dir, entry.Name()))
-					return r
-				}
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(home, ".helm"))
+	}
+	for _, dir := range dirs {
+		// Lite mode keeps root.key in the data directory itself. The other .key
+		// files there sign nothing.
+		keys, _ := filepath.Glob(filepath.Join(dir, "keys", "*.key"))
+		if rootKey := filepath.Join(dir, "root.key"); isFile(rootKey) {
+			keys = append(keys, rootKey)
+		}
+		if len(keys) > 0 {
+			r.Status = statusPass
+			r.Message = "Signing key found"
+			r.Detail = "key at " + keys[0]
+			if public := rootPublicKeyDetail(filepath.Dir(keys[0])); public != "" {
+				r.Detail += " (" + public + ")"
 			}
+			return r
+		}
+		// setup writes the workstation key as a .seed file.
+		seedPath := workstationSigningSeedPath(dir)
+		if err := preflightWorkstationSigningSeed(dir, "", ""); err != nil {
+			r.Status = statusFail
+			r.Message = "Workstation signing key cannot be used: " + err.Error()
+			r.Detail = "key at " + seedPath
+			r.Suggestion = "Restore the key from a backup, or pass --signing-seed-file"
+			return r
+		}
+		if isFile(seedPath) {
+			r.Status = statusPass
+			r.Message = "Workstation signing key found"
+			r.Detail = "key at " + seedPath
+			return r
 		}
 	}
-
-	r.Status = statusFail
-	r.Message = "No keypair found"
+	r.Status = statusWarn
+	r.Message = "No signing key yet"
 	r.Suggestion = doctorOnboardingSuggestion
 	return r
 }
@@ -95,10 +118,20 @@ func checkDataDirectory(verbose bool) CheckResult {
 
 	info, err := os.Stat(dataDir)
 	if err != nil {
-		r.Status = statusFail
-		r.Message = "Data directory missing"
 		r.Detail = dataDir
-		r.Suggestion = doctorOnboardingSuggestion
+		switch {
+		case !os.IsNotExist(err):
+			r.Status = statusFail
+			r.Message = fmt.Sprintf("Data directory cannot be read: %v", err)
+		case os.Getenv("HELM_DATA_DIR") != "":
+			r.Status = statusFail
+			r.Message = fmt.Sprintf("HELM_DATA_DIR is set to %s, which does not exist", dataDir)
+			r.Suggestion = "Create that directory or unset HELM_DATA_DIR"
+		default:
+			r.Status = statusWarn
+			r.Message = fmt.Sprintf("No data directory yet at %s", dataDir)
+			r.Suggestion = doctorOnboardingSuggestion
+		}
 		return r
 	}
 	if !info.IsDir() {
@@ -132,7 +165,7 @@ func checkConfig(verbose bool) CheckResult {
 	if configPath != "" {
 		if _, err := os.Stat(configPath); err == nil {
 			r.Status = statusPass
-			r.Message = fmt.Sprintf("Loaded from %s (HELM_CONFIG_PATH)", configPath)
+			r.Message = fmt.Sprintf("Found %s (HELM_CONFIG_PATH)", configPath)
 			r.Detail = configPath
 			return r
 		}
@@ -142,13 +175,14 @@ func checkConfig(verbose bool) CheckResult {
 		return r
 	}
 
-	for _, candidate := range []string{
-		filepath.Join(resolveDataDir(), "quickstart", "oss_local_first_run.toml"),
-		"helm.yaml", "helm.yml", ".helm.yaml",
-	} {
+	var candidates []string
+	for _, dataDir := range doctorDataDirs() {
+		candidates = append(candidates, filepath.Join(dataDir, "quickstart", "oss_local_first_run.toml"))
+	}
+	for _, candidate := range append(candidates, "helm.yaml", "helm.yml", ".helm.yaml") {
 		if _, err := os.Stat(candidate); err == nil {
 			r.Status = statusPass
-			r.Message = fmt.Sprintf("Loaded from %s", candidate)
+			r.Message = fmt.Sprintf("Found %s", candidate)
 			r.Detail = candidate
 			return r
 		}
@@ -156,22 +190,22 @@ func checkConfig(verbose bool) CheckResult {
 
 	r.Status = statusWarn
 	r.Message = "No config file found, using defaults"
-	r.Suggestion = doctorOnboardingSuggestion
+	r.Suggestion = doctorQuickstartSuggestion()
 	return r
 }
 
 func checkDatabase(verbose bool) CheckResult {
 	r := CheckResult{Name: "database"}
-	dataDir := resolveDataDir()
 
 	// Check for SQLite database (lite mode).
-	dbPath := filepath.Join(dataDir, "helm.db")
-	if info, err := os.Stat(dbPath); err == nil && !info.IsDir() {
-		size := formatBytes(info.Size())
-		r.Status = statusPass
-		r.Message = fmt.Sprintf("SQLite accessible at %s (%s)", dbPath, size)
-		r.Detail = dbPath
-		return r
+	for _, dataDir := range doctorDataDirs() {
+		dbPath := filepath.Join(dataDir, "helm.db")
+		if info, err := os.Stat(dbPath); err == nil && !info.IsDir() {
+			r.Status = statusPass
+			r.Message = fmt.Sprintf("SQLite file found at %s (%s)", dbPath, formatBytes(info.Size()))
+			r.Detail = dbPath
+			return r
+		}
 	}
 
 	// Check if DATABASE_URL is set (Postgres mode).
@@ -182,22 +216,24 @@ func checkDatabase(verbose bool) CheckResult {
 		return r
 	}
 
-	r.Status = statusFail
-	r.Message = "Database not found"
-	r.Suggestion = doctorOnboardingSuggestion
+	r.Status = statusWarn
+	r.Message = "No receipt database yet; the kernel creates it when it first starts"
+	r.Suggestion = doctorQuickstartSuggestion()
 	return r
 }
 
 func checkPolicyBundles(verbose bool) CheckResult {
 	r := CheckResult{Name: "policy_bundles"}
 
-	policiesDirs := []string{
-		filepath.Join(resolveDataDir(), "policies"),
-		filepath.Join(resolveDataDir(), "quickstart"),
-		filepath.Join(resolveDataDir(), "quickstart", "reference_packs"),
-		"packs",
-		"policies",
+	var policiesDirs []string
+	for _, dataDir := range doctorDataDirs() {
+		policiesDirs = append(policiesDirs,
+			filepath.Join(dataDir, "policies"),
+			filepath.Join(dataDir, "quickstart"),
+			filepath.Join(dataDir, "quickstart", "reference_packs"),
+		)
 	}
+	policiesDirs = append(policiesDirs, "packs", "policies")
 
 	var total int
 	var foundDir string
@@ -211,6 +247,9 @@ func checkPolicyBundles(verbose bool) CheckResult {
 				continue
 			}
 			name := entry.Name()
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
 			if strings.HasSuffix(name, ".yaml") ||
 				strings.HasSuffix(name, ".yml") ||
 				strings.HasSuffix(name, ".toml") ||
@@ -228,14 +267,14 @@ func checkPolicyBundles(verbose bool) CheckResult {
 
 	if total > 0 {
 		r.Status = statusPass
-		r.Message = fmt.Sprintf("%d policy bundle(s) loaded", total)
+		r.Message = fmt.Sprintf("%d policy file(s) found", total)
 		r.Detail = fmt.Sprintf("from %s", foundDir)
 		return r
 	}
 
 	r.Status = statusWarn
 	r.Message = "No policy bundles found -- all actions will use default policy"
-	r.Suggestion = doctorOnboardingSuggestion
+	r.Suggestion = doctorQuickstartSuggestion()
 	return r
 }
 
@@ -243,25 +282,24 @@ func checkEvidenceStore(verbose bool) CheckResult {
 	r := CheckResult{Name: "evidence_store"}
 	dataDir := resolveDataDir()
 
-	evidenceDirs := []string{
-		filepath.Join(dataDir, "evidence"),
-		filepath.Join(dataDir, "artifacts"),
-		"evidence",
+	var evidenceDirs []string
+	for _, dir := range doctorDataDirs() {
+		evidenceDirs = append(evidenceDirs, filepath.Join(dir, "evidence"), filepath.Join(dir, "artifacts"))
 	}
 
-	for _, dir := range evidenceDirs {
+	for _, dir := range append(evidenceDirs, "evidence") {
 		if info, err := os.Stat(dir); err == nil && info.IsDir() {
 			r.Status = statusPass
-			r.Message = fmt.Sprintf("Initialized at %s", dir)
+			r.Message = fmt.Sprintf("Found %s", dir)
 			r.Detail = dir
 			return r
 		}
 	}
 
 	r.Status = statusWarn
-	r.Message = "Evidence directory missing"
+	r.Message = "No evidence directory yet"
 	r.Detail = filepath.Join(dataDir, "evidence")
-	r.Suggestion = doctorOnboardingSuggestion
+	r.Suggestion = doctorQuickstartSuggestion()
 	return r
 }
 

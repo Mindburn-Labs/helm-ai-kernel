@@ -12,14 +12,18 @@ import (
 )
 
 func runApprovalsSurfaceCmd(args []string, stdout, stderr io.Writer) int {
+	const usage = "Usage: helm-ai-kernel approvals <list|create|approve|deny|revoke|challenge|assert> [flags]"
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: helm-ai-kernel approvals <list|create|approve|deny|revoke|challenge|assert> [flags]")
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	if answeredSurfaceHelp("Usage: helm-ai-kernel approvals <list|show|approve|deny|challenge|assert> [flags]", args, stdout) {
+	if answeredSurfaceHelp(usage, args, stdout) {
 		return 0
 	}
-	registry := newLocalSurfaceRegistry()
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	switch args[0] {
 	case "list":
 		return runApprovalsList(args[1:], registry, stdout, stderr)
@@ -51,6 +55,9 @@ func runApprovalsList(args []string, registry *boundarypkg.SurfaceRegistry, stdo
 	approvals := registry.ListApprovals()
 	if *jsonOutput {
 		return writeSurfaceJSON(stdout, approvals)
+	}
+	if len(approvals) == 0 {
+		fmt.Fprintln(stderr, "No approvals yet. `helm-ai-kernel approvals create` requests one.")
 	}
 	for _, approval := range approvals {
 		fmt.Fprintf(stdout, "%s  state=%s subject=%s action=%s\n", approval.ApprovalID, approval.State, approval.Subject, approval.Action)
@@ -114,11 +121,15 @@ func runApprovalsCreate(args []string, registry *boundarypkg.SurfaceRegistry, st
 func runApprovalsChallenge(args []string, registry *boundarypkg.SurfaceRegistry, stdout, stderr io.Writer) int {
 	cmd := flag.NewFlagSet("approvals challenge", flag.ContinueOnError)
 	cmd.SetOutput(stderr)
-	approvalID := cmd.String("approval-id", "approval-bootstrap", "Approval id")
+	approvalID := cmd.String("approval-id", "", "Approval id (required)")
 	method := cmd.String("method", "passkey", "Approval method")
 	ttlMs := cmd.Int64("ttl-ms", int64((5*time.Minute)/time.Millisecond), "Challenge TTL in milliseconds")
 	jsonOutput := cmd.Bool("json", false, "Output as JSON")
 	if err := cmd.Parse(args); err != nil {
+		return 2
+	}
+	if strings.TrimSpace(*approvalID) == "" {
+		fmt.Fprintln(stderr, "Error: --approval-id is required; helm-ai-kernel approvals list shows the ids")
 		return 2
 	}
 	challenge, err := registry.CreateApprovalChallenge(*approvalID, *method, time.Duration(*ttlMs)*time.Millisecond)

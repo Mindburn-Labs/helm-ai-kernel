@@ -2,9 +2,14 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,6 +39,24 @@ func newLocalSurfaceRegistry() *boundarypkg.SurfaceRegistry {
 		return registry
 	}
 	return boundarypkg.NewSurfaceRegistry(time.Now)
+}
+
+// openLocalSurfaceRegistry returns the local registry, or false after it said
+// why the stored one cannot be read. newLocalSurfaceRegistry answers that case
+// with a new registry, and a command would then report an empty list, or a
+// revocation, that has nothing to do with the stored state. A registry that does
+// not exist yet is empty, also where it cannot be created.
+func openLocalSurfaceRegistry(stderr io.Writer) (*boundarypkg.SurfaceRegistry, bool) {
+	path := defaultBoundaryRegistryPath()
+	registry, err := boundarypkg.NewFileBackedSurfaceRegistry(path, time.Now)
+	if err == nil {
+		return registry, true
+	}
+	if _, statErr := os.Stat(path); errors.Is(statErr, fs.ErrNotExist) {
+		return boundarypkg.NewSurfaceRegistry(time.Now), true
+	}
+	fmt.Fprintf(stderr, "Error: %v\n", err)
+	return nil, false
 }
 
 func writeSurfaceJSON(w io.Writer, value any) int {
@@ -92,7 +115,10 @@ func runBoundarySurfaceCmd(args []string, stdout, stderr io.Writer) int {
 	if answeredSurfaceHelp("Usage: helm-ai-kernel boundary <status|capabilities|records|get|verify|checkpoint|profile> [flags]", args, stdout) {
 		return 0
 	}
-	registry := newLocalSurfaceRegistry()
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	switch args[0] {
 	case "status":
 		return runBoundaryStatus(args[1:], registry, stdout, stderr)
@@ -122,7 +148,7 @@ func runBoundaryStatus(args []string, registry *boundarypkg.SurfaceRegistry, std
 	if err := cmd.Parse(args); err != nil {
 		return 2
 	}
-	status := registry.Status(displayVersion(), true, true, 1)
+	status := registry.Status(displayVersion(), true, true, countMCPQuarantined(registry.ListMCPServers()))
 	if *jsonOutput {
 		return writeSurfaceJSON(stdout, status)
 	}
@@ -163,6 +189,9 @@ func runBoundaryRecords(args []string, registry *boundarypkg.SurfaceRegistry, st
 	records := registry.ListRecords(contracts.BoundarySearchRequest{Limit: *limit, Verdict: *verdict, ReasonCode: *reason})
 	if *jsonOutput {
 		return writeSurfaceJSON(stdout, records)
+	}
+	if len(records) == 0 {
+		fmt.Fprintln(stderr, "No boundary records match. `helm-ai-kernel mcp authorize-call` adds one.")
 	}
 	for _, record := range records {
 		fmt.Fprintf(stdout, "%s  %s  reason=%s receipt=%s\n", record.RecordID, record.Verdict, record.ReasonCode, record.ReceiptID)
@@ -217,6 +246,12 @@ func runBoundaryVerify(args []string, registry *boundarypkg.SurfaceRegistry, std
 		return writeSurfaceJSONResult(stdout, result, result.Verified)
 	}
 	fmt.Fprintf(stdout, "Boundary verification %s: %s\n", result.RecordID, result.Verdict)
+	for _, check := range slices.Sorted(maps.Keys(result.Checks)) {
+		fmt.Fprintf(stdout, "  %s: %s\n", check, result.Checks[check])
+	}
+	for _, reason := range result.Errors {
+		fmt.Fprintf(stdout, "  error: %s\n", reason)
+	}
 	if !result.Verified {
 		return 1
 	}

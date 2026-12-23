@@ -156,11 +156,8 @@ For lower-level MCP configuration, install the Claude Code MCP server:
 helm-ai-kernel mcp install --client claude-code
 ```
 
-Claude Desktop bundle output is separate:
-
-```bash
-helm-ai-kernel mcp pack --client claude-desktop --out helm-ai-kernel.mcpb
-```
+Claude Desktop is a client of its own: see
+[Agent clients](agent-clients.md#config-print).
 
 ## Implementation
 

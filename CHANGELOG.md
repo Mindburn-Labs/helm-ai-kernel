@@ -104,6 +104,8 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - For Claude Code, setup without `--data-dir` keeps the data folder of the
   install. An MCP server that `connect` wrote, or that you gave a policy, an
   environment or another setting, is left alone.
+- The documentation gives Claude Desktop a settings entry that works. The release
+  file `helm-ai-kernel.mcpb` holds only a Linux program and does not start there.
 - `POST /api/v1/evidence/verify` says that a bundle holds too many signed objects
   to check. It gave a count of invalid receipts that it had not checked.
 - `verify --require-tee` names a receipt that it cannot read, and no longer adds

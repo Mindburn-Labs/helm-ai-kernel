@@ -121,7 +121,7 @@ are client libraries, not executable Kernel installs.
 | GitHub release binaries | [HELM Kernel v0.14.0 release](https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.14.0): macOS/Linux `amd64` and `arm64`, Windows `amd64` assets | Download `SHA256SUMS.txt` and the matching per-asset Cosign bundle |
 | GHCR images | `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.14.0` or `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.14.0-slim` | Verify the image signature before use |
 | OCI chart | `helm pull oci://ghcr.io/mindburn-labs/charts/helm-ai-kernel --version 0.14.0` | Verify the chart signature before deployment |
-| MCPB bundle | `helm-ai-kernel.mcpb` release asset | Release artifact only; it does not replace the CLI install |
+| MCPB bundle | `helm-ai-kernel.mcpb` release asset | Holds only a Linux program and does not start in Claude Desktop; use the [settings file](INTEGRATIONS/agent-clients.md#config-print) |
 | SDKs | npm `@mindburn/helm-ai-kernel@0.14.0`; PyPI `helm-sdk==0.14.0`; crates `helm-sdk@0.14.0`; Maven `io.github.mindburnlabs:helm-sdk:0.14.0`; Go `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.0` | Client libraries only; use the SDK docs for integration, not executable installation |
 
 ## Supported CLI Paths

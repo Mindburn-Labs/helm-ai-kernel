@@ -118,6 +118,9 @@ func runEvidenceAttachHostChain(args []string, stdout, stderr io.Writer) int {
 
 	var attachedPath string
 	err = withEvidenceBundleDir(bundle, func(srcDir string) error {
+		if err := checkEvidencePack(srcDir); err != nil {
+			return err
+		}
 		workDir := out
 		var archiveOut string
 		if isArchivePath(out) {

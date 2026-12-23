@@ -71,12 +71,15 @@ Use these commands to inspect the fail-closed MCP boundary:
 
 | Command | Purpose |
 | --- | --- |
-| `helm-ai-kernel mcp authorize-call --server-id <id> --tool-name <tool>` | Evaluate one MCP tool call before dispatch. |
+| `helm-ai-kernel mcp authorize-call --server-id <id> --tool-name <tool>` | Evaluate one MCP tool call before dispatch, and quarantine a server seen for the first time. |
 | `helm-ai-kernel mcp approve --server-id <id> --tools <csv> --ttl 15m --reason <text>` | Returns unavailable until credential verification is configured; it does not create approval authority. |
 | `helm-ai-kernel mcp revoke --server-id <id> --reason <text>` | Revoke an existing local MCP registry record. |
 | `helm-ai-kernel mcp pending --json` | List servers or tools awaiting credential-verified approval. |
 | `helm-ai-kernel mcp receipts --json` | List local MCP boundary records. |
 | `helm-ai-kernel mcp get --server-id <id> --json` | Inspect one MCP server record. |
+
+These lists hold only what happened on this machine. An empty list names the
+next step on stderr and exits 0; with `--json` it is `[]`.
 
 No local command can turn an approver string or receipt-shaped value into an
 executable MCP approval. Servers remain quarantined until a credential verifier
@@ -90,6 +93,9 @@ helm-ai-kernel boundary records --verdict ESCALATE --json
 helm-ai-kernel boundary verify --record-id <record-id> --json
 ```
 
+`boundary verify` recomputes the hash of one record and prints each check.
+`receipt_binding: WARN` means that the record names no receipt.
+
 ## Local incidents
 
 Run `helm-ai-kernel run maintenance --max 5` to list the most severe open or
@@ -97,6 +103,9 @@ acknowledged incidents in `data/incidents/`. It exits 0 when none are pending,
 1 when incidents need review or the registry cannot be read, and 2 for invalid
 arguments. Use `helm-ai-kernel incident show <id>` to inspect one. The maintenance
 report is read-only.
+
+`brief daily` sums up `data/` in the working directory. System health comes from
+the incident records; without any it is `NOT MEASURED`.
 
 ## Receipts
 
@@ -114,7 +123,8 @@ helm-ai-kernel verify receipt --receipt <receipt.v5.json> --trusted-public-key-f
 
 `status`, `list`, and `show` are bounded inspect. `tail` streams SSE and is
 refused as a listener inside the operator TUI. `verify` and `export` are
-aliases of the existing routes.
+aliases of the existing routes. `export` refuses a folder that is not an
+evidence pack.
 
 `ALLOW`, `DENY`, and `ESCALATE` records include a reason code. `DENY` and
 `ESCALATE` do not dispatch in enforce mode.
@@ -212,6 +222,35 @@ exits 2; with `--json` the result is still printed, with `replay_status`
 `NOT_RUN` and the reason in `error`. A tape with no entries is `NOT_RUN` and
 exits 1; `verify` fails it in a pack that declares gate `G2`.
 
+## Evidence Report
+
+```bash
+helm-ai-kernel report --db <helm.db> --standard dora
+helm-ai-kernel report --db <helm.db> --trusted-public-key-file <expected-ed25519.pub> --json
+```
+
+`report` lists the evidence that a receipt database holds for a standard:
+`general`, `dora`, `gdpr`, `sox` or `sec`. For `fca`, `mica`, `hipaa` and `soc2`
+it prints the general rows. It does not decide whether a requirement is met.
+
+It recomputes the hash links of every session's chain. It checks signatures only
+under the key in `--trusted-public-key-file`. In JSON, `chain_integrity.verified`
+is true when at least one link or signature was checked, none failed and no link
+was left out.
+Receipts that v0.7.5 or earlier wrote lack a hashed field, so their links count
+as `links_not_checked`.
+
+Without a key, anyone who can write the database can make the links fit. With a
+key, `report` still cannot see that the last receipts of a session, or a whole
+session, were deleted, or that the time or executor of a session's last receipt
+changed.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | No check failed |
+| 1 | A check failed, or there are no receipts |
+| 2 | Usage or runtime error |
+
 ## Doctor
 
 ```bash
@@ -219,10 +258,11 @@ helm-ai-kernel doctor --format json
 helm-ai-kernel diag --format json   # alias
 ```
 
-Doctor reports PASS / WARN / FAIL checks and a `healthy` boolean. Suggestions
-point at inspect-first setup commands (`setup status`, `setup repair … --dry-run`);
-they do not recommend `--yes`. Exit 0 means no WARN/FAIL; exit 1 means WARN
-only; exit 2 means one or more FAIL.
+Doctor reports PASS / WARN / FAIL checks and a `healthy` boolean. What is not set
+up yet is a WARN that names the command to run; suggestions do not recommend
+`--yes`. `healthy` is true when nothing fails and both the data directory and a
+signing key exist. Exit 0 means no WARN/FAIL; exit 1 means WARN only; exit 2
+means one or more FAIL.
 
 ## OpenAI-Compatible Proxy
 

@@ -185,7 +185,7 @@ func runEvidenceSeal(args []string, stdout, stderr io.Writer) int {
 	}
 	result, err := sealEvidenceBundlePath(context.Background(), bundle, profileOpt, dataDir, configPath)
 	if err != nil {
-		fmt.Fprintf(stderr, "Error: seal evidence pack: %v\n", err)
+		writeText(stderr, "Error: seal evidence pack: %s\n", err)
 		return 2
 	}
 	if jsonOutput {
@@ -227,7 +227,18 @@ func sealEvidenceBundlePath(ctx context.Context, bundle string, profile evidence
 		sealedArchive = strings.TrimSuffix(bundle, ".tar") + ".sealed.tar"
 	}
 	if sealedArchive == "" {
+		// Beside the pack, whatever name it was given: "pack/", "." or a link.
+		dir, err := filepath.Abs(packDir)
+		if err != nil {
+			return nil, err
+		}
+		if packDir, err = filepath.EvalSymlinks(dir); err != nil {
+			return nil, err
+		}
 		sealedArchive = packDir + ".sealed.tar"
+	}
+	if err := checkEvidencePack(packDir); err != nil {
+		return nil, err
 	}
 	cfg, err := evidencepkg.LoadEvidencePackTrustConfigWithPath(configPath, dataDir)
 	if err != nil {

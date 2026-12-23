@@ -262,7 +262,35 @@ func (r *SurfaceRegistry) loadSnapshot(data []byte) error {
 	r.agents = snap.Agents
 	r.reports = snap.Reports
 	r.ensureMaps()
+	r.dropPlaceholders()
 	return nil
+}
+
+// dropPlaceholders removes the decision, MCP server and pending approval that
+// v0.14.0 and earlier wrote into every new registry, so a machine that ran one
+// of them does not go on showing events that never happened. An entry somebody
+// acted on is history and stays, and so does the record a kept approval names.
+// Checkpoints are an append-only chain: one made over the old record keeps its
+// hash.
+func (r *SurfaceRegistry) dropPlaceholders() {
+	challenged := false
+	for _, challenge := range r.challenges {
+		challenged = challenged || challenge.ApprovalID == "approval-bootstrap"
+	}
+	if a, ok := r.approvals["approval-bootstrap"]; ok && a.State == contracts.ApprovalCeremonyPending &&
+		a.RequestedBy == "system" && a.Subject == "mcp:mcp-unapproved" &&
+		len(a.Approvers) == 0 && a.UpdatedAt.Equal(a.CreatedAt) && !challenged {
+		delete(r.approvals, a.ApprovalID)
+	}
+	if s, ok := r.mcpServers["mcp-unapproved"]; ok && s.State == mcppkg.QuarantineQuarantined &&
+		s.Name == "Unapproved MCP server" && s.Transport == "" && s.Endpoint == "" && len(s.ToolNames) == 0 {
+		delete(r.mcpServers, s.ServerID)
+	}
+	if rec, ok := r.records["boundary-record-bootstrap"]; ok && rec.PolicyEpoch == "bootstrap" && rec.ArgsHash == "sha256:bootstrap" {
+		if _, named := r.approvals["approval-bootstrap"]; !named {
+			delete(r.records, rec.RecordID)
+		}
+	}
 }
 
 func (r *SurfaceRegistry) persistLocked() error {

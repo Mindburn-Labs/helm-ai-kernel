@@ -49,6 +49,14 @@ func runPackCmd(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+// runCoverageCmd implements `helm-ai-kernel coverage`. No coverage source is
+// connected to it, so it says that and exits 1: exit 0 would read as a
+// measurement that passed.
+func runCoverageCmd(_ []string, _, stderr io.Writer) int {
+	fmt.Fprintln(stderr, "Error: helm-ai-kernel coverage measures nothing in this version")
+	return 1
+}
+
 func init() {
 	Register(Subcommand{
 		Name:    "pack",
@@ -59,12 +67,8 @@ func init() {
 	Register(Subcommand{
 		Name:    "coverage",
 		Aliases: []string{},
-		Usage:   "Show coverage statistics",
-		RunFn: func(args []string, stdout, stderr io.Writer) int {
-			// Moved from main.go
-			fmt.Fprintln(stdout, "[helm] coverage factory: ready")
-			return 0
-		},
+		Usage:   "Coverage statistics (this version measures nothing)",
+		RunFn:   runCoverageCmd,
 	})
 }
 

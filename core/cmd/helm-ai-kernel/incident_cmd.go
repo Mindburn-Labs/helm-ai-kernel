@@ -44,7 +44,7 @@ type DailyBrief struct {
 	TopIncidents    []IncidentSummary `json:"top_incidents"`
 	MaintenanceRuns int               `json:"maintenance_runs"`
 	EvolutionEvents int               `json:"evolution_events"`
-	SystemHealth    string            `json:"system_health"` // healthy | degraded | critical
+	SystemHealth    string            `json:"system_health"` // healthy | degraded | critical | not_measured
 }
 
 // IncidentSummary is a compact incident representation for briefs.
@@ -370,6 +370,9 @@ func runBriefDaily(stdout, stderr io.Writer) int {
 				evtCount++
 			}
 		}
+	} else if !os.IsNotExist(err) {
+		fmt.Fprintf(stderr, "Read event log: %v\n", err)
+		return 1
 	}
 
 	// Count maintenance runs
@@ -378,9 +381,13 @@ func runBriefDaily(stdout, stderr io.Writer) int {
 	maintFiles, _ := filepath.Glob(filepath.Join(maintDir, "*.json"))
 	maintCount = len(maintFiles)
 
-	// Determine health
+	// Health is read from incident records and from nothing else, so without
+	// one it was not measured.
 	health := "healthy"
-	if open > 3 {
+	switch {
+	case len(incidents) == 0:
+		health = "not_measured"
+	case open > 3:
 		health = "degraded"
 	}
 	for _, inc := range incidents {
@@ -391,8 +398,9 @@ func runBriefDaily(stdout, stderr io.Writer) int {
 	}
 
 	healthColor := map[string]string{
-		"healthy": ColorGreen, "degraded": ColorYellow, "critical": ColorRed,
+		"healthy": ColorGreen, "degraded": ColorYellow, "critical": ColorRed, "not_measured": ColorYellow,
 	}[health]
+	healthSource := "from " + countOf(len(incidents), "incident record")
 
 	brief := DailyBrief{
 		Date:            today,
@@ -407,7 +415,15 @@ func runBriefDaily(stdout, stderr io.Writer) int {
 	// Render
 	fmt.Fprintf(stdout, "\n%sHELM Daily Brief — %s%s\n", ColorBold+ColorBlue, today, ColorReset)
 	fmt.Fprintf(stdout, "══════════════════════════════════════\n\n")
-	fmt.Fprintf(stdout, "  System Health:     %s%s%s\n", healthColor, strings.ToUpper(health), ColorReset)
+	// Every number of the brief comes from ./data. Without it there is nothing
+	// to count and nowhere to save the brief.
+	if _, err := os.Stat("data"); os.IsNotExist(err) {
+		fmt.Fprintf(stdout, "  System Health:     %sNOT MEASURED%s\n\n", ColorYellow, ColorReset)
+		fmt.Fprintf(stdout, "  This folder has no data folder, so nothing was read and no brief was saved.\n")
+		fmt.Fprintf(stdout, "  brief reads ./data: run it in the folder that holds it.\n\n")
+		return 0
+	}
+	fmt.Fprintf(stdout, "  System Health:     %s%s%s (%s)\n", healthColor, strings.ToUpper(strings.ReplaceAll(health, "_", " ")), ColorReset, healthSource)
 	fmt.Fprintf(stdout, "  Open Incidents:    %d\n", brief.OpenIncidents)
 	fmt.Fprintf(stdout, "  Resolved Today:    %d\n", brief.ResolvedToday)
 	fmt.Fprintf(stdout, "  Maintenance Runs:  %d\n", brief.MaintenanceRuns)
@@ -420,8 +436,7 @@ func runBriefDaily(stdout, stderr io.Writer) int {
 		}
 	}
 
-	fmt.Fprintf(stdout, "\n  Receipts: data/receipts/pack-receipts.jsonl\n")
-	fmt.Fprintf(stdout, "  Events:   data/events/evolution.jsonl\n\n")
+	fmt.Fprintln(stdout)
 
 	// Save brief as artifact
 	briefDir := filepath.Join("data", "briefs")

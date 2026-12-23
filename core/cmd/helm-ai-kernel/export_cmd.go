@@ -62,6 +62,11 @@ func runExportCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	if err := checkEvidencePack(evidenceDir); err != nil {
+		writeText(stderr, "Error: --evidence %s: %s\n", evidenceDir, err)
+		return 2
+	}
+
 	if !audit && incident == "" {
 		audit = true
 	}
@@ -96,17 +101,16 @@ func runExportCmd(args []string, stdout, stderr io.Writer) int {
 
 	exportPath := outDir
 	exportRoot := outDir
-	cleanupRoot := ""
-	if isArchivePath(outDir) {
-		tarOutput = true
+	tarOutput = tarOutput || isArchivePath(outDir)
+	if tarOutput {
+		// The archive is made of the export alone, not of what --out already holds.
 		tempDir, err := os.MkdirTemp("", "helm-export-*")
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "Error: cannot create staging directory: %v\n", err)
 			return 2
 		}
 		exportRoot = tempDir
-		cleanupRoot = tempDir
-		defer os.RemoveAll(cleanupRoot)
+		defer os.RemoveAll(tempDir)
 	}
 
 	// Create output directory
@@ -181,10 +185,17 @@ func runExportCmd(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintf(stderr, "Error creating .tar: %v\n", err)
 			return 2
 		}
+		// --tar with a folder name writes the folder as well as the archive.
+		if !isArchivePath(outDir) {
+			if err := copyDir(exportRoot, outDir); err != nil {
+				_, _ = fmt.Fprintf(stderr, "Error: cannot write output directory: %v\n", err)
+				return 2
+			}
+		}
 		result["output_path"] = tarPath
 		result["tar_path"] = tarPath
 	} else {
-		result["output_path"] = exportRoot
+		result["output_path"] = outDir
 	}
 
 	if jsonOutput {

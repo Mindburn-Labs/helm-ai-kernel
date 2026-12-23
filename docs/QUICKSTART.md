@@ -198,6 +198,9 @@ helm-ai-kernel mcp pending --json
 helm-ai-kernel mcp receipts --json
 ```
 
+They print `[]` until `mcp authorize-call` has checked a tool call on this
+machine.
+
 If an existing registry record must be invalidated, revocation remains
 available; it never grants authority:
 

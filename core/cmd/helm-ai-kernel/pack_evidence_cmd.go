@@ -52,9 +52,15 @@ func handlePackCreate(args []string) int {
 			return nil
 		}
 		relPath, _ := filepath.Rel(receiptsDir, path)
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%s is a link or a special file", relPath)
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return fmt.Errorf("read %s: %w", relPath, err)
+		}
+		if !isPlaceholder(info) && !belongsWithReceipts(relPath, data) {
+			return fmt.Errorf("%s is not a receipt", relPath)
 		}
 		files[relPath] = data
 		return nil
@@ -69,21 +75,9 @@ func handlePackCreate(args []string) int {
 		return 2
 	}
 
-	// Auto-include proofgraph.json if it exists alongside receipts (Gap #22)
-	pgPath := filepath.Join(receiptsDir, "proofgraph.json")
-	if _, err := os.Stat(pgPath); err == nil {
-		if _, exists := files["proofgraph.json"]; !exists {
-			data, readErr := os.ReadFile(pgPath)
-			if readErr == nil {
-				files["proofgraph.json"] = data
-			}
-		}
-	}
-
 	// Auto-include trust_roots.json from artifacts if it exists (Gap #28)
 	for _, trustPath := range []string{
 		filepath.Join(receiptsDir, "..", "artifacts", "trust_roots.json"),
-		filepath.Join(receiptsDir, "trust_roots.json"),
 		"artifacts/trust_roots.json",
 	} {
 		if _, err := os.Stat(trustPath); err == nil {

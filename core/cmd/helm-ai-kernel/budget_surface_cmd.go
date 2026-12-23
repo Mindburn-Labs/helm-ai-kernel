@@ -17,7 +17,10 @@ func runBudgetSurfaceCmd(args []string, stdout, stderr io.Writer) int {
 	if answeredSurfaceHelp("Usage: helm-ai-kernel budget <list|set> [flags]", args, stdout) {
 		return 0
 	}
-	registry := newLocalSurfaceRegistry()
+	registry, ok := openLocalSurfaceRegistry(stderr)
+	if !ok {
+		return 1
+	}
 	switch args[0] {
 	case "list":
 		return runBudgetList(args[1:], registry, stdout, stderr)

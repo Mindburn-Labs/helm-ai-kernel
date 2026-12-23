@@ -566,20 +566,12 @@ func (r *SurfaceRegistry) ensureMaps() {
 	}
 }
 
+// seed fills an empty registry with the defaults the CLI and the serve routes
+// read: an authorization profile, the anonymous local agent and a budget. It
+// records no decision, no MCP server and no approval. Those are events, and on
+// an empty registry none has happened.
 func (r *SurfaceRegistry) seed() {
 	now := r.now().UTC()
-	record, _ := contracts.ExecutionBoundaryRecord{
-		RecordID:    "boundary-record-bootstrap",
-		Verdict:     contracts.VerdictDeny,
-		ReasonCode:  contracts.ReasonApprovalRequired,
-		ToolName:    "mcp.unknown",
-		ArgsHash:    "sha256:bootstrap",
-		PolicyEpoch: "bootstrap",
-		MCPServerID: "mcp-unapproved",
-		CreatedAt:   now,
-	}.Seal()
-	r.records[record.RecordID] = record
-
 	profile, _ := contracts.MCPAuthorizationProfile{
 		ProfileID:            "mcp-default",
 		Resource:             "https://helm.local/mcp",
@@ -589,28 +581,6 @@ func (r *SurfaceRegistry) seed() {
 		ProtocolVersions:     []string{"2025-11-25", "2025-06-18", "2025-03-26"},
 	}.Seal()
 	r.authProfiles[profile.ProfileID] = profile
-
-	approval, _ := contracts.ApprovalCeremony{
-		ApprovalID:       "approval-bootstrap",
-		Subject:          "mcp:mcp-unapproved",
-		Action:           "mcp.approve",
-		State:            contracts.ApprovalCeremonyPending,
-		RequestedBy:      "system",
-		Quorum:           1,
-		Reason:           "unknown MCP servers are quarantined until reviewed",
-		BoundaryRecordID: record.RecordID,
-		CreatedAt:        now,
-		UpdatedAt:        now,
-	}.Seal()
-	r.approvals[approval.ApprovalID] = approval
-	r.mcpServers["mcp-unapproved"] = mcppkg.ServerQuarantineRecord{
-		ServerID:     "mcp-unapproved",
-		Name:         "Unapproved MCP server",
-		Risk:         mcppkg.ServerRiskHigh,
-		State:        mcppkg.QuarantineQuarantined,
-		DiscoveredAt: now,
-		Reason:       "unknown MCP servers are quarantined until reviewed",
-	}
 
 	r.agents["agent-anonymous-dev"] = contracts.AgentIdentityProfile{
 		AgentID:      "agent-anonymous-dev",

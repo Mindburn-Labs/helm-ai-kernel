@@ -394,8 +394,9 @@ helm-ai-kernel verify evidence-pack.tar --config <trust-config.yaml>
 ```
 
 `export` copies an existing EvidencePack directory into a deterministic tar;
-it does not build a pack from loose receipt files. `mcp proof` writes such a
-directory under `<out>/<run-id>/evidencepacks/<run-id>`.
+it does not build a pack from loose receipt files, and it refuses a folder that
+is not an evidence pack. `mcp proof` writes such a directory under
+`<out>/<run-id>/evidencepacks/<run-id>`.
 
 EvidencePacks are portable proof bundles for local review and offline
 verification.

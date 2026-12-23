@@ -165,7 +165,6 @@ G304 core/cmd/helm-ai-kernel/mcp_runtime.go 84cea1a1c57f
 G304 core/cmd/helm-ai-kernel/mcp_scan_cmd.go dbfffc239169
 G304 core/cmd/helm-ai-kernel/mcp_scan_supply.go dbfffc239169
 G304 core/cmd/helm-ai-kernel/pack_evidence_cmd.go 3943e1801ffb
-G304 core/cmd/helm-ai-kernel/pack_evidence_cmd.go a870a2dc629d
 G304 core/cmd/helm-ai-kernel/pack_evidence_cmd.go dbfffc239169
 G304 core/cmd/helm-ai-kernel/pack_skill_artifacts.go 7332cd174e04
 G304 core/cmd/helm-ai-kernel/pack_skill_artifacts.go ae3c5478a0d9

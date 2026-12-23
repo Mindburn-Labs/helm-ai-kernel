@@ -79,6 +79,37 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `terraform`, `git` and `kubectl`.
 - The conformance guide's command for the gate tests works. It asked for the
   `conformance` build tag, and `core/pkg/governance` did not compile with it.
+- `export`, `receipts export`, `evidence seal` and `evidence attach-host-chain`
+  refuse a folder that is not an evidence pack: one with no index, with a link,
+  or with a file that the index does not list. `pack create` takes only receipts
+  and the files that the kernel writes beside them, and
+  `receipts export --ndjson` takes only receipts.
+- `export --tar` archives only what it exported, not the files that `--out`
+  already held. `evidence seal pack/` writes its archive beside the folder, not
+  inside it.
+- `report` no longer prints `VERIFIED` or `MET`. It recomputes the hash links of
+  every session, checks signatures under the new `--trusted-public-key-file`, and
+  lists the evidence for each requirement as `EVIDENCE_PRESENT` or `NO_EVIDENCE`.
+  Without receipts it exits 1. An unknown standard, period or time is an error,
+  and so is a database with more than 100,000 receipts, which it cut off before.
+- `report` no longer fails for a database with more than one session. It counts
+  an escalation in the new `other_actions` instead of `denied_actions`.
+- `mcp receipts`, `mcp pending`, `mcp list`, `approvals list` and
+  `boundary records` show only what happened on this machine. A new registry held
+  a decision, a server and an approval that never happened; an existing registry
+  drops them unless somebody acted on them. These commands fail on a registry
+  that they cannot read.
+- `mcp authorize-call` adds an unknown server to `mcp pending`.
+- `approvals challenge` requires `--approval-id`.
+- `boundary verify` prints the result of each check, and `boundary status` counts
+  the servers in quarantine.
+- `brief` prints `NOT MEASURED` instead of `HEALTHY` when there are no incident
+  records.
+- `coverage` measures nothing in this version. It now says so and exits 1.
+- `doctor` accepts the key that `setup` writes and the state that `quickstart`
+  writes. What is not set up yet is a warning, so a fresh machine exits 1, not 2.
+  `healthy` is false when any check fails.
+- `init` refuses an unknown flag. It used to create a folder with that name.
 
 ### Removed
 

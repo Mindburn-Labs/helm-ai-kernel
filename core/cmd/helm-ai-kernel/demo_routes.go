@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -184,6 +186,24 @@ func registerDemoRoutes(mux routeMux, svc *Services) {
 			return
 		}
 		action, ok := demoActions[req.ActionID]
+		snapshot := demoPolicySnapshot()
+		if file := os.Getenv("HELM_SAMPLE_REFUND_LIMIT"); req.ActionID == "employee_refund" && file != "" {
+			data, err := os.ReadFile(file)
+			limit, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
+			amount, valid := req.Args["amount_cents"].(float64)
+			if err != nil || parseErr != nil || limit < 0 || limit > 10000000 || !valid || amount < 1 || amount > 10000000 || amount != float64(int(amount)) {
+				api.WriteBadRequest(w, "Invalid sample refund or limit")
+				return
+			}
+			req.Args["limit_cents"] = limit
+			action = demoAction{ID: req.ActionID, Label: "Employee refund", Action: "demo.employee_refund", Resource: fmt.Sprintf("refund:%d-usd-cents", int(amount)), Mode: demoModeEscalate, RiskTier: "T3"}
+			if int(amount) < limit {
+				action.Mode = demoModeAllow
+				action.RiskTier = "T2"
+			}
+			snapshot = map[string]any{"currency": "USD", "under_cents": limit, "otherwise": "ESCALATE"}
+			ok = true
+		}
 		if !ok {
 			api.WriteError(w, http.StatusBadRequest, "Unknown demo action", "action_id is not in the Agent Tool Call Boundary scenario")
 			return
@@ -227,7 +247,7 @@ func registerDemoRoutes(mux routeMux, svc *Services) {
 		writeJSON(w, map[string]any{
 			"action_id":              action.ID,
 			"selected_action":        action.Label,
-			"active_policy":          demoPolicySnapshot(),
+			"active_policy":          snapshot,
 			"verdict":                decision.Verdict,
 			"reason_code":            publicReasonCode(decision),
 			"reason":                 decision.Reason,
@@ -364,6 +384,11 @@ func demoGuardian(svc *Services, action demoAction) (*guardian.Guardian, error) 
 			}}
 		}
 		if err := graph.AddRule(item.Action, set); err != nil {
+			return nil, err
+		}
+	}
+	if action.ID == "employee_refund" {
+		if err := graph.AddRule(action.Action, prg.RequirementSet{ID: demoPolicyID + ":" + action.ID, Logic: prg.AND}); err != nil {
 			return nil, err
 		}
 	}

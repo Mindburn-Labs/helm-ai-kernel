@@ -60,6 +60,7 @@ Or run the binary directly with an explicit port:
 | Path | Purpose | Validation |
 | --- | --- |
 | `golden/` | Small static reference artifacts for documentation and demos | `make verify-fixtures` validates the canonical fixture roots under `fixtures/`; this directory is example material. |
+| [`investor/`](investor/README.md) | Review sample refunds with an optional passkey and inspect the initial signed receipt | [Run the browser and API tests](investor/README.md#test). |
 | `mcp_client/` | Simple MCP and OpenAI-compatible invocation flow | `cd examples/mcp_client && HELM_URL=http://127.0.0.1:7714 bash main.sh` |
 | `openclaw/` | Browser split-compute runtime-adapter contract | Documentation-only contract example. |
 | `otel-genai/` | OpenTelemetry GenAI semantic convention smoke example | `cd examples/otel-genai && go test ./...` |

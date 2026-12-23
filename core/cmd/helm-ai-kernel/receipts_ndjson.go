@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -36,14 +38,13 @@ func runReceiptsExportNDJSON(args []string, stdout, stderr io.Writer) int {
 		ndjson  bool
 		file    string
 		dir     string
-		server  string
 		limit   int
 		jsonOut bool
 	)
+	options := registerSurfaceInspectFlags(cmd, true)
 	cmd.BoolVar(&ndjson, "ndjson", false, "Emit newline-delimited signed receipt envelopes")
 	cmd.StringVar(&file, "file", "", "Local receipt JSON file")
 	cmd.StringVar(&dir, "dir", "", "Directory of local receipt JSON files")
-	cmd.StringVar(&server, "server", "", "HELM server URL for a bounded list")
 	cmd.IntVar(&limit, "limit", 100, "Maximum receipts to fetch from --server")
 	cmd.BoolVar(&jsonOut, "json", false, "Ignored for --ndjson; envelopes stay compact")
 	formatFlag := cliui.RegisterFormat(cmd, cliui.FormatText)
@@ -63,7 +64,7 @@ func runReceiptsExportNDJSON(args []string, stdout, stderr io.Writer) int {
 		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts export", "unexpected argument: %s", cmd.Arg(0)), errFormat)
 	}
 
-	envelopes, err := collectReceiptEnvelopes(file, dir, server, limit)
+	envelopes, err := collectReceiptEnvelopes(file, dir, options, limit)
 	if err != nil {
 		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "receipts export", "collect receipts"), errFormat)
 	}
@@ -77,7 +78,7 @@ func runReceiptsExportNDJSON(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func collectReceiptEnvelopes(file, dir, server string, limit int) ([]receiptNDJSONEnvelope, error) {
+func collectReceiptEnvelopes(file, dir string, options *surfaceInspectOptions, limit int) ([]receiptNDJSONEnvelope, error) {
 	var raws []json.RawMessage
 	if file != "" {
 		raw, err := os.ReadFile(file)
@@ -123,27 +124,15 @@ func collectReceiptEnvelopes(file, dir, server string, limit int) ([]receiptNDJS
 		}
 	}
 	if file == "" && dir == "" {
-		if server == "" {
-			server = defaultReceiptsServer()
-		}
 		if limit <= 0 {
 			limit = 100
 		}
-		listURL, err := buildReceiptsListURL(server, limit)
-		if err != nil {
-			return nil, err
+		options.server = cmp.Or(options.server, defaultReceiptsServer())
+		list := inspectReceiptList(options, limit)
+		if list.Status != "PASS" {
+			return nil, errors.New(list.Message)
 		}
-		body, status, message := fetchReceiptsDocument(listURL)
-		if status != "PASS" {
-			return nil, fmt.Errorf("%s", message)
-		}
-		var payload struct {
-			Receipts json.RawMessage `json:"receipts"`
-		}
-		if err := json.Unmarshal(body, &payload); err != nil {
-			return nil, fmt.Errorf("receipt list was not JSON")
-		}
-		listed, err := splitReceiptArray(payload.Receipts)
+		listed, err := splitReceiptArray(list.Receipts)
 		if err != nil {
 			return nil, err
 		}

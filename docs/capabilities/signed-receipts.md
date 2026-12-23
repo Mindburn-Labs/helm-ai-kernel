@@ -67,8 +67,11 @@ permit.
 ## Inspect Runtime Receipts
 
 ```bash
-helm-ai-kernel receipts tail --agent <agent-id> --server http://127.0.0.1:7714
+helm-ai-kernel receipts tail --agent <session-id> --server http://127.0.0.1:7714
 ```
+
+Set the server's [credential, tenant and principal](../reference/cli.md#receipts)
+first. `--agent` takes the `session_id` of the evaluation request.
 
 ## Source Truth
 

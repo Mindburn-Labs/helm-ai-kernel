@@ -105,7 +105,7 @@ func discoverWorkspace(apiURL, token string) (string, error) {
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("entitlements request failed: %w", err)
+		return "", fmt.Errorf("entitlements request failed: %w", explainUnreachable(apiURL, err))
 	}
 	defer resp.Body.Close()
 

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -92,7 +93,7 @@ func RunLogin(opts LoginOptions) error {
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("login request failed: %w", err)
+		return fmt.Errorf("login request failed: %w", explainUnreachable(apiURL, err))
 	}
 	defer resp.Body.Close()
 
@@ -210,4 +211,13 @@ func resolveControlPlaneURL(explicit string) string {
 		return strings.TrimRight(envURL, "/")
 	}
 	return defaultControlPlaneURL
+}
+
+// explainUnreachable says what to do when the default control plane has no
+// address. A caller that named its own URL gets the plain network error.
+func explainUnreachable(apiURL string, err error) error {
+	if _, ok := errors.AsType[*net.DNSError](err); !ok || apiURL != defaultControlPlaneURL {
+		return err
+	}
+	return fmt.Errorf("the default control plane %s cannot be found. This command needs a HELM control plane: set HELM_CONTROL_PLANE_URL to the URL of yours. Local protection does not need one: run `helm-ai-kernel setup`: %w", apiURL, err)
 }

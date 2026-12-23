@@ -152,6 +152,17 @@ def run(args: argparse.Namespace, out: Path) -> None:
                         f"{label}: signed decision hash mismatch")
                 receipts.append(receipt)
                 print(f"{label}: {expected}; fetched corresponding receipt.v5", flush=True)
+
+            # The sample policy denies what it cannot allow. The server's public
+            # sandbox runs a policy of its own that escalates a large refund.
+            status, body = request("/api/demo/run", {"action_id": "large_refund"}, {"Content-Type": "application/json"})
+            (out / "escalate.decision.json").write_bytes(body)
+            require(status == 200, f"escalate: demo run returned HTTP {status}")
+            receipt = json.loads(body).get("receipt") or {}
+            require(receipt.get("verdict") == "ESCALATE", f"escalate: expected ESCALATE, got {receipt.get('verdict')}")
+            require(receipt.get("signature_version") == "receipt.v5", "escalate: expected receipt.v5")
+            write_json(out / "escalate.receipt.json", receipt)
+            print("escalate: ESCALATE; sandbox receipt.v5 saved", flush=True)
             shutil.copyfile(data / "root.pub", out / "root.pub")
         finally:
             if server.poll() is None:
@@ -175,6 +186,7 @@ def run(args: argparse.Namespace, out: Path) -> None:
     for label, receipt, key, expected in (
         ("allow", "allow.receipt.json", "root.pub", 0),
         ("deny", "deny.receipt.json", "root.pub", 0),
+        ("escalate", "escalate.receipt.json", "root.pub", 0),
         ("tampered", "tampered.receipt.json", "root.pub", 1),
         ("wrong-key", "allow.receipt.json", "wrong.pub", 1),
     ):
@@ -213,7 +225,7 @@ def main() -> int:
         write_json(out / "result.json", {"result": "FAIL", "error": str(exc)})
         print(f"FAIL: {exc}; evidence: {out}", file=sys.stderr)
         return 1
-    print("PASS: local authenticated ALLOW/DENY and offline receipt checks", flush=True)
+    print("PASS: local ALLOW, DENY and ESCALATE receipts, each verified offline", flush=True)
     return 0
 
 

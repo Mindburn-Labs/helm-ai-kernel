@@ -4,16 +4,19 @@
 
 Typed TypeScript client for the retained HELM kernel API.
 
-## Local Install
+## Install
+
+```bash
+npm install @mindburn/helm-ai-kernel
+```
+
+To build this source, version `0.14.0`, instead:
 
 ```bash
 cd sdk/ts
 npm ci
 npm run build
 ```
-
-Package metadata identifies source target `0.14.0`; this README does not claim
-that a registry package has been published.
 
 ## Local Development
 

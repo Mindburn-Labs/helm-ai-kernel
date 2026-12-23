@@ -16,17 +16,11 @@ helm-ai-kernel mcp print-config --client cursor
 Install the printed config in Cursor according to the client location shown by
 the command output.
 
-## Run The Boundary
+## Policy And Receipts
 
-```bash
-helm-ai-kernel serve --policy ./release.high_risk.v3.toml
-```
-
-## Verify Receipts
-
-```bash
-helm-ai-kernel receipts tail --agent <agent-id> --server http://127.0.0.1:7714
-```
+Cursor starts `mcp serve` itself, without a policy. See
+[editor clients](mcp.md#editor-clients) for the two arguments that add one and for
+where the signed receipts are.
 
 ## Debug
 
@@ -34,7 +28,7 @@ helm-ai-kernel receipts tail --agent <agent-id> --server http://127.0.0.1:7714
 | --- | --- |
 | Cursor does not list the HELM MCP server | Re-run `helm-ai-kernel mcp print-config --client cursor` and compare the installed config. |
 | Calls are denied | Check the server ID, tool name, schema pin, and policy fixture. |
-| Receipts are missing | Confirm the boundary is running and tail receipts for the correct agent ID. |
+| Receipts are missing | Look in the `--data-dir` of the `mcp serve` process that Cursor started. |
 
 ## Source Truth
 

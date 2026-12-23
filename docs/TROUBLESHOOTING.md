@@ -87,17 +87,12 @@ Confirm the app is using HELM as the base URL:
 export OPENAI_BASE_URL=http://127.0.0.1:9090/v1
 ```
 
-Then inspect receipts:
+The proxy keeps its own receipts, in `./helm-receipts/` under the directory it
+was started in; `--receipts-dir` changes it:
 
 ```bash
-helm-ai-kernel receipts list --format json
-helm-ai-kernel receipts tail \
-  --agent <agent-id> \
-  --server http://127.0.0.1:7714
+cat helm-receipts/receipts-*.jsonl
 ```
-
-`tail` streams SSE and is refused as a listener inside the operator TUI;
-prefer `status` / `list` / `show` for bounded inspect.
 
 A successful upstream response is not proof that the request crossed HELM.
 

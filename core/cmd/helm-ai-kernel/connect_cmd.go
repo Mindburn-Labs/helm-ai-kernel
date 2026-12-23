@@ -15,7 +15,7 @@ import (
 func init() {
 	Register(Subcommand{
 		Name:  "connect",
-		Usage: "One-click connect this machine to cloud HELM and route your agent through it",
+		Usage: "Connect this machine to a HELM control plane: connect https://<control-plane>",
 		RunFn: runConnectCmd,
 	})
 }

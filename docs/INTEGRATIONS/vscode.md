@@ -15,17 +15,11 @@ helm-ai-kernel mcp print-config --client vscode
 
 Install the printed config in the VS Code MCP-capable surface you use.
 
-## Run The Boundary
+## Policy And Receipts
 
-```bash
-helm-ai-kernel serve --policy ./release.high_risk.v3.toml
-```
-
-## Verify Receipts
-
-```bash
-helm-ai-kernel receipts tail --agent <agent-id> --server http://127.0.0.1:7714
-```
+VS Code starts `mcp serve` itself, without a policy. See
+[editor clients](mcp.md#editor-clients) for the two arguments that add one and for
+where the signed receipts are.
 
 ## Debug
 

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -245,21 +248,18 @@ func readYAMLObject(path string) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	var root map[string]any
-	if err := yaml.Unmarshal(raw, &root); err != nil {
+	documents := yaml.NewDecoder(bytes.NewReader(raw))
+	if err := documents.Decode(&root); err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
+	}
+	// HELM reads and writes one document, so a second one would be lost.
+	if !errors.Is(documents.Decode(new(yaml.Node)), io.EOF) {
+		return nil, fmt.Errorf("%s has more than one YAML document; keep one and run the command again", path)
 	}
 	if root == nil {
 		root = map[string]any{}
 	}
 	return root, nil
-}
-
-func writeYAMLObject(path string, root map[string]any, allowedRoot string) error {
-	data, err := yaml.Marshal(root)
-	if err != nil {
-		return err
-	}
-	return writePrivateFileAtomic(path, data, allowedRoot)
 }
 
 func yamlString(v any) string {

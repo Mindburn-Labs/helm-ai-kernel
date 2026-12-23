@@ -2,12 +2,14 @@ package main
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1307,6 +1309,104 @@ func TestTenantReceiptTailUsesOpaqueKeysetCursorAcrossSessions(t *testing.T) {
 	}
 }
 
+// The stream opens before there is a receipt to send, and it still delivers one
+// after the server's write timeout.
+func TestReceiptTailOutlivesTheServerWriteTimeout(t *testing.T) {
+	setReceiptTailWriteTimeout(t, 500*time.Millisecond)
+	svc, cleanup := newContractRouteTestServices(t)
+	defer cleanup()
+	mux := http.NewServeMux()
+	registerReceiptRoutes(mux, svc)
+	server := httptest.NewUnstartedServer(buildAPIHandler(mux, api.NewGlobalRateLimiter(100, 100)))
+	server.Config.WriteTimeout = 100 * time.Millisecond
+	server.Start()
+	defer server.Close()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/v1/receipts/tail?session_id=session-late", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizeTestRequest(req)
+	resp, err := server.Client().Do(req)
+	if err != nil {
+		t.Fatalf("the stream did not open: %v", err)
+	}
+	defer resp.Body.Close()
+
+	time.Sleep(receiptTailWriteTimeout + server.Config.WriteTimeout)
+	appendTenantScopedReceipt(t, svc.ReceiptStore.(*store.SQLiteReceiptStore), defaultRuntimeTenantID, "session-late", &contracts.Receipt{
+		ReceiptID: "rcpt-late", DecisionID: "dec-late", EffectID: "EXECUTE_TOOL", Status: string(contracts.VerdictAllow),
+		Timestamp: time.Now(), ExecutorID: "agent.test", Signature: "sig-late", ArgsHash: "args-late",
+	})
+	for scanner := bufio.NewScanner(resp.Body); scanner.Scan(); {
+		if strings.HasPrefix(scanner.Text(), "data: ") && strings.Contains(scanner.Text(), "rcpt-late") {
+			return
+		}
+	}
+	t.Fatal("the stream ended without the receipt")
+}
+
+func TestReceiptTailEndsForAClientThatStopsReading(t *testing.T) {
+	setReceiptTailWriteTimeout(t, 200*time.Millisecond)
+	svc, cleanup := newContractRouteTestServices(t)
+	defer cleanup()
+	// Each receipt is larger than the socket buffers below.
+	for i := range 4 {
+		id := fmt.Sprintf("rcpt-stalled-%d", i)
+		appendTenantScopedReceipt(t, svc.ReceiptStore.(*store.SQLiteReceiptStore), defaultRuntimeTenantID, "session-stalled", &contracts.Receipt{
+			ReceiptID: id, DecisionID: "dec-" + id, EffectID: "EXECUTE_TOOL", Status: string(contracts.VerdictAllow),
+			Timestamp: time.Now(), ExecutorID: "agent.test", Signature: "sig-" + id, ArgsHash: strings.Repeat("a", 1<<20),
+		})
+	}
+	mux := http.NewServeMux()
+	registerReceiptRoutes(mux, svc)
+	handler := buildAPIHandler(mux, api.NewGlobalRateLimiter(100, 100))
+	ended := make(chan struct{})
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(ended)
+		handler.ServeHTTP(w, r)
+	}))
+	server.Config.ConnContext = func(ctx context.Context, conn net.Conn) context.Context {
+		_ = conn.(*net.TCPConn).SetWriteBuffer(4096)
+		return ctx
+	}
+	server.Start()
+	defer server.Close()
+
+	conn, err := net.Dial("tcp", server.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close() // before server.Close, which waits for the handler
+	_ = conn.(*net.TCPConn).SetReadBuffer(4096)
+	req, err := http.NewRequest(http.MethodGet, server.URL+"/api/v1/receipts/tail?session_id=session-stalled", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	authorizeTestRequest(req)
+	if err := req.Write(conn); err != nil {
+		t.Fatal(err)
+	}
+	status := make([]byte, len("HTTP/1.1 200 OK"))
+	if _, err := io.ReadFull(conn, status); err != nil || string(status) != "HTTP/1.1 200 OK" {
+		t.Fatalf("status = %q, %v", status, err)
+	}
+	select {
+	case <-ended:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the tail still holds the connection of a client that does not read")
+	}
+}
+
+func setReceiptTailWriteTimeout(t *testing.T, timeout time.Duration) {
+	t.Helper()
+	original := receiptTailWriteTimeout
+	receiptTailWriteTimeout = timeout
+	t.Cleanup(func() { receiptTailWriteTimeout = original })
+}
+
 type cancelAfterFirstFlushRecorder struct {
 	*httptest.ResponseRecorder
 	cancel  context.CancelFunc
@@ -1315,7 +1415,8 @@ type cancelAfterFirstFlushRecorder struct {
 
 func (r *cancelAfterFirstFlushRecorder) Flush() {
 	r.ResponseRecorder.Flush()
-	if !r.flushed {
+	// The first flush only opens the stream; an event comes with a body.
+	if !r.flushed && r.Body.Len() > 0 {
 		r.flushed = true
 		r.cancel()
 	}

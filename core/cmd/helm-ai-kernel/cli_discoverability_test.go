@@ -350,7 +350,7 @@ func TestFrontDoorCommandsExposeSpecificHelp(t *testing.T) {
 		unwant string
 	}{
 		{"scan", []string{"scan", "--help"}, "--risk-envelope FILE", "Run `helm-ai-kernel help --all` to list commands."},
-		{"receipts", []string{"receipts", "--help"}, "--agent <id>", "Run `helm-ai-kernel help --all` to list commands."},
+		{"receipts", []string{"receipts", "--help"}, "--agent <session-id>", "Run `helm-ai-kernel help --all` to list commands."},
 		{"watch", []string{"watch", "--help"}, "--api-key-file FILE", "Run `helm-ai-kernel help --all` to list commands."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

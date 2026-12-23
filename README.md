@@ -60,7 +60,7 @@ Local `mcp approve` rejects opaque local approval metadata. For text output use
 | Run a destructive shell command¹ | `DENY` | signed receipt |
 | Use an unknown MCP tool | `ESCALATE` | quarantine record |
 | Read protected secrets from a shell command¹ | `DENY` | fail-closed receipt |
-| Run approved work | `ALLOW` | receipt + evidence |
+| Run work that a policy allows | `ALLOW` | signed receipt² |
 | Export a review bundle | verify offline | EvidencePack |
 
 ¹ The local agent hook is an observed-only integration. The client must send
@@ -71,6 +71,10 @@ read of a protected credential file or a web fetch can be denied. The shell
 guard checks selected command patterns and denies syntax it cannot evaluate.
 See
 [the guard's scope](docs/reference/workstation-governance.md#coverage-label-observed-only).
+
+² The API and the MCP server sign a receipt for each decision. The local agent
+hook does not: a call that it does not classify as an effect, such as `ls` or an
+ordinary source-file read, passes without a receipt.
 
 HELM only governs effects that reach its boundary. For example, evals showed
 network egress blocks firing when an agent actually dispatched a LAN or

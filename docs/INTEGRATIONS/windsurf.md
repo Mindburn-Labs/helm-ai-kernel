@@ -16,17 +16,11 @@ helm-ai-kernel mcp print-config --client windsurf
 Install the printed config in Windsurf according to the client location shown by
 the command output.
 
-## Run The Boundary
+## Policy And Receipts
 
-```bash
-helm-ai-kernel serve --policy ./release.high_risk.v3.toml
-```
-
-## Verify Receipts
-
-```bash
-helm-ai-kernel receipts tail --agent <agent-id> --server http://127.0.0.1:7714
-```
+Windsurf starts `mcp serve` itself, without a policy. See
+[editor clients](mcp.md#editor-clients) for the two arguments that add one and for
+where the signed receipts are.
 
 ## Debug
 
@@ -34,7 +28,7 @@ helm-ai-kernel receipts tail --agent <agent-id> --server http://127.0.0.1:7714
 | --- | --- |
 | Windsurf does not list the HELM MCP server | Re-run `helm-ai-kernel mcp print-config --client windsurf` and compare the installed config. |
 | Tool is quarantined | Check discovery metadata, approval state, and the tool's registered schema. |
-| Receipts are missing | Confirm the boundary is running and the client points at HELM. |
+| Receipts are missing | Look in the `--data-dir` of the `mcp serve` process that Windsurf started. |
 
 ## Source Truth
 

@@ -88,8 +88,9 @@ It starts an authenticated local server under the
 `examples/launch/policies/agent_tool_call_boundary.toml` policy, obtains an
 `ALLOW` for `read-ticket` and a `DENY` for `dangerous-shell`, fetches their
 `receipt.v5` records and checks them offline with `bin/receipt_verify` and the
-server's exported `root.pub`. It also checks missing credentials, the wrong
-tenant, a tampered receipt and an unrelated public key. No tools are dispatched.
+server's exported `root.pub`. It does the same with an `ESCALATE` from the
+server's public sandbox. It also checks missing credentials, the wrong tenant, a
+tampered receipt and an unrelated public key. No tools are dispatched.
 See the [walkthrough](../examples/first-use/README.md) for its evidence files.
 
 For a server you can continue calling, run this in a terminal at the repository
@@ -120,6 +121,10 @@ curl --fail-with-body -sS http://127.0.0.1:7714/api/v1/evaluate \
 
 Expect `verdict: ALLOW` and a `receipt_id`. Replacing the tool with
 `dangerous-shell` and the effect level with `system:shell` returns `DENY`.
+`large-refund` also returns `DENY`, with `MISSING_REQUIREMENT`, because this
+request carries no human approval. For a signed `ESCALATE`, run `large_refund` in
+the [public sandbox](QUICKSTART.md#get-an-allow-a-deny-and-an-escalate).
+
 Use the same headers to fetch `GET /api/v1/receipts/{receipt_id}`. Stop the
 server with Ctrl-C when finished. Keep `data/first-use` private: it contains
 local signing keys and credentials. The [HTTP reference](reference/http-api.md)

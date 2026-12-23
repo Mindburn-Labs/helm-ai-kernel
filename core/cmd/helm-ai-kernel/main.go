@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 
+	cliui "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/cli/ui"
 	_ "github.com/lib/pq" // Postgres Driver
 )
 
@@ -189,6 +190,15 @@ const (
 	ColorCyan   = "\033[36m"
 	ColorGray   = "\033[37m"
 )
+
+// colored wraps text in color for a terminal that accepts it. A pipe, a file
+// and NO_COLOR get the plain text.
+func colored(w io.Writer, color, text string) string {
+	if !cliui.WriterCapabilities(w).Color {
+		return text
+	}
+	return color + text + ColorReset
+}
 
 func init() {
 	Register(Subcommand{

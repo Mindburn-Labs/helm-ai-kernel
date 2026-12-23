@@ -56,6 +56,52 @@ Back up the selected database and retain the public trust anchor with the
 evidence you need. Isolated signing-key custody, an upstream MCP proxy and
 transactional external-effect reconciliation remain separate requirements.
 
+## Redaction
+
+HELM replaces email addresses with `[REDACTED_EMAIL]` and phone numbers with
+`[REDACTED_PHONE]` in the arguments of a call and in its result. It says so:
+
+- `redactions` in the result names the kinds of values that it replaced there, for
+  example `["email", "phone"]`. It is absent when nothing was replaced.
+- A last text item in `content` tells the same to a model that reads only the
+  text, and says when the arguments were changed before the tool ran.
+
+A redacted result is not the original text, so do not write it back to its
+source.
+
+Detection matches patterns, so a long number that is not a phone number can be
+replaced too.
+
+Payment card numbers, US social security numbers and similar restricted values are
+not redacted: the call is refused with `DATA_EGRESS_BLOCKED`.
+
+## Editor Clients
+
+Cursor, VS Code and Windsurf start the `mcp serve` process themselves. The config
+that `mcp print-config` prints has no policy, so HELM denies every tool call. To
+allow actions, add two arguments to `args`, both with absolute paths:
+
+```json
+["mcp", "serve", "--transport", "stdio",
+ "--policy", "/path/to/policy.toml", "--data-dir", "/path/to/helm-data"]
+```
+
+[Deny reason codes](../guides/deny-reason-codes.md) has a policy file that allows
+one tool.
+
+A tool result names its `receipt_id`. The signed receipt is a file in the data
+directory of that process, which is `data` in its working directory unless
+`--data-dir` sets it:
+
+```bash
+helm-ai-kernel verify receipt \
+  --receipt /path/to/helm-data/receipts/evaluate/<receipt-id>/<receipt-id>.json \
+  --trusted-public-key-file /path/to/helm-data/root.pub
+```
+
+These receipts are not in a separate `helm-ai-kernel serve`, so `receipts tail`
+does not show them.
+
 ## Generate A Wrapper Profile
 
 ```bash
@@ -101,7 +147,8 @@ CLI, so it cannot approve the server; it remains quarantined.
 
 ## Scan Before Credential-Verified Approval
 
-Use the local MCP risk scanner before granting a new server/tool bundle:
+Use the local risk scanner before granting a new server/tool bundle. It is a
+separate binary that you [build from source](../reference/agent-risk-scan.md#where-it-runs):
 
 ```bash
 mkdir -p out

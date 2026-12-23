@@ -145,7 +145,8 @@ func runScaffoldCmd(args []string, stdout, stderr io.Writer) int {
 
 // runDevCmd implements `helm-ai-kernel dev` — start HELM in development mode.
 //
-// Starts the MCP gateway server with hot-reload for policy changes.
+// Starts the MCP gateway over HTTP without a policy. The project file is only a
+// marker that the directory was initialized.
 //
 // Exit codes:
 //
@@ -163,16 +164,22 @@ func runDevCmd(args []string, stdout, stderr io.Writer) int {
 
 	cmd.IntVar(&port, "port", 8443, "Port for MCP gateway")
 	cmd.BoolVar(&verbose, "verbose", false, "Enable verbose logging")
-	cmd.StringVar(&config, "config", "helm/helm.yaml", "Path to helm.yaml config")
+	cmd.StringVar(&config, "config", "", "Path to helm.yaml config (default: helm.yaml or helm/helm.yaml)")
 
 	if err := cmd.Parse(args); err != nil {
 		return 2
 	}
 
-	// Check config exists.
+	// `init` writes helm.yaml and `scaffold` writes helm/helm.yaml.
+	if config == "" {
+		config = "helm/helm.yaml"
+		if _, err := os.Stat(config); os.IsNotExist(err) {
+			config = "helm.yaml"
+		}
+	}
 	if _, err := os.Stat(config); os.IsNotExist(err) {
 		fmt.Fprintf(stderr, "Error: config not found at %s\n", config)
-		fmt.Fprintln(stderr, "Run `helm-ai-kernel init` first to scaffold your project.")
+		fmt.Fprintln(stderr, "Run `helm-ai-kernel init` here first, or name the file with --config.")
 		return 2
 	}
 
@@ -345,7 +352,7 @@ func init() {
 	Register(Subcommand{
 		Name:    "dev",
 		Aliases: []string{},
-		Usage:   "Start HELM in development mode (MCP gateway + hot-reload)",
+		Usage:   "Start a local MCP gateway over HTTP in an initialized project",
 		RunFn:   runDevCmd,
 	})
 }

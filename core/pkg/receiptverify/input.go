@@ -41,12 +41,12 @@ func ParseBundle(raw []byte) (Bundle, error) {
 	if err != nil {
 		return Bundle{}, err
 	}
-	return input.bundle(false)
+	return input.bundle(ParseReceiptDocument)
 }
 
 // bundle decodes the receipts shape selection kept raw, each under the
-// receipt.v5 signed-member contract. anyProfile is that of parseReceiptDocument.
-func (input rawReceiptInput) bundle(anyProfile bool) (Bundle, error) {
+// receipt.v5 signed-member contract, which parseDocument checks.
+func (input rawReceiptInput) bundle(parseDocument func([]byte) (map[string]any, error)) (Bundle, error) {
 	b := Bundle{
 		Receipts:        make([]*contracts.Receipt, 0, len(input.receipts)),
 		Permits:         input.permits,
@@ -55,7 +55,7 @@ func (input rawReceiptInput) bundle(anyProfile bool) (Bundle, error) {
 		GatewayBindings: input.bindings,
 	}
 	for i, rawReceipt := range input.receipts {
-		if _, err := parseReceiptDocument(rawReceipt, anyProfile); err != nil {
+		if _, err := parseDocument(rawReceipt); err != nil {
 			return Bundle{}, fmt.Errorf("receipt[%d]: %w", i, err)
 		}
 		var receipt *contracts.Receipt
@@ -88,7 +88,11 @@ func ParseReceipt(raw []byte, opts ...ParseOption) (*contracts.Receipt, error) {
 	if !input.single {
 		return nil, fmt.Errorf("input must be one receipt object, not an array of receipts or a receipts bundle")
 	}
-	bundle, err := input.bundle(slices.Contains(opts, AnySignatureProfile))
+	parseDocument := ParseReceiptDocument
+	if slices.Contains(opts, AnySignatureProfile) {
+		parseDocument = func(raw []byte) (map[string]any, error) { return parseReceiptDocument(raw, true) }
+	}
+	bundle, err := input.bundle(parseDocument)
 	if err != nil {
 		return nil, err
 	}

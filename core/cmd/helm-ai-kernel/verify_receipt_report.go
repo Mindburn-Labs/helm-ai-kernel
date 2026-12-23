@@ -187,7 +187,7 @@ func (r receiptReport) writeText(w io.Writer) {
 	for _, failure := range r.failures() {
 		writeText(w, "  failed:    %s\n", failure)
 	}
-	_, _ = fmt.Fprintf(w, "%sKernel receipt.v5 offline verification%s\n", ColorBold, ColorReset)
+	_, _ = fmt.Fprintln(w, colored(w, ColorBold, "Kernel receipt.v5 offline verification"))
 	writeText(w, "  receipt:   %s\n", r.path)
 	// A signature under the caller's key establishes the signed members. A wrong
 	// key in the file and a broken chain do not change that.
@@ -249,7 +249,7 @@ func (r receiptReport) writeIntegrity(w io.Writer, signed int) {
 // Each line has to be true of every file that reaches it: the exact reason of
 // a failed check is on the "failed:" line, in the words of the check.
 func (r receiptReport) writeHeadline(w io.Writer) {
-	headline := func(color, text string) { _, _ = fmt.Fprintf(w, "%s%s%s\n", color, text, ColorReset) }
+	headline := func(color, text string) { _, _ = fmt.Fprintln(w, colored(w, color, text)) }
 	switch r.outcome {
 	case receiptAdmissible:
 		if len(r.receipts) > 1 {

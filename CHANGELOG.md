@@ -124,6 +124,16 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - `receipts tail` opens its stream at once and keeps it open past the server's write timeout. The server ends it when a write has waited 15 seconds for the client to read.
 - A result of the MCP server says when HELM redacted it: `redactions` names the kinds of values that it replaced, such as `email`, and a last text item says the same.
 - An MCP denial names its reason code and the next step. The REST gateway returns the code of the decision in `reason_code`; a denial was always `PDP_DENY`.
+- `mcp serve` without `--policy` says at start that it denies every tool call.
+- `mcp serve --transport http` on a busy port names `--port`; it no longer prints `Serving` first.
+- `serve` reports a busy health port before it says that it is ready, and names `HELM_HEALTH_PORT`.
+- `mcp --help` lists the subcommands.
+- `verify receipt` and `workstation verify-decision` print no colour codes into a pipe or a file, or when `NO_COLOR` is set.
+- `dev` starts in a directory that `init` prepared, and its help no longer promises a hot reload.
+- `connect`, `login` and `control-plane pair` say what to do when the default control plane has no address.
+- `skills search` outside a checkout of the source repository says that it needs one.
+- `scan` and `verify-scan` say how to build `helm-risk-scan`, which is not in a release yet, and the start screen no longer suggests it.
+- Setup and removal of the Hermes hook keep the comments, the key order and the indentation of `~/.hermes/config.yaml`. A file with more than one YAML document is refused and stays as it is.
 
 ### Removed
 

@@ -6,9 +6,12 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -27,25 +30,7 @@ import (
 //	2 = config error
 func runMCPCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "Usage: helm-ai-kernel mcp <serve|bridge|install|pack|print-config|scan|wrap|proof|list|get|pending|receipts|approve|revoke|auth-profile|authorize-call> [flags]")
-		fmt.Fprintln(stderr, "")
-		fmt.Fprintln(stderr, "Subcommands:")
-		fmt.Fprintln(stderr, "  serve         Start the HELM MCP server (stdio or remote HTTP)")
-		fmt.Fprintln(stderr, "  bridge        Forward stdio MCP to the cloud edge using the connect credential")
-		fmt.Fprintln(stderr, "  install       Install HELM MCP server for a client")
-		fmt.Fprintln(stderr, "  pack          Generate a .mcpb bundle for desktop clients")
-		fmt.Fprintln(stderr, "  print-config  Print MCP config for a specific client")
-		fmt.Fprintln(stderr, "  scan          Inspect local MCP configs or a manifest for pin/hash/shadow findings")
-		fmt.Fprintln(stderr, "  wrap          Emit a clean-room execution-firewall wrapper profile for an upstream MCP server")
-		fmt.Fprintln(stderr, "  proof         Emit a no-dispatch MCP quarantine proof EvidencePack")
-		fmt.Fprintln(stderr, "  list          List local MCP registry records")
-		fmt.Fprintln(stderr, "  get           Get one MCP registry record")
-		fmt.Fprintln(stderr, "  pending       List MCP servers awaiting credential-verified approval")
-		fmt.Fprintln(stderr, "  receipts      List local MCP decision receipts")
-		fmt.Fprintln(stderr, "  approve       MCP approval unavailable until credential verification is configured")
-		fmt.Fprintln(stderr, "  revoke        Revoke an existing local MCP registry record")
-		fmt.Fprintln(stderr, "  auth-profile  Manage MCP OAuth protected-resource profiles")
-		fmt.Fprintln(stderr, "  authorize-call Authorize a tools/call before dispatch")
+		printMCPUsage(stderr)
 		return 2
 	}
 
@@ -83,30 +68,35 @@ func runMCPCmd(args []string, stdout, stderr io.Writer) int {
 	case "authorize-call":
 		return runMCPAuthorizeCall(args[1:], stdout, stderr)
 	case "--help", "-h":
-		fmt.Fprintln(stdout, "Usage: helm-ai-kernel mcp <serve|bridge|install|pack|print-config|scan|wrap|proof|list|get|pending|receipts|approve|revoke|auth-profile|authorize-call> [flags]")
-		fmt.Fprintln(stdout, "")
-		fmt.Fprintln(stdout, "Subcommands:")
-		fmt.Fprintln(stdout, "  serve         Start the HELM MCP server (stdio or remote HTTP)")
-		fmt.Fprintln(stdout, "  bridge        Forward stdio MCP to the cloud edge using the connect credential")
-		fmt.Fprintln(stdout, "  install       Install HELM MCP server for a client")
-		fmt.Fprintln(stdout, "  pack          Generate a .mcpb bundle for desktop clients")
-		fmt.Fprintln(stdout, "  print-config  Print MCP config for a specific client")
-		fmt.Fprintln(stdout, "  scan          Inspect local MCP configs or a manifest for pin/hash/shadow findings")
-		fmt.Fprintln(stdout, "  wrap          Emit a clean-room execution-firewall wrapper profile for an upstream MCP server")
-		fmt.Fprintln(stdout, "  proof         Emit a no-dispatch MCP quarantine proof EvidencePack")
-		fmt.Fprintln(stdout, "  list          List local MCP registry records")
-		fmt.Fprintln(stdout, "  get           Get one MCP registry record")
-		fmt.Fprintln(stdout, "  pending       List MCP servers awaiting credential-verified approval")
-		fmt.Fprintln(stdout, "  receipts      List local MCP decision receipts")
-		fmt.Fprintln(stdout, "  approve       MCP approval unavailable until credential verification is configured")
-		fmt.Fprintln(stdout, "  revoke        Revoke an existing local MCP registry record")
-		fmt.Fprintln(stdout, "  auth-profile  Manage MCP OAuth protected-resource profiles")
-		fmt.Fprintln(stdout, "  authorize-call Authorize a tools/call before dispatch")
+		printMCPUsage(stdout)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "Unknown mcp subcommand: %s\n", args[0])
 		return 2
 	}
+}
+
+// printMCPUsage lists the subcommands for `mcp`, `mcp --help` and `help mcp`.
+func printMCPUsage(stdout io.Writer) {
+	fmt.Fprintln(stdout, "Usage: helm-ai-kernel mcp <serve|bridge|install|pack|print-config|scan|wrap|proof|list|get|pending|receipts|approve|revoke|auth-profile|authorize-call> [flags]")
+	fmt.Fprintln(stdout, "")
+	fmt.Fprintln(stdout, "Subcommands:")
+	fmt.Fprintln(stdout, "  serve         Start the HELM MCP server (stdio or remote HTTP)")
+	fmt.Fprintln(stdout, "  bridge        Forward stdio MCP to the cloud edge using the connect credential")
+	fmt.Fprintln(stdout, "  install       Install HELM MCP server for a client")
+	fmt.Fprintln(stdout, "  pack          Generate a .mcpb bundle for desktop clients")
+	fmt.Fprintln(stdout, "  print-config  Print MCP config for a specific client")
+	fmt.Fprintln(stdout, "  scan          Inspect local MCP configs or a manifest for pin/hash/shadow findings")
+	fmt.Fprintln(stdout, "  wrap          Emit a clean-room execution-firewall wrapper profile for an upstream MCP server")
+	fmt.Fprintln(stdout, "  proof         Emit a no-dispatch MCP quarantine proof EvidencePack")
+	fmt.Fprintln(stdout, "  list          List local MCP registry records")
+	fmt.Fprintln(stdout, "  get           Get one MCP registry record")
+	fmt.Fprintln(stdout, "  pending       List MCP servers awaiting credential-verified approval")
+	fmt.Fprintln(stdout, "  receipts      List local MCP decision receipts")
+	fmt.Fprintln(stdout, "  approve       MCP approval unavailable until credential verification is configured")
+	fmt.Fprintln(stdout, "  revoke        Revoke an existing local MCP registry record")
+	fmt.Fprintln(stdout, "  auth-profile  Manage MCP OAuth protected-resource profiles")
+	fmt.Fprintln(stdout, "  authorize-call Authorize a tools/call before dispatch")
 }
 
 func runMCPServe(args []string, stdout, stderr io.Writer) int {
@@ -150,6 +140,8 @@ func runMCPServe(args []string, stdout, stderr io.Writer) int {
 		} else {
 			fmt.Fprintf(stderr, "Serve policy %q authorizes %d action(s)\n", policyPath, authorized)
 		}
+	} else {
+		fmt.Fprintln(stderr, "No policy is loaded, so every tool call is denied. To allow an action, start `helm-ai-kernel mcp serve` with --policy <file>: https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/docs/guides/deny-reason-codes.md")
 	}
 
 	switch transport {
@@ -170,12 +162,19 @@ func runMCPServe(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 2
 		}
+		// Listen before the banner, so that "Serving" is true when it is printed.
+		listener, err := net.Listen("tcp", server.Addr)
+		if err != nil {
+			fmt.Fprintf(stderr, "Error: mcp serve cannot start: %v\n", err)
+			fmt.Fprintln(stderr, "Hint: if another process uses this port, choose a free one with --port.")
+			return 2
+		}
 		fmt.Fprintf(stdout, "\n%sHELM MCP Server%s\n", ColorBold+ColorBlue, ColorReset)
 		fmt.Fprintf(stdout, "   Transport: %s\n", transport)
 		fmt.Fprintf(stdout, "   Port: %d\n", port)
 		fmt.Fprintf(stdout, "   Auth: %s\n\n", authMode)
 		fmt.Fprintf(stdout, "Serving remote HTTP MCP at http://%s/mcp\n", server.Addr)
-		if err := server.ListenAndServe(); err != nil && err.Error() != "http: Server closed" {
+		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 2
 		}
@@ -626,5 +625,5 @@ func runMCPPrintConfig(args []string, stdout, stderr io.Writer) int {
 }
 
 func init() {
-	Register(Subcommand{Name: "mcp", Aliases: []string{}, Usage: "MCP server and distribution commands", RunFn: runMCPCmd})
+	Register(Subcommand{Name: "mcp", Aliases: []string{}, Usage: "MCP server and distribution commands", RunFn: runMCPCmd, HelpFn: printMCPUsage})
 }

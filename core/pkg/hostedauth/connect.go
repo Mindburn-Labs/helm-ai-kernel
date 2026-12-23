@@ -240,7 +240,7 @@ func requestDeviceCode(client *http.Client, base, clientName, clientType string)
 	}
 	resp, err := postJSON(client, base+"/api/v1/auth/device/code", body)
 	if err != nil {
-		return deviceCodeResponse{}, fmt.Errorf("start device authorization: %w", err)
+		return deviceCodeResponse{}, fmt.Errorf("start device authorization: %w", explainUnreachable(base, err))
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)

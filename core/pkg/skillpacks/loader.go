@@ -135,5 +135,5 @@ func findRepoRoot(start string) (string, error) {
 		}
 		wd = next
 	}
-	return "", errors.New("HELM repo root not found")
+	return "", errors.New("HELM repo root not found: the skill catalog is in the source repository; run `git clone https://github.com/Mindburn-Labs/helm-ai-kernel` and repeat the command in that directory")
 }

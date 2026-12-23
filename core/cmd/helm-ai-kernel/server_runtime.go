@@ -468,12 +468,19 @@ func runServerWithOptions(opts serverOptions) error {
 			WriteTimeout:      5 * time.Second,
 			IdleTimeout:       30 * time.Second,
 		}
-		go func() {
-			log.Printf("[helm] health server: %s:%d", bindAddr, healthPort)
-			if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-				logger.Error("health server failed", "error", err)
-			}
-		}()
+		// A busy health port does not stop the API. Report it before "ready":
+		// `helm-ai-kernel health` would ask whichever process holds the port.
+		healthListener, err := net.Listen("tcp", healthServer.Addr)
+		if err != nil {
+			logger.Error("health server failed", "error", err, "next_step", "the API is not affected; set HELM_HEALTH_PORT to a free port and restart")
+		} else {
+			go func() {
+				log.Printf("[helm] health server: %s:%d", bindAddr, healthPort)
+				if err := healthServer.Serve(healthListener); err != nil && err != http.ErrServerClosed {
+					logger.Error("health server failed", "error", err)
+				}
+			}()
+		}
 	}
 	var metricsServer *http.Server
 	if metricsEnabled && metricsPort != healthPort {

@@ -176,6 +176,10 @@ type Config struct {
 	// transaction that makes them due (TA §6.2). helm-gateway serve always
 	// sets it; nil enqueues nothing, for tests of admission alone.
 	Jobs Enqueuer
+	// Fences are the connections kept for stops and recovery fences, so that
+	// one never waits for a connection behind the acts it ends. Default: the
+	// service's own.
+	Fences *sql.DB
 	// MaxTransaction bounds every database transaction the service runs (a
 	// provider call is never inside one). Default the package's MaxTransaction,
 	// 2m; a test may set a shorter one.
@@ -218,6 +222,8 @@ type Service struct {
 	policyBinding   string
 	disclosureRules []disclosureRecord
 	conditions      sync.Map // [32]byte -> *authority.Snapshot
+
+	acts, fences, reads, checks *lane
 }
 
 // New returns a Service over db, whose schema Migrate has created.
@@ -246,6 +252,9 @@ func New(db *sql.DB, cfg Config) (*Service, error) {
 	}
 	if cfg.DispatchGrace <= 0 {
 		cfg.DispatchGrace = time.Minute
+	}
+	if cfg.Fences == nil {
+		cfg.Fences = db
 	}
 	if cfg.MaxTransaction <= 0 {
 		cfg.MaxTransaction = MaxTransaction
@@ -301,31 +310,64 @@ func New(db *sql.DB, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, cfg: cfg, policyBinding: binding, disclosureRules: disclosureRules, adapters: byType, catalog: catalog, fixedQuotes: fixedQuotes, argumentSchemas: argumentSchemas, resultSchemas: resultSchemas}, nil
+	s := &Service{db: db, cfg: cfg, policyBinding: binding, disclosureRules: disclosureRules, adapters: byType, catalog: catalog, fixedQuotes: fixedQuotes, argumentSchemas: argumentSchemas, resultSchemas: resultSchemas}
+	s.acts, s.fences, s.reads, s.checks = newLanes(db, cfg.Fences)
+	return s, nil
 }
 
 // inTenant runs fn in one READ COMMITTED transaction bound to tenantID, and
-// aborts it at Config.MaxTransaction.
+// aborts it at Config.MaxTransaction. It shares its place in the tenant's queue
+// with every other one.
 func (s *Service) inTenant(ctx context.Context, tenantID string, fn func(*sql.Tx) error) error {
-	return s.inTenantWith(ctx, tenantID, &sql.TxOptions{Isolation: sql.LevelReadCommitted}, fn)
+	return s.begin(ctx, s.acts, tenantID, fn)
 }
 
-// inTenantWith is inTenant with the transaction's options: a read of several
-// statements that must agree runs REPEATABLE READ and READ ONLY, so all of them
-// see one snapshot. It is the one place a gateway transaction begins, and the
-// context it begins under ends at Config.MaxTransaction: the driver watches it
-// for the life of the transaction, cancels the statement in flight and rolls
-// back, whichever context fn's own statements were given.
-func (s *Service) inTenantWith(ctx context.Context, tenantID string, opts *sql.TxOptions, fn func(*sql.Tx) error) error {
+// fencingTenant is inTenant for a transaction that ends what acts may do, such
+// as a stop. It takes its place in the queue alone. check runs before it, in a
+// read of its own that waits for nobody: whoever may not end anything, or asks
+// again for what is done, holds no act off.
+func (s *Service) fencingTenant(ctx context.Context, tenantID string, check func(*sql.Tx) (done bool, err error), fn func(*sql.Tx) error) error {
+	var done bool
+	err := s.begin(ctx, s.checks, tenantID, func(tx *sql.Tx) (err error) {
+		done, err = check(tx)
+		return err
+	})
+	if err != nil || done {
+		return err
+	}
+	return s.begin(ctx, s.fences, tenantID, fn)
+}
+
+// readingTenant is inTenant for a read of several statements that must agree:
+// all of them see one snapshot. It stands in no queue.
+func (s *Service) readingTenant(ctx context.Context, tenantID string, fn func(*sql.Tx) error) error {
+	return s.begin(ctx, s.reads, tenantID, fn)
+}
+
+// begin is the one place a gateway transaction begins, and the context it
+// begins under ends at Config.MaxTransaction: the driver watches it for the
+// life of the transaction, cancels the statement in flight and rolls back,
+// whichever context fn's own statements were given.
+func (s *Service) begin(ctx context.Context, l *lane, tenantID string, fn func(*sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.MaxTransaction)
 	defer cancel()
-	tx, err := s.db.BeginTx(ctx, opts)
+	release, err := l.hold(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	tx, err := l.db.BeginTx(ctx, &l.opts)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('app.current_tenant', $1, true), set_config('helm_gateway.policy_binding', $2, true)`, tenantID, s.policyBinding); err != nil {
 		return err
+	}
+	if l.enter != nil {
+		if err := l.enter(ctx, tx, tenantID); err != nil {
+			return err
+		}
 	}
 	if err := fn(tx); err != nil {
 		return err

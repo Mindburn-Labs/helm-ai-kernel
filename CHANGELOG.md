@@ -83,6 +83,12 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - `verify --require-tee` names a receipt that it cannot read, and no longer adds
   that the pack has none. `evidence correlate-host` says when a receipt has no
   `receipt_id`.
+- `Stop` is served first under load. In v0.10.0 to v0.14.0 a stop could be
+  delayed under load; the limits of each mandate held meanwhile. A stop, a
+  recovery fence, a narrowing plan and the revocation of reassigned work now
+  wait only for the acts already under way, and stops and fences have database
+  connections of their own. Each gateway process opens at most 44 connections
+  to PostgreSQL. Update every instance: the fix holds once no older one is left.
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
   `terraform`, `git` and `kubectl`.
 - The conformance guide's command for the gate tests works. It asked for the

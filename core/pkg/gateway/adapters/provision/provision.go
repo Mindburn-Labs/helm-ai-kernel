@@ -34,6 +34,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/mandates"
 )
 
 // Where this adapter's read-back comes from.
@@ -185,6 +186,11 @@ func (a *Adapter) Dispatch(ctx context.Context, _ adapters.TokenSource, effect a
 		return notSent(adapters.Refuse(contracts.ReasonSchemaViolation, "target must be the plan's org_ref %q", c.Plan.OrgRef))
 	}
 	err = a.rows.InTenant(ctx, inv.TenantID, func(tx *authorityrows.Tx) error {
+		if c.Plan.Schema == effectargs.AuthorityNarrow {
+			if err := mandates.TakePlace(ctx, tx.SQL(), inv.TenantID); err != nil {
+				return err
+			}
+		}
 		approver := ""
 		if c.Plan.Schema == effectargs.AuthorityProvision {
 			var found sql.NullString

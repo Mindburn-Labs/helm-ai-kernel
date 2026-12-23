@@ -119,7 +119,40 @@ func (s *Service) FenceRecovery(ctx context.Context, caller Caller, token Token,
 	}
 	var out RecoveryFence
 	var existing bool
-	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
+	var current int64
+	var operation string
+	// replayed reads the scope's current operation, and answers with it when it
+	// is this one.
+	replayed := func(tx *sql.Tx) (bool, error) {
+		if err := recoveryOperator(ctx, tx, caller); err != nil {
+			return true, err
+		}
+		err := tx.QueryRowContext(ctx, `SELECT generation, operation_id::text FROM authority_recovery_scopes
+			WHERE tenant_id=$1 AND workspace_id=$2 AND org_ref=$3`,
+			caller.TenantID, caller.WorkspaceID, in.OrgRef).Scan(&current, &operation)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return true, err
+		}
+		if operation != in.OperationID {
+			return false, nil
+		}
+		// The request carries the generation it replaced, so an exact retry
+		// uses current-1. readRecovery still verifies every scope binding.
+		if current != in.Generation+1 {
+			return true, recoveryStale()
+		}
+		in.Generation = current
+		out, err = readRecovery(ctx, tx, caller, in)
+		existing = err == nil
+		return true, err
+	}
+	check := func(tx *sql.Tx) (bool, error) {
+		if done, err := replayed(tx); done {
+			return true, err
+		}
+		return false, checkUnused(ctx, tx, caller.TenantID, token)
+	}
+	err := s.fencingTenant(ctx, caller.TenantID, check, func(tx *sql.Tx) error {
 		// No version bump: unrelated permits must remain usable. Claims hold
 		// this existing row FOR SHARE through commit, so the following scan sees
 		// every pre-cutoff claim, including one whose provider send starts later.
@@ -127,26 +160,7 @@ func (s *Service) FenceRecovery(ctx context.Context, caller Caller, token Token,
 		if err := tx.QueryRowContext(ctx, `SELECT version FROM authority_tenants WHERE tenant_id=$1 FOR UPDATE`, caller.TenantID).Scan(&unused); err != nil {
 			return err
 		}
-		if err := recoveryOperator(ctx, tx, caller); err != nil {
-			return err
-		}
-		var current int64
-		var operation string
-		err := tx.QueryRowContext(ctx, `SELECT generation, operation_id::text FROM authority_recovery_scopes
-			WHERE tenant_id=$1 AND workspace_id=$2 AND org_ref=$3`,
-			caller.TenantID, caller.WorkspaceID, in.OrgRef).Scan(&current, &operation)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		if operation == in.OperationID {
-			// The request carries the generation it replaced, so an exact retry
-			// uses current-1. readRecovery still verifies every scope binding.
-			if current != in.Generation+1 {
-				return recoveryStale()
-			}
-			in.Generation = current
-			out, err = readRecovery(ctx, tx, caller, in)
-			existing = err == nil
+		if done, err := replayed(tx); done {
 			return err
 		}
 		if current != in.Generation {
@@ -163,7 +177,7 @@ func (s *Service) FenceRecovery(ctx context.Context, caller Caller, token Token,
 		}
 		var digest, version string
 		var revision int64
-		err = tx.QueryRowContext(ctx, `SELECT p.plan_digest, p.version_ref, p.revision FROM authority_provisions p
+		err := tx.QueryRowContext(ctx, `SELECT p.plan_digest, p.version_ref, p.revision FROM authority_provisions p
 			JOIN authority_effect_attempts a ON a.tenant_id=p.tenant_id AND a.attempt_id=p.attempt_id
 			WHERE p.tenant_id=$1 AND p.org_ref=$2 AND a.workspace_id=$3 FOR SHARE OF p`, caller.TenantID, in.OrgRef, caller.WorkspaceID).Scan(&digest, &version, &revision)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && version != recoveryAuthorityVersion(in) {
@@ -300,7 +314,7 @@ func (s *Service) GetRecoveryFence(ctx context.Context, caller Caller, in Recove
 		return RecoveryFence{}, err
 	}
 	var out RecoveryFence
-	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
+	err := s.readingTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		if err := recoveryOperator(ctx, tx, caller); err != nil {
 			return err
 		}
@@ -331,32 +345,43 @@ func (s *Service) BindRecoveryCheckpoint(ctx context.Context, caller Caller, tok
 		}
 	}
 	var out RecoveryFence
-	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
+	// recorded answers when the checkpoint is already this one.
+	recorded := func(tx *sql.Tx) (done bool, err error) {
+		if err := recoveryOperator(ctx, tx, caller); err != nil {
+			return true, err
+		}
+		if out, err = readRecovery(ctx, tx, caller, in); err != nil {
+			return true, err
+		}
+		if out.UnresolvedCount != 0 || out.InventoryWatermark != watermark {
+			return true, refuse(CodeFailedPrecondition, contracts.ReasonPreconditionFailed, "original effects remain unresolved or inventory changed")
+		}
+		if out.CheckpointDigest == "" {
+			return false, nil
+		}
+		if out.CheckpointDigest == digest && out.CheckpointWatermark == watermark {
+			return true, nil
+		}
+		return true, recoveryStale()
+	}
+	check := func(tx *sql.Tx) (bool, error) {
+		if done, err := recorded(tx); done {
+			return true, err
+		}
+		return false, checkUnused(ctx, tx, caller.TenantID, token)
+	}
+	err := s.fencingTenant(ctx, caller.TenantID, check, func(tx *sql.Tx) error {
 		var unused int64
 		if err := tx.QueryRowContext(ctx, `SELECT version FROM authority_tenants WHERE tenant_id=$1 FOR UPDATE`, caller.TenantID).Scan(&unused); err != nil {
 			return err
 		}
-		if err := recoveryOperator(ctx, tx, caller); err != nil {
+		if done, err := recorded(tx); done {
 			return err
-		}
-		var err error
-		out, err = readRecovery(ctx, tx, caller, in)
-		if err != nil {
-			return err
-		}
-		if out.UnresolvedCount != 0 || out.InventoryWatermark != watermark {
-			return refuse(CodeFailedPrecondition, contracts.ReasonPreconditionFailed, "original effects remain unresolved or inventory changed")
-		}
-		if out.CheckpointDigest != "" {
-			if out.CheckpointDigest == digest && out.CheckpointWatermark == watermark {
-				return nil
-			}
-			return recoveryStale()
 		}
 		if err := consumeToken(ctx, tx, caller.TenantID, token); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO authority_recovery_checkpoints (tenant_id,operation_id,checkpoint_digest,inventory_watermark) VALUES ($1,$2,$3,$4)`, caller.TenantID, in.OperationID, digest, watermark)
+		_, err := tx.ExecContext(ctx, `INSERT INTO authority_recovery_checkpoints (tenant_id,operation_id,checkpoint_digest,inventory_watermark) VALUES ($1,$2,$3,$4)`, caller.TenantID, in.OperationID, digest, watermark)
 		if err == nil {
 			out.CheckpointDigest = digest
 			out.CheckpointWatermark = watermark
@@ -379,7 +404,7 @@ func (s *Service) ListRecoveryAttempts(ctx context.Context, caller Caller, in Re
 		return nil, refuse(CodeInvalidArgument, contracts.ReasonSchemaViolation, "invalid attempt cursor")
 	}
 	var ids []string
-	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
+	err := s.readingTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		if err := recoveryOperator(ctx, tx, caller); err != nil {
 			return err
 		}

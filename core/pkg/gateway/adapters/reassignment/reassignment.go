@@ -19,6 +19,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/mandates"
 )
 
 const effectType = effectargs.AuthorityWorkReassignmentGrant
@@ -171,6 +172,9 @@ func (a *Adapter) Observe(ctx context.Context, _ adapters.TokenSource, effect ad
 }
 
 func revoke(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, r *effectargs.WorkReassignmentRevoke) error {
+	if err := mandates.TakePlace(ctx, tx, inv.TenantID); err != nil {
+		return err
+	}
 	var workID string
 	err := tx.QueryRowContext(ctx, `SELECT work_item_id FROM authority_reassignment_grants
 		WHERE tenant_id = $1 AND workspace_id = $2 AND grant_id = $3`,

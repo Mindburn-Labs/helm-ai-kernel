@@ -277,11 +277,11 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if err != nil {
 		return err
 	}
-	db, err := openDatabase(getenv)
+	db, err := openDatabases(getenv, &admissionConfig)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
+	defer func() { _, _ = db.Close(), admissionConfig.Fences.Close() }()
 	// Every decision is recorded with a signed receipt: no key, no gateway.
 	if admissionConfig.ReceiptSigner, err = receiptSignerFromEnv(getenv); err != nil {
 		return err
@@ -629,6 +629,22 @@ func healthHandler(db *sql.DB, svc *admission.Service) http.Handler {
 		}
 	})
 	return mux
+}
+
+// openDatabases returns the connections of the gateway and gives cfg those kept
+// for stops and recovery fences. Two gateway processes side by side, as in a
+// rolling update, stay under the 100 that PostgreSQL allows by default.
+func openDatabases(getenv func(string) string, cfg *admission.Config) (*sql.DB, error) {
+	db, err := openDatabase(getenv)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Fences, err = openDatabase(getenv); err != nil {
+		return nil, errors.Join(err, db.Close())
+	}
+	db.SetMaxOpenConns(36)
+	cfg.Fences.SetMaxOpenConns(8)
+	return db, nil
 }
 
 func openDatabase(getenv func(string) string) (*sql.DB, error) {

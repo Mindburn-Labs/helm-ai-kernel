@@ -26,6 +26,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/server"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/mandates"
 	gatewayv1 "github.com/Mindburn-Labs/helm-ai-kernel/sdk/go/gen/helm/gateway/v1"
 )
 
@@ -393,7 +394,22 @@ func runPostgresSignedCrossSeatGrant(t *testing.T, profile string) {
 		Invocation: &adapters.Invocation{TenantID: tenantA, WorkspaceID: workspace,
 			AttemptID: revokeAttemptID, RequesterPrincipalID: "svc:compiler"}}
 	d = sha256.Sum256(revokeRaw)
-	if got := installer.Dispatch(context.Background(), nil, revokeEffect, d[:]); got.Status != adapters.DispatchSent {
+	// It waits for the acts under way, in a place of its own.
+	act, err := e.runtime.BeginTx(t.Context(), nil)
+	must(t, err)
+	defer func() { _ = act.Rollback() }()
+	must(t, mandates.SharePlace(t.Context(), act, tenantA))
+	revoked := make(chan adapters.DispatchResult, 1)
+	go func() { revoked <- installer.Dispatch(context.Background(), nil, revokeEffect, d[:]) }()
+	for waiting := 0; waiting == 0; time.Sleep(10 * time.Millisecond) {
+		must(t, e.owner.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()
+			AND wait_event_type = 'Lock' AND query LIKE '%pg_advisory_xact_lock(%'`).Scan(&waiting))
+		if len(revoked) > 0 {
+			t.Fatalf("the revocation passed an act under way: %+v", <-revoked)
+		}
+	}
+	must(t, act.Commit())
+	if got := <-revoked; got.Status != adapters.DispatchSent {
 		t.Fatalf("revocation was not committed: %+v", got)
 	}
 	if got := installer.Observe(context.Background(), nil, revokeEffect); got.Outcome != adapters.OutcomeSucceeded {

@@ -142,6 +142,9 @@ func ToolResultPayload(resp ToolExecutionResponse) map[string]any {
 	if resp.ProtectedArgsHash != "" {
 		payload["args_hash"] = resp.ProtectedArgsHash
 	}
+	if len(resp.Redactions) > 0 {
+		payload["redactions"] = resp.Redactions
+	}
 	return payload
 }
 

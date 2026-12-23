@@ -58,6 +58,9 @@ type ToolExecutionResponse struct {
 	IsError           bool              `json:"is_error"`
 	Evaluated         bool              `json:"evaluated"` // Whether policy was evaluated
 	ReceiptID         string            `json:"receipt_id,omitempty"`
+	// Redactions names the kinds of values that the privacy boundary replaced in
+	// this result, sorted: "email", "phone". It is absent when nothing was replaced.
+	Redactions []string `json:"redactions,omitempty"`
 
 	// These fields are runtime-only anchors for the lifecycle wrapper. They are
 	// excluded from automatic JSON serialization; the gateway explicitly projects
@@ -413,7 +416,7 @@ func (f *GovernanceFirewall) WrapToolHandler(handler ToolHandler) ToolHandler {
 			emitFailure(req.ingressFailureReasonCode, "ingress")
 			return deniedResponse(fmt.Errorf("MCP ingress rejected: %s", req.ingressFailureReasonCode)), nil
 		}
-		protectedReq, decisionCtx, _, preflightErr := f.prepareToolExecutionRequest(ctx, req)
+		protectedReq, decisionCtx, findings, preflightErr := f.prepareToolExecutionRequest(ctx, req)
 		if preflightErr != nil {
 			reasonCode := preflightReasonCode(f, req)
 			if errors.Is(preflightErr, privacy.ErrDataEgressBlocked) || errors.Is(preflightErr, privacy.ErrDataEgressInvalid) {
@@ -471,7 +474,7 @@ func (f *GovernanceFirewall) WrapToolHandler(handler ToolHandler) ToolHandler {
 		switch decision.Verdict {
 		case string(contracts.VerdictDeny):
 			emitFailure(decisionReasonCode(decision, contracts.ReasonPDPDeny), "policy")
-			return anchorResponse(deniedResponse(f.decisionError(decision))), nil
+			return anchorResponse(policyDeniedResponse(f.decisionError(decision), decision, publicToolName)), nil
 		case string(contracts.VerdictEscalate), "PENDING":
 			escalationDecision := f.publicDecisionProjection(ctx, *decision)
 			if escalationDecision.Verdict == "PENDING" {
@@ -483,7 +486,7 @@ func (f *GovernanceFirewall) WrapToolHandler(handler ToolHandler) ToolHandler {
 				slog.Error("governance_firewall: escalation projection failed")
 			}
 			emitFailure(decisionReasonCode(decision, contracts.ReasonApprovalRequired), "escalation")
-			return anchorResponse(deniedResponse(f.decisionError(decision))), nil
+			return anchorResponse(policyDeniedResponse(f.decisionError(decision), decision, publicToolName)), nil
 		case string(contracts.VerdictAllow):
 			// Continue to the handler and the catalog audit below.
 		default:
@@ -505,7 +508,7 @@ func (f *GovernanceFirewall) WrapToolHandler(handler ToolHandler) ToolHandler {
 		resp.runtimeReasonCode = ""
 		resp.ProtectedArgsHash = protectedArgsHash
 
-		protectedResp, protectErr := f.protectToolExecutionResponse(ctx, resp)
+		protectedResp, protectErr := f.protectToolExecutionResponse(ctx, resp, findings)
 		if protectErr != nil {
 			emitDispatch(resp)
 			emitFailure(string(contracts.ReasonDataEgressBlocked), "egress")
@@ -610,6 +613,33 @@ func deniedResponse(err error) ToolExecutionResponse {
 		IsError:           true,
 		Evaluated:         true,
 		runtimeReasonCode: reasonCode,
+	}
+}
+
+// denyReasonGuide explains each reason code and what to change for it.
+const denyReasonGuide = "https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/docs/guides/deny-reason-codes.md"
+
+// policyDeniedResponse is deniedResponse for a policy verdict. It also names
+// the reason code of the decision, which is the one in the receipt, and the
+// next step. The decision's free-text reason stays in the receipt.
+func policyDeniedResponse(err error, decision *contracts.DecisionRecord, toolName string) ToolExecutionResponse {
+	response := deniedResponse(err)
+	code := decisionReasonCode(decision, response.runtimeReasonCode)
+	response.runtimeReasonCode = contracts.ReasonCode(code)
+	response.Content += fmt.Sprintf(". Reason code: %s. Next step: %s See %s", code, denialNextStep(response.runtimeReasonCode, toolName), denyReasonGuide)
+	return response
+}
+
+func denialNextStep(code contracts.ReasonCode, toolName string) string {
+	switch code {
+	case contracts.ReasonNoPolicy:
+		return fmt.Sprintf("the active policy does not allow %s, and a retry gets the same answer. To allow it, the operator adds %s to a policy file and starts this server with --policy <file>.", toolName, toolName)
+	case contracts.ReasonMissingRequirement:
+		return fmt.Sprintf("the policy has a rule for %s, but this call does not meet it. The receipt names the requirement that blocked it.", toolName)
+	case contracts.ReasonApprovalRequired:
+		return "this exact call needs an approval first. Do not retry it before the operator approves it."
+	default:
+		return "do not retry the same call. Look up the reason code."
 	}
 }
 

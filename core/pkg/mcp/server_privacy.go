@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/events"
@@ -77,8 +79,9 @@ func (f *GovernanceFirewall) publicDecisionProjection(ctx context.Context, decis
 // protectToolExecutionResponse copies every public response representation
 // before audit, lifecycle completion, or returning it through the gateway.
 // ExecutionReceipt and the other runtime-only anchors are deliberately not
-// traversed or mutated.
-func (f *GovernanceFirewall) protectToolExecutionResponse(ctx context.Context, resp ToolExecutionResponse) (ToolExecutionResponse, error) {
+// traversed or mutated. When it replaced something, here or in the arguments
+// (argumentRedactions), the response says so.
+func (f *GovernanceFirewall) protectToolExecutionResponse(ctx context.Context, resp ToolExecutionResponse, argumentRedactions []string) (ToolExecutionResponse, error) {
 	if !responseWithinPrivacyBudget(resp, false) {
 		return ToolExecutionResponse{}, privacy.ErrDataEgressInvalid
 	}
@@ -86,7 +89,7 @@ func (f *GovernanceFirewall) protectToolExecutionResponse(ctx context.Context, r
 	if manager == nil {
 		manager = privacy.NewPrivacyManager()
 	}
-	content, _, err := manager.Protect(ctx, resp.Content)
+	content, kinds, err := manager.Protect(ctx, resp.Content)
 	if err != nil {
 		return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
 	}
@@ -100,34 +103,22 @@ func (f *GovernanceFirewall) protectToolExecutionResponse(ctx context.Context, r
 		protectedItems = make([]ToolContentItem, len(resp.ContentItems))
 	}
 	for index, item := range resp.ContentItems {
+		for _, field := range []*string{&item.Type, &item.Text, &item.URI, &item.MimeType, &item.Name} {
+			protected, found, protectErr := protectResponseString(ctx, manager, *field)
+			if protectErr != nil {
+				return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
+			}
+			*field = protected
+			kinds = append(kinds, found...)
+		}
 		protectedItems[index] = item
-		var protectErr error
-		protectedItems[index].Type, protectErr = protectResponseString(ctx, manager, item.Type)
-		if protectErr != nil {
-			return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
-		}
-		protectedItems[index].Text, protectErr = protectResponseString(ctx, manager, item.Text)
-		if protectErr != nil {
-			return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
-		}
-		protectedItems[index].URI, protectErr = protectResponseString(ctx, manager, item.URI)
-		if protectErr != nil {
-			return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
-		}
-		protectedItems[index].MimeType, protectErr = protectResponseString(ctx, manager, item.MimeType)
-		if protectErr != nil {
-			return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
-		}
-		protectedItems[index].Name, protectErr = protectResponseString(ctx, manager, item.Name)
-		if protectErr != nil {
-			return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
-		}
 	}
 
-	structured, _, err := manager.Protect(ctx, resp.StructuredContent)
+	structured, found, err := manager.Protect(ctx, resp.StructuredContent)
 	if err != nil {
 		return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
 	}
+	kinds = append(kinds, found...)
 	var protectedStructured map[string]any
 	if structured != nil {
 		var mapOK bool
@@ -136,19 +127,45 @@ func (f *GovernanceFirewall) protectToolExecutionResponse(ctx context.Context, r
 			return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
 		}
 	}
-	receiptID, protectErr := protectResponseString(ctx, manager, resp.ReceiptID)
+	receiptID, _, protectErr := protectResponseString(ctx, manager, resp.ReceiptID)
 	if protectErr != nil {
 		return ToolExecutionResponse{}, privacy.ErrDataEgressBlocked
 	}
 
+	slices.Sort(kinds)
+	resp.Redactions = slices.Compact(kinds)
 	resp.Content = protectedContent
 	resp.ContentItems = protectedItems
 	resp.StructuredContent = protectedStructured
 	resp.ReceiptID = receiptID
+	if notice := redactionNotice(resp.Redactions, argumentRedactions); notice != "" {
+		noticed := resp
+		if len(resp.ContentItems) == 0 && resp.Content != "" {
+			noticed.ContentItems = []ToolContentItem{{Type: "text", Text: resp.Content}}
+		}
+		noticed.ContentItems = append(slices.Clip(noticed.ContentItems), ToolContentItem{Type: "text", Text: notice})
+		// A result that fits only without the notice still names the kinds.
+		if responseWithinPrivacyBudget(noticed, true) {
+			return noticed, nil
+		}
+	}
 	if !responseWithinPrivacyBudget(resp, true) {
 		return ToolExecutionResponse{}, privacy.ErrDataEgressInvalid
 	}
 	return resp, nil
+}
+
+// redactionNotice tells the caller that the text it reads, or the arguments the
+// tool got, are not the original ones. It is empty when nothing was replaced.
+func redactionNotice(result, arguments []string) string {
+	var sentences []string
+	if len(result) > 0 {
+		sentences = append(sentences, "HELM replaced values that look like personal data ("+strings.Join(result, ", ")+") in this result, so do not write it back to its source.")
+	}
+	if len(arguments) > 0 {
+		sentences = append(sentences, "HELM replaced values that look like personal data ("+strings.Join(arguments, ", ")+") in the arguments before the tool ran.")
+	}
+	return strings.Join(sentences, " ")
 }
 
 func responseWithinPrivacyBudget(resp ToolExecutionResponse, includeStructured bool) bool {
@@ -181,14 +198,14 @@ func responseWithinPrivacyBudget(resp ToolExecutionResponse, includeStructured b
 	return true
 }
 
-func protectResponseString(ctx context.Context, manager *privacy.StandardPrivacyManager, value string) (string, error) {
-	protected, _, err := manager.Protect(ctx, value)
+func protectResponseString(ctx context.Context, manager *privacy.StandardPrivacyManager, value string) (string, []string, error) {
+	protected, kinds, err := manager.Protect(ctx, value)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	protectedString, ok := protected.(string)
 	if !ok {
-		return "", privacy.ErrDataEgressBlocked
+		return "", nil, privacy.ErrDataEgressBlocked
 	}
-	return protectedString, nil
+	return protectedString, kinds, nil
 }

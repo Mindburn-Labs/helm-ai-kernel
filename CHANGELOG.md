@@ -118,6 +118,8 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   writes. What is not set up yet is a warning, so a fresh machine exits 1, not 2.
   `healthy` is false when any check fails.
 - `init` refuses an unknown flag. It used to create a folder with that name.
+- A result of the MCP server says when HELM redacted it: `redactions` names the kinds of values that it replaced, such as `email`, and a last text item says the same.
+- An MCP denial names its reason code and the next step. The REST gateway returns the code of the decision in `reason_code`; a denial was always `PDP_DENY`.
 
 ### Removed
 

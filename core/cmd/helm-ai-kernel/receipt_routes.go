@@ -33,6 +33,9 @@ func isOrganizationRuntimeEvaluation(ctx context.Context) bool {
 	return value
 }
 
+// receiptTailWriteTimeout limits one write of a receipt tail.
+var receiptTailWriteTimeout = 15 * time.Second
+
 func registerReceiptRoutes(mux routeMux, svc *Services) {
 	evaluateHandler := func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -297,32 +300,37 @@ func registerReceiptRoutes(mux routeMux, svc *Services) {
 			api.WriteError(w, http.StatusInternalServerError, "Streaming unsupported", "response writer cannot flush")
 			return
 		}
+		// Each write gets its own deadline: an idle tail outlives the server's write
+		// timeout, and a client that stops reading loses the stream.
+		send := func(format string, args ...any) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(receiptTailWriteTimeout))
+			fmt.Fprintf(w, format, args...)
+			flusher.Flush()
+		}
+		// The client has to learn at once that the stream is open.
+		send("")
 
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
 		for {
 			receipts, err := listReceiptsForCursor(r.Context(), svc, tenantID, sessionID, cursor, store.ReceiptQueryFilter{}, limit)
 			if err != nil {
-				fmt.Fprintf(w, "event: error\ndata: %q\n\n", err.Error())
-				flusher.Flush()
+				send("event: error\ndata: %q\n\n", err.Error())
 			} else {
 				for _, receipt := range receipts {
 					nextCursor, cursorErr := receiptCursorForReceipt(sessionID, receipt)
 					if cursorErr != nil {
-						fmt.Fprintf(w, "event: error\ndata: %q\n\n", cursorErr.Error())
-						flusher.Flush()
+						send("event: error\ndata: %q\n\n", cursorErr.Error())
 						break
 					}
 					eventID, cursorErr := formatReceiptCursor(sessionID, nextCursor)
 					if cursorErr != nil {
-						fmt.Fprintf(w, "event: error\ndata: %q\n\n", cursorErr.Error())
-						flusher.Flush()
+						send("event: error\ndata: %q\n\n", cursorErr.Error())
 						break
 					}
 					cursor = nextCursor
 					data, _ := json.Marshal(receipt)
-					fmt.Fprintf(w, "id: %s\nevent: receipt\ndata: %s\n\n", eventID, data)
-					flusher.Flush()
+					send("id: %s\nevent: receipt\ndata: %s\n\n", eventID, data)
 				}
 			}
 

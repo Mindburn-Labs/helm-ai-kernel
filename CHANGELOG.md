@@ -118,6 +118,10 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   writes. What is not set up yet is a warning, so a fresh machine exits 1, not 2.
   `healthy` is false when any check fails.
 - `init` refuses an unknown flag. It used to create a folder with that name.
+- `receipts show`, `tail` and `export --ndjson` now authenticate like `receipts list`.
+- `receipts show <receipt-id> --format json` accepts its options after the receipt ID.
+- `receipts tail` says which session it waits for. `--agent` takes a session ID, as before; the help and the documentation now say so.
+- `receipts tail` opens its stream at once and keeps it open past the server's write timeout. The server ends it when a write has waited 15 seconds for the client to read.
 - A result of the MCP server says when HELM redacted it: `redactions` names the kinds of values that it replaced, such as `email`, and a last text item says the same.
 - An MCP denial names its reason code and the next step. The REST gateway returns the code of the decision in `reason_code`; a denial was always `PDP_DENY`.
 

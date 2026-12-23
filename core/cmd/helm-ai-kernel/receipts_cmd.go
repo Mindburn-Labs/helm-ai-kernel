@@ -2,14 +2,17 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,19 +69,6 @@ func probeReceiptsEdge() receiptsEdgeReport {
 	}
 	list := inspectReceiptList(options, 1)
 	return receiptsEdgeReport{Server: list.Server, Status: list.Status, Message: list.Message}
-}
-
-// Retained for the existing NDJSON export path.
-func buildReceiptsListURL(server string, limit int) (string, error) {
-	base, err := url.Parse(server)
-	if err != nil {
-		return "", err
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/api/v1/receipts"
-	query := base.Query()
-	query.Set("limit", fmt.Sprintf("%d", limit))
-	base.RawQuery = query.Encode()
-	return base.String(), nil
 }
 
 func runReceiptsStatusCmd(args []string, stdout, stderr io.Writer) int {
@@ -197,16 +187,18 @@ func inspectReceiptList(options *surfaceInspectOptions, limit int) receiptsListR
 }
 
 func runReceiptsShowCmd(args []string, stdout, stderr io.Writer) int {
+	// The flag package stops at the first positional argument, so take a leading
+	// receipt id first: "show <id> --format json" is the documented order.
+	id, args := leadingRef(args)
 	cmd := flag.NewFlagSet("receipts show", flag.ContinueOnError)
+	options := registerSurfaceInspectFlags(cmd, true)
 	var (
-		id      string
+		idFlag  string
 		file    string
-		server  string
 		jsonOut bool
 	)
-	cmd.StringVar(&id, "id", "", "Receipt id")
+	cmd.StringVar(&idFlag, "id", "", "Receipt id")
 	cmd.StringVar(&file, "file", "", "Local receipt JSON file")
-	cmd.StringVar(&server, "server", "", "HELM server URL")
 	cmd.BoolVar(&jsonOut, "json", false, "Print JSON (alias for --format=json)")
 	formatFlag := cliui.RegisterFormat(cmd, cliui.FormatText)
 	if code, ok := cliui.ParseFlags(cmd, args, stderr, "receipts show", cliui.FormatText); !ok {
@@ -217,10 +209,14 @@ func runReceiptsShowCmd(args []string, stdout, stderr io.Writer) int {
 	if jsonOut {
 		errFormat = cliui.FormatJSON
 	}
-	if id == "" && cmd.NArg() == 1 {
-		id = cmd.Arg(0)
-	} else if cmd.NArg() > 0 {
-		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts show", "unexpected argument: %s", cmd.Arg(0)), errFormat)
+	for _, candidate := range append(cmd.Args(), idFlag) {
+		if candidate == "" {
+			continue
+		}
+		if id != "" {
+			return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts show", "unexpected argument: %s", candidate), errFormat)
+		}
+		id = candidate
 	}
 	if file != "" {
 		raw, err := os.ReadFile(file)
@@ -234,48 +230,20 @@ func runReceiptsShowCmd(args []string, stdout, stderr io.Writer) int {
 		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts show", "receipt id is required").
 			WithHint("pass <id> or --id, or --file for a local receipt"), errFormat)
 	}
-	if server == "" {
-		server = defaultReceiptsServer()
-	}
-	showURL, err := buildReceiptsShowURL(server, id)
-	if err != nil {
-		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitUsage, "receipts show", "invalid server URL"), errFormat)
-	}
-	body, status, message := fetchReceiptsDocument(showURL)
-	report := receiptsShowReport{Server: server, Status: status, Message: message}
-	if status == "PASS" {
-		report.Receipt = json.RawMessage(body)
+	options.server = cmp.Or(options.server, defaultReceiptsServer())
+	report := receiptsShowReport{Server: options.displayServer(), Status: "FAIL"}
+	var receipt json.RawMessage
+	switch err := options.request(http.MethodGet, "/api/v1/receipts/"+url.PathEscape(id), nil, nil, true, &receipt); {
+	case errors.Is(err, errSurfaceServerURL):
+		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitUsage, "receipts show", "cannot use --server"), errFormat)
+	case err != nil:
+		report.Message = err.Error()
+	default:
+		report.Status = "PASS"
+		report.Message = "receipt fetched; its signature was not checked"
+		report.Receipt = receipt
 	}
 	return writeReceiptsInspect(stdout, jsonOut, report, report.Status)
-}
-
-func buildReceiptsShowURL(server, id string) (string, error) {
-	base, err := url.Parse(server)
-	if err != nil {
-		return "", err
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/api/v1/receipts/" + url.PathEscape(id)
-	return base.String(), nil
-}
-
-func fetchReceiptsDocument(rawURL string) (body []byte, status, message string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 800*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, "FAIL", "invalid receipts server URL"
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := (&http.Client{Timeout: 800 * time.Millisecond}).Do(req)
-	if err != nil {
-		return nil, "FAIL", "receipt stream unavailable"
-	}
-	defer resp.Body.Close()
-	body, _ = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return body, "FAIL", fmt.Sprintf("edge answered %d", resp.StatusCode)
-	}
-	return body, "PASS", fmt.Sprintf("edge answered %d", resp.StatusCode)
 }
 
 func writeReceiptsInspect(stdout io.Writer, jsonOut bool, payload any, status string) int {
@@ -304,17 +272,15 @@ func writeReceiptsInspect(stdout io.Writer, jsonOut bool, payload any, status st
 
 func runReceiptsTailCmd(args []string, stdout, stderr io.Writer) int {
 	cmd := flag.NewFlagSet("receipts tail", flag.ContinueOnError)
-
+	options := registerSurfaceInspectFlags(cmd, true)
 	var (
 		agentID string
-		server  string
 		since   string
 		jsonOut bool
 		limit   int
 	)
 
-	cmd.StringVar(&agentID, "agent", "", "Agent id to tail")
-	cmd.StringVar(&server, "server", "", "HELM server URL")
+	cmd.StringVar(&agentID, "agent", "", "Session id to tail: the session_id that the receipts are signed under")
 	cmd.StringVar(&since, "since", "", "Receipt cursor")
 	cmd.BoolVar(&jsonOut, "json", false, "Print receipt JSON (alias for --format=json)")
 	formatFlag := cliui.RegisterFormat(cmd, cliui.FormatText)
@@ -333,64 +299,58 @@ func runReceiptsTailCmd(args []string, stdout, stderr io.Writer) int {
 		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts tail", "unexpected argument: %s", cmd.Arg(0)), errFormat)
 	}
 	if strings.TrimSpace(agentID) == "" {
-		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts tail", "--agent is required"), errFormat)
-	}
-	if server == "" {
-		server = os.Getenv("HELM_URL")
-	}
-	if server == "" {
-		server = "http://127.0.0.1:7714"
+		return cliui.WriteErrorFormat(stderr, cliui.UsageErrorf("receipts tail", "--agent is required").
+			WithHint("pass the session_id of the calls; receipts list --json shows it for each receipt"), errFormat)
 	}
 
-	tailURL, err := buildReceiptsTailURL(server, agentID, since, limit)
-	if err != nil {
-		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitUsage, "receipts tail", "invalid server URL"), errFormat)
+	options.server = cmp.Or(options.server, defaultReceiptsServer())
+	req, client, err := options.newRequest(context.Background(), http.MethodGet, "/api/v1/receipts/tail", receiptsTailQuery(agentID, since, limit), nil, true)
+	if errors.Is(err, errSurfaceServerURL) {
+		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitUsage, "receipts tail", "cannot use --server"), errFormat)
 	}
-
-	client := &http.Client{Timeout: 0}
-	req, err := http.NewRequest(http.MethodGet, tailURL, nil)
 	if err != nil {
-		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitUsage, "receipts tail", "cannot create request"), errFormat)
+		return cliui.WriteErrorFormat(stderr, cliui.Failf("receipts tail", "%s", err), errFormat)
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	resp, err := client.Do(req)
+	// The stream stays open until the server or the user ends it.
+	client.httpClient.Timeout = 0
+	resp, err := client.httpClient.Do(req)
 	if err != nil {
-		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "receipts tail", "receipt stream unavailable"), errFormat)
+		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "receipts tail", "receipt stream unavailable").
+			WithHint("start the server with helm-ai-kernel serve, or name it with --server or HELM_URL"), errFormat)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return cliui.WriteErrorFormat(stderr, cliui.Failf("receipts tail", "receipt stream returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body))), errFormat)
+	if resp.StatusCode != http.StatusOK {
+		return cliui.WriteErrorFormat(stderr, cliui.Failf("receipts tail", "%s", surfaceStatusError(resp.StatusCode)), errFormat)
 	}
-
-	return streamReceipts(resp.Body, stdout, stderr, jsonOut, errFormat)
+	if !jsonOut {
+		// Name the session: an unknown one leaves the stream open and empty.
+		_, _ = fmt.Fprintf(stderr, "Waiting for receipts of session %q. Press Ctrl-C to stop.\n", agentID)
+	}
+	return streamReceipts(resp.Body, client.apiKey, stdout, stderr, jsonOut, errFormat)
 }
 
-func buildReceiptsTailURL(server, agentID, since string, limit int) (string, error) {
-	base, err := url.Parse(server)
-	if err != nil {
-		return "", err
-	}
-	base.Path = strings.TrimRight(base.Path, "/") + "/api/v1/receipts/tail"
-	query := base.Query()
-	query.Set("agent", agentID)
+func receiptsTailQuery(agentID, since string, limit int) url.Values {
+	query := url.Values{"agent": {agentID}}
 	if since != "" {
 		query.Set("since", since)
 	}
 	if limit > 0 {
-		query.Set("limit", fmt.Sprintf("%d", limit))
+		query.Set("limit", strconv.Itoa(limit))
 	}
-	base.RawQuery = query.Encode()
-	return base.String(), nil
+	return query
 }
 
-func streamReceipts(body io.Reader, stdout, stderr io.Writer, jsonOut bool, format cliui.Format) int {
+func streamReceipts(body io.Reader, adminKey string, stdout, stderr io.Writer, jsonOut bool, format cliui.Format) int {
 	scanner := bufio.NewScanner(body)
 	var data strings.Builder
 	for scanner.Scan() {
 		line := scanner.Text()
 		if line == "" {
 			if data.Len() > 0 {
+				if eventContainsCredential(data.String(), adminKey) {
+					return cliui.WriteErrorFormat(stderr, cliui.Failf("receipts tail", "API response contains credential material"), format)
+				}
 				printReceiptEvent(stdout, data.String(), jsonOut)
 				data.Reset()
 			}
@@ -407,6 +367,14 @@ func streamReceipts(body io.Reader, stdout, stderr io.Writer, jsonOut bool, form
 		return cliui.WriteErrorFormat(stderr, cliui.Wrapf(err, cliui.ExitFailure, "receipts tail", "receipt stream interrupted"), format)
 	}
 	return 0
+}
+
+// eventContainsCredential is the tail's form of the check that every other
+// response gets before it is printed: a server may reflect the key.
+func eventContainsCredential(raw, key string) bool {
+	var document any
+	return strings.Contains(raw, key) ||
+		json.Unmarshal([]byte(raw), &document) == nil && surfaceResponseContainsCredential(document, key)
 }
 
 func printReceiptEvent(stdout io.Writer, raw string, jsonOut bool) {
@@ -446,11 +414,13 @@ func printReceiptsUsage(stdout io.Writer) {
 	fmt.Fprintln(stdout, "Usage: helm-ai-kernel receipts status [--json|--format text|json]")
 	fmt.Fprintln(stdout, "       helm-ai-kernel receipts list [--server URL] [--limit N] [--json|--format text|json]")
 	fmt.Fprintln(stdout, "       helm-ai-kernel receipts show <id> [--server URL] [--file PATH] [--json|--format text|json]")
-	fmt.Fprintln(stdout, "       helm-ai-kernel receipts tail --agent <id> [--server URL] [--since CURSOR] [--limit N] [--json|--format text|json]")
+	fmt.Fprintln(stdout, "       helm-ai-kernel receipts tail --agent <session-id> [--server URL] [--since CURSOR] [--limit N] [--json|--format text|json]")
 	fmt.Fprintln(stdout, "       helm-ai-kernel receipts verify --receipt FILE --trusted-public-key-file KEY")
 	fmt.Fprintln(stdout, "       helm-ai-kernel receipts export --ndjson [--file PATH|--dir DIR|--server URL]")
 	fmt.Fprintln(stdout, "       helm-ai-kernel receipts export --evidence DIR --out DIR")
-	fmt.Fprintln(stdout, "status, list, and show are bounded HTTP inspect. tail streams SSE for one agent.")
+	fmt.Fprintln(stdout, "status, list, and show are bounded HTTP inspect. tail streams SSE for one session.")
+	fmt.Fprintln(stdout, "Each request to a server needs its admin key (HELM_ADMIN_API_KEY or --api-key-file) and")
+	fmt.Fprintln(stdout, "its scope (HELM_RUNTIME_TENANT_ID and HELM_RUNTIME_PRINCIPAL_ID, or --tenant and --principal).")
 	fmt.Fprintln(stdout, "verify aliases verify receipt. export --ndjson emits compact signed envelopes;")
 	fmt.Fprintln(stdout, "verify them with receipts verify --receipt FILE --trusted-public-key-file KEY.")
 	fmt.Fprintln(stdout, "export without --ndjson still aliases EvidencePack export.")

@@ -56,10 +56,8 @@ func utf16LE(text []byte) []byte {
 	return out
 }
 
-// TestForgedReceiptIsFoundWhereverThePackHoldsIt: the pack verifier looked for
-// receipts in one directory, by one spelling of the extension and in one
-// shape, and passed over the rest. A pack with one genuine receipt and a forged
-// one in any other place verified, and said nothing about the second file.
+// TestForgedReceiptIsFoundWhereverThePackHoldsIt: a forged receipt fails its
+// pack in every place and shape a pack can hold one.
 func TestForgedReceiptIsFoundWhereverThePackHoldsIt(t *testing.T) {
 	fx := newReceiptFilesFixture(t)
 	if report := verifyTeamPackFiles(t, map[string][]byte{"receipts/r1.json": fx.first}); !report.Verified {
@@ -93,6 +91,8 @@ func TestForgedReceiptIsFoundWhereverThePackHoldsIt(t *testing.T) {
 		"attestation, a value before it":                                     {"07_ATTESTATIONS/r9.json", append([]byte("{} "), fx.forged...)},
 		"attestation, no-break space before it":                              {"07_ATTESTATIONS/r9.json", append([]byte("\u00a0"), fx.forged...)},
 		"JSON lines, second line":                                            {"receipts/r9.jsonl", append(append(bytes.Clone(fx.first), '\n'), fx.forged...)},
+		"JSON lines, one line, only a signature":                             {"receipts/r9.jsonl", []byte(`{"verdict":"ALLOW","signature":"00"}` + "\n\n")},
+		"attestation, JSON lines, one line, only a signature":                {"07_ATTESTATIONS/r9.ndjson", []byte(`{"verdict":"ALLOW","signature":"00"}`)},
 		"attestation, JSON lines, second line":                               {"07_ATTESTATIONS/r9.ndjson", append(append(bytes.Clone(fx.first), '\n'), fx.forged...)},
 		"attestation, members in another case":                               {"07_ATTESTATIONS/r9.json", otherCase(fx.forged)},
 		"attestation, other case and a member twice":                         {"07_ATTESTATIONS/r9.json", []byte(`{"Signature":"00","a":1,"a":2}`)},
@@ -125,7 +125,7 @@ func TestForgedReceiptIsFoundWhereverThePackHoldsIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			report := verifyTeamPackFiles(t, map[string][]byte{"receipts/r1.json": fx.first, tc.file: tc.data})
 			check := packCheck(t, report, "embedded_signature_trust")
-			if report.Verified || check.Pass {
+			if report.Verified || check.Pass || report.SignatureValidCount >= report.SignatureTotalCount {
 				t.Fatalf("the pack verified with a forged receipt at %s: %s%s", tc.file, check.Detail, check.Reason)
 			}
 		})
@@ -227,9 +227,9 @@ func TestReceiptChecksReadEveryReceiptFile(t *testing.T) {
 	}
 }
 
-// TestSignatureCheckSkipsNoFileItCannotRead: a receipt or attestation the
-// signature check could not list or read was passed over in silence, and with
-// it any signature behind the name.
+// TestSignatureCheckSkipsNoFileItCannotRead: a receipt or attestation file that
+// the signature check cannot list or read fails it, and the reason names the
+// file.
 func TestSignatureCheckSkipsNoFileItCannotRead(t *testing.T) {
 	fx := newReceiptFilesFixture(t)
 	for name, tc := range map[string]struct {
@@ -263,7 +263,7 @@ func TestSignatureCheckSkipsNoFileItCannotRead(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pack, outside := outsideFixture(t)
 			tc.plant(t, pack, outside)
-			result := checkEmbeddedSignatureTrust(pack, VerifyOptions{}).normalized()
+			result := checkEmbeddedSignatureTrust(&checkRun{bundlePath: pack}).normalized()
 			if result.Status != CheckFailed || !strings.Contains(result.Reason, tc.named) {
 				t.Fatalf("status = %s (%s%s), want FAILED naming %s", result.Status, result.Detail, result.Reason, tc.named)
 			}
@@ -290,7 +290,7 @@ func TestSignedFilesPastTheLimitAreNotChecked(t *testing.T) {
 			"hold up to 1000001 JSON values, and the limit is 1000000"},
 		"blank lines in a .json file": {map[string]string{"receipts/a.json": "[" + strings.Repeat("\n", MaxSignedFileValues) + "]"}, ""},
 		"too many bytes": {map[string]string{"02_PROOFGRAPH/receipts/a.json": wide, "07_ATTESTATIONS/b.jsonl": wide},
-			"hold 33554436 bytes, and the limit is 33554432 (32 MiB)"},
+			"hold 33554436 bytes, and the limit is 33554432 (32 MiB); export a narrower session"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -316,9 +316,10 @@ func TestSignedFilesPastTheLimitAreNotChecked(t *testing.T) {
 					t.Errorf("%s: %s %q, want a refusal with %q", check.name, result.Status, result.Reason, tc.want)
 				}
 			}
-			// The seal check counts the signatures before the check table does.
-			if _, required := countEmbeddedSignatures(dir, VerifyOptions{}); (required == 1) != (tc.want != "") {
-				t.Errorf("countEmbeddedSignatures requires %d, want one thing not verified = %v", required, tc.want != "")
+			// Files that were not checked count as one signature not verified.
+			enrichReportMetadata(dir, run.report, run.signatures)
+			if total := run.report.SignatureTotalCount; (total == 1) != (tc.want != "") {
+				t.Errorf("the report counts %d signatures, want one not verified = %v", total, tc.want != "")
 			}
 			pack, err := packfs.Open(dir)
 			if err != nil {

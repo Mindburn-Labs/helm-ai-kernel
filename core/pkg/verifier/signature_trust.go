@@ -17,11 +17,12 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
 )
 
-func checkEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) CheckResult {
-	count, err := countEmbeddedSignatureTrust(bundlePath, opts)
+func checkEmbeddedSignatureTrust(run *checkRun) CheckResult {
+	count, err := countEmbeddedSignatureTrust(run.bundlePath, run.opts)
 	if err != nil {
 		return failed("embedded_signature_trust", fmt.Sprintf("cannot list the receipts and attestations of the pack: %v", err))
 	}
+	run.signatures = &count
 	valid, selfAttested, signatures := count.valid, count.selfAttested, count.signatures
 	var reasons []string
 	switch {
@@ -81,33 +82,22 @@ type embeddedSignatures struct {
 	unverified, tooDeep, unread []string
 }
 
-// countEmbeddedSignatures returns how many embedded signatures verified and how
-// many things in the pack required it, unread files included. A pack with more
-// signed files than SignedFilesSize allows counts as one thing not verified.
-func countEmbeddedSignatures(bundlePath string, opts VerifyOptions) (int, int) {
-	if signedFilesTooLarge(bundlePath) != nil {
-		return 0, 1
-	}
-	count, err := countEmbeddedSignatureTrust(bundlePath, opts)
-	if err != nil {
-		return 0, 1
-	}
-	return count.valid, count.signatures + len(count.tooDeep) + len(count.unread)
-}
-
 // countEmbeddedSignatureTrust checks the signature of every receipt in the
 // pack's receipt files (ReceiptFiles) and in the JSON files of its attestations
-// directory. A file is not skipped because it cannot be read: a check that says
-// nothing about it would pass a receipt no check looked at.
+// directory. A file it cannot read fails the check.
 func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (embeddedSignatures, error) {
 	var count embeddedSignatures
 	pack := openPack(bundlePath)
 	defer pack.close()
-	files, err := pack.signedFiles()
+	files, _, err := pack.receiptFiles()
+	if err != nil || pack.fs == nil {
+		return count, err
+	}
+	attestations, _, err := filesUnder(pack.fs, attestationDirs, isJSONFile)
 	if err != nil {
 		return count, err
 	}
-	for _, name := range files {
+	for _, name := range append(files, attestations...) {
 		data, err := pack.readFile(name)
 		if err != nil {
 			count.unread = append(count.unread, err.Error())
@@ -136,7 +126,7 @@ func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (embedde
 // addDocument counts the signature of one signed object, and the witness
 // signatures it has a configured key for.
 func (count *embeddedSignatures) addDocument(document map[string]any, opts VerifyOptions) {
-	signed := declares(document, "signature", "signature_version")
+	signed := DeclaresOwnSignature(document)
 	if receiptverify.ValidateReceiptDocument(document) != nil {
 		// The witness signatures are not looked at: the document already counts
 		// as one that did not verify.

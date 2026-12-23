@@ -450,11 +450,13 @@ func loadHELMReceipts(bundleRoot string) ([]contracts.Receipt, error) {
 		if err := errors.Join(json.Unmarshal(data, &receipt), json.Unmarshal(data, &bundle)); err != nil {
 			return nil, fmt.Errorf("receipt %s is refused: %w", name, err)
 		}
-		if bundle.Receipts != nil || receipt.ReceiptID == "" && verifier.HoldsReceipt(data) {
+		switch {
+		case bundle.Receipts != nil:
 			return nil, fmt.Errorf("receipt %s is refused: it holds a receipt inside another object, and a pack keeps one receipt in a file", name)
-		}
-		if receipt.ReceiptID != "" {
+		case receipt.ReceiptID != "":
 			receipts = append(receipts, receipt)
+		case verifier.HoldsReceipt(data):
+			return nil, fmt.Errorf("receipt %s is refused: it has no receipt_id of its own", name)
 		}
 	}
 	return receipts, nil

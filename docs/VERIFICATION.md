@@ -278,10 +278,9 @@ Whether missing evidence is `FAILED` or `NOT_RUN` follows from what requires it:
     values together. The four checks named above,
     `--require-tee`, `evidence correlate-host` and
     `POST /api/v1/evidence/verify` refuse a pack with more without parsing those
-    files, and name the limit and the size they measured. 10,000 receipts of 1 KB
-    are about 10 MB. JSON values are counted by `{`, `[` and commas, and by
-    lines in a `.jsonl` or `.ndjson` file, so text with many of those counts as
-    more values than it has.
+    files, and name the limit and the size they measured. JSON values are counted
+    by `{`, `[` and commas, and by lines in a `.jsonl` or `.ndjson` file, so text
+    with many of those counts as more values than it has.
   - The chain checks need one receipt in each file, and fail a pack that keeps
     a bundle or an array among its receipts. A receipt stored in both receipts
     directories counts twice, and a chain stored in both is a forked chain.

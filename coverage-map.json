@@ -7446,7 +7446,7 @@
           ]
         },
         {
-          "file": "core/pkg/verifier/signature_trust.go",
+          "file": "core/pkg/verifier/verifier.go",
           "tests": [
             "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
           ]
@@ -7483,7 +7483,7 @@
           ]
         },
         {
-          "file": "core/cmd/helm-ai-kernel/contract_evidence_verify.go",
+          "file": "core/pkg/verifier/receipt_files.go",
           "tests": [
             "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
           ]

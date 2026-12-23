@@ -209,9 +209,13 @@ func TestDeeplyNestedReceiptIsNotSkippedBySignatureTrust(t *testing.T) {
 		{"a deep array beside a forged receipt", map[string][]byte{"r1.json": forged}, map[string][]byte{"deep.json": deepArray},
 			"1/1 embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone; not verified in receipts/r1.json; " + refusedUnread + "07_ATTESTATIONS/deep.json"},
 	} {
-		check := packCheck(t, verifyTeamPackWith(t, tc.receipts, tc.attestations), "embedded_signature_trust")
+		report := verifyTeamPackWith(t, tc.receipts, tc.attestations)
+		check := packCheck(t, report, "embedded_signature_trust")
 		if check.Pass || check.Reason != tc.reason {
 			t.Errorf("%s: embedded_signature_trust must fail with %q, got %+v", tc.name, tc.reason, check)
+		}
+		if report.SignatureValidCount >= report.SignatureTotalCount {
+			t.Errorf("%s: the report counts %d of %d signatures as valid", tc.name, report.SignatureValidCount, report.SignatureTotalCount)
 		}
 	}
 }

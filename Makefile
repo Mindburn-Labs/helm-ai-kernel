@@ -7,7 +7,9 @@
 # check that GITHUB_REF_NAME equals v$(VERSION) before any publish step.
 VERSION ?= $(shell cat VERSION 2>/dev/null || echo 0.0.0-dev)
 PREPARE_VERSION := $(if $(filter command line,$(origin VERSION)),$(VERSION),$(RELEASE_VERSION))
-GIT_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
+# A fixed length: the default depends on the number of objects in the checkout,
+# and the stamp is part of the reproducible binaries.
+GIT_COMMIT := $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 BUILD_TIME := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(GIT_COMMIT) -X main.buildTime=$(BUILD_TIME)
 QUALITY := python3 scripts/ci/quality.py

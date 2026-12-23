@@ -202,7 +202,7 @@ attestation metadata before the release is documented as complete.
 | Problem | Check |
 | --- | --- |
 | Signature verification fails | Confirm the release actually includes `*.cosign.bundle` files, then check the expected workflow identity and Rekor entry documented in `SECURITY.md`. |
-| Reproducible build hashes differ | Confirm `SOURCE_DATE_EPOCH`, `-trimpath`, and build-id settings match the release workflow. |
+| Reproducible build hashes differ | Confirm `SOURCE_DATE_EPOCH`, `-trimpath`, and build-id settings match the release workflow. For v0.14.0 and earlier, also pass the commit as the released `helm-ai-kernel version` prints it, for example `make release-binaries-reproducible GIT_COMMIT=e78ab94`. |
 | VEX status is unclear | Inspect `release/vex/policies.yaml`; only rely on a release VEX file when it is attached to the GitHub release. |
 | Kubernetes Helm validation runs the HELM AI Kernel CLI | Set `KUBE_HELM_CMD` to a Kubernetes Helm v3 binary or run `make helm-chart-smoke`, which uses a pinned containerized Helm runner when needed. |
 | A security issue needs disclosure | Use `security@mindburn.org`; do not open a public issue. |

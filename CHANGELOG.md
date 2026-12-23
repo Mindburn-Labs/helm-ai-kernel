@@ -59,25 +59,32 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `POST /api/v1/evidence/verify` refuse a larger pack, and name the limit and the
   size they measured. No option raises the limit. An evidence export holds at
   most 10,000 receipts; at 1 KB each they are about 10 MB.
-- The local agent hook now decides commands that delete hosted data, as it does
-  `aws s3 rm` and `terraform destroy`: `gh repo delete` and the other `gh`
-  delete commands, `gh api -X DELETE`, AWS `delete-*` and `terminate-*`
-  operations, `aws sqs purge-queue`, `docker compose down -v`,
-  `docker volume rm` and `docker system prune --volumes`, also through
-  `docker-compose`, `podman` and `podman-compose`. For `podman` it also decides
-  `podman rm -f`, `podman rm` with a computed argument, `podman system reset`,
-  `podman machine rm` and `reset`, and `podman kube down --force`.
-  Before, they ran without a decision or a receipt. Under the default profile
-  they are denied; a profile that grants `shell.operate` allows them and keeps
-  the receipt. Reads, help and dry runs of the same tools still pass, except
-  where a word computed at run time may be the subcommand or an option, as in
-  `gh api $URL` or `docker compose $FILES up`. See
-  `docs/reference/workstation-governance.md`.
+- The agent hook now decides on commands that delete hosted data: `gh repo
+  delete` and the other `gh` delete commands, `gh api -X DELETE`, AWS `delete-*`
+  and `terminate-*` operations, `aws sqs purge-queue`, `docker compose down -v`,
+  `docker volume rm`, `docker system prune --volumes`, and the same commands of
+  `docker-compose`, `podman` and `podman-compose`. The default profile denies
+  them. A profile that grants `shell.operate` allows them and keeps the receipt.
+- The same rule covers a command of these tools whose subcommand or option is
+  computed at run time, such as `gh api $URL` or `docker compose $FILES up`.
+  Reads, help and dry runs pass. See `docs/reference/workstation-governance.md`.
+- The conformance checklist requires two more checks.
+  `delegation.narrowing_only` was optional; it now names the managed policy tests
+  and is required. `delegation.session_tools` is new: a delegate cannot use a
+  tool that its session was not granted.
 
 ### Fixed
 
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
   `terraform`, `git` and `kubectl`.
+- The conformance guide's command for the gate tests works. It asked for the
+  `conformance` build tag, and `core/pkg/governance` did not compile with it.
+
+### Removed
+
+- The `conformance` build tag and the Go code behind it, which no program, script
+  or test run used: `governance.LocalKMS`, `identity.SCIMServer` and
+  `identity.ConditionalAccessEngine`. A default build exports none of them.
 
 ## [0.14.0]
 

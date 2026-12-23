@@ -975,7 +975,7 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
 
         # Reproducibility: both reproducible builds compare the verifier too.
         reproducibility = self.job("reproducibility-check")
-        self.assertIn("cp -r bin/helm-ai-kernel-* bin/receipt_verify-* bin/SHA256SUMS.txt /tmp/build1/", reproducibility)
+        self.assertIn("cp -R bin/helm-ai-kernel-* bin/receipt_verify-* bin/SHA256SUMS.txt /tmp/build1/", reproducibility)
         self.assertIn(
             "shasum -a 256 /tmp/build1/helm-* /tmp/build1/receipt_verify-* | sed 's#  .*/#  #' > /tmp/build1.sha256",
             reproducibility,
@@ -1020,6 +1020,40 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
             sorted(surface["required_assets"]),
             sorted([*assets, *(f"{name}.cosign.bundle" for name in assets)]),
         )
+
+    def test_release_builds_start_from_an_empty_build_cache(self) -> None:
+        # A restored cache could put foreign object code into signed binaries,
+        # and a second build that reuses the first one's cache compiles nothing.
+        # The rule covers each job that can write or sign, now and later.
+        names = re.findall(r"^  ([a-z0-9-]+):$", self.workflow[self.workflow.index("\njobs:\n"):], re.MULTILINE)
+        guarded = [name for name in names if re.search(r"^      [a-z-]+: write$", self.job(name), re.MULTILINE)]
+        for name in ("binaries", "go-sdk-tag"):
+            self.assertIn(name, guarded)
+        for name in [*guarded, "reproducibility-check"]:
+            with self.subTest(job=name):
+                job = self.job(name)
+                self.assertEqual(job.count("uses: actions/setup-go@"), job.count("          cache: false\n"))
+                self.assertNotIn("uses: actions/cache", job)
+        builds = re.findall(r"^\s*(.*)make release-binaries-reproducible$", self.job("reproducibility-check"), re.MULTILINE)
+        self.assertEqual(builds, ['GOCACHE="$(mktemp -d)" '] * 2)
+
+    def test_binaries_carry_a_commit_stamp_of_fixed_length(self) -> None:
+        # Git shortens a hash to a length that depends on the checkout, so a
+        # rebuild of the same commit in a fuller clone had other bytes.
+        stamps = set()
+        for length in ("7", "40"):
+            result = subprocess.run(
+                ["make", "-s", "-f", "-", "print-commit"],
+                cwd=ROOT,
+                input="include Makefile\nprint-commit:\n\t@echo $(GIT_COMMIT)\n",
+                env={**os.environ, "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.abbrev", "GIT_CONFIG_VALUE_0": length},
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            stamps.add(result.stdout.strip())
+        self.assertEqual(len(stamps), 1, stamps)
+        self.assertRegex(stamps.pop(), r"^[0-9a-f]{12}$")
 
     def test_reproducibility_hash_lists_compare_contents(self) -> None:
         """The hash lists keep each hash, so two builds that differ fail the diff.

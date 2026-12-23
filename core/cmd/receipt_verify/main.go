@@ -44,11 +44,11 @@
 // session_id names a gateway chain has no binding; use it for gateway
 // exports. The JSON verdict counts gateway_receipts and bindings_checked.
 //
-// Member names are matched exactly. A file in which a receipt, bundle, permit
-// or binding member is spelled in another letter case, or in which two members
-// of one object differ only in letter case, does not parse: a reader that
-// matches names exactly (jq, JavaScript) would take other values from it than
-// this verifier.
+// Member names are matched exactly. A file in which a receipt, bundle or permit
+// member is spelled in another letter case does not parse, and a binding
+// document with one of its own members spelled so fails the binding check: a
+// reader that matches names exactly (jq, JavaScript) would take other values
+// from it than this verifier.
 //
 // A receipt with no signature_version is a legacy v4 receipt. Its signature
 // covers eight colon-joined fields with no escaping, not verdict, tool_name or
@@ -122,9 +122,11 @@ func run(args []string, stdout, stderr *os.File) int {
 			"Usage:\n  receipt_verify --receipt <file> --key <hex>\n\n"+
 			"No network access is performed. Supply the signing key out of band;\n"+
 			"a key that arrives with the receipt is not a trust root.\n\n"+
-			"Member names are matched exactly: a file with a member spelled in another\n"+
-			"letter case does not parse. A receipt with no signature_version is a legacy\n"+
-			"receipt and is not checked unless --allow-legacy-v4 is given.\n\n"+
+			"Member names are matched exactly: a file with a receipt, bundle or permit\n"+
+			"member spelled in another letter case does not parse, and a binding document\n"+
+			"with one of its own members spelled so fails the binding check.\n\n"+
+			"A receipt with no signature_version is a legacy receipt and is not checked\n"+
+			"unless --allow-legacy-v4 is given.\n\n"+
 			"Exit codes: 0 verified, 1 verification failed, 2 no verdict reported.\n\nFlags:\n")
 		fs.PrintDefaults()
 	}

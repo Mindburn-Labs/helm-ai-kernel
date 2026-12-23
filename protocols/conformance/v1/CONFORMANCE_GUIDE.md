@@ -57,7 +57,7 @@ Beyond `vectors`, the file carries the fixture sets required by §8.1:
 Unit-level gate tests:
 
 ```bash
-cd core && go test ./pkg/conform/... -tags conformance
+cd core && go test ./pkg/conform/...
 ```
 
 The gate runner is the `conform` subcommand of the kernel binary. Build it

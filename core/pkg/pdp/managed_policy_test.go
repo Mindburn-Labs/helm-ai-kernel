@@ -79,6 +79,18 @@ func TestManagedPolicyPDPFailClosedPrecedence(t *testing.T) {
 	}
 }
 
+// A decision whose hash cannot be computed is not bound to its policy, so an
+// allow becomes a denial.
+func TestManagedPolicyPDPDeniesWhenTheDecisionCannotBeHashed(t *testing.T) {
+	p, err := NewManagedPolicyPDP(managedTestBundle(t, nil), []string{managedTestSourceHash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withFailingDecisionHasher(t)
+	resp, err := p.Evaluate(context.Background(), &DecisionRequest{Action: "READ", Context: map[string]any{"effect_class": "E0"}})
+	assertHashFailureDeny(t, resp, err)
+}
+
 // When the transport bound the kernel catalog's class over a lower or
 // non-class declaration, the declaration stays visible to rules that restrict
 // and invisible to rules that allow: it can add a restriction, never lift one.

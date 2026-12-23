@@ -43,6 +43,10 @@ type cliSpec struct {
 	words    map[string]string // whole tokens that are options (wget -nv)
 	// equals accepts --name=value; negatable accepts --no-name for a flag.
 	equals, negatable bool
+	// pflag reads a cluster of short letters as Go command lines do: -v=false
+	// gives a switch its value. It also reads on after a letter the table does
+	// not know, so that letter hides no other.
+	pflag bool
 	// operandsEnd, when positive, is the operand at which option parsing
 	// stops: 1 for a client that reads no option after its first operand, 2
 	// for ssh, which keeps reading options after the host and stops at the
@@ -56,6 +60,8 @@ type cliVisitor struct {
 	// invalid reports a token that cannot be placed: an unknown option or an
 	// option whose value is missing.
 	invalid func(reason string)
+	// token, when set, is called with each option or operand before it is read.
+	token func(token string)
 }
 
 func walkCLI(spec cliSpec, tokens []string, visit cliVisitor) {
@@ -63,6 +69,9 @@ func walkCLI(spec cliSpec, tokens []string, visit cliVisitor) {
 	operands := 0
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
+		if visit.token != nil {
+			visit.token(token)
+		}
 		if operandsOnly || token == "" || token == "-" || !strings.HasPrefix(token, "-") {
 			visit.operand(token)
 			operands++
@@ -118,10 +127,17 @@ func walkCLI(spec cliSpec, tokens []string, visit cliVisitor) {
 			name, ok := spec.short[cluster[j]]
 			if !ok {
 				visit.invalid("option -" + cluster[j:j+1] + " is not recognized")
+				if spec.pflag {
+					continue
+				}
 				break
 			}
 			role, takesValue := spec.value[name]
 			if !takesValue {
+				if value, given := strings.CutPrefix(cluster[j+1:], "="); spec.pflag && given {
+					visit.option(name, spec.flag[name], value)
+					break
+				}
 				visit.option(name, spec.flag[name], "")
 				continue
 			}

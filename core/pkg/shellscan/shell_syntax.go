@@ -67,6 +67,15 @@ func (c *collector) classifyString(src, via string, depth int) {
 			}
 		case *syntax.FuncDecl:
 			c.hasIndirection = true
+		case *syntax.DeclClause:
+			if n.Variant.Value == "export" || n.Variant.Value == "readonly" {
+				break // these cannot create a name reference
+			}
+			for _, arg := range n.Args {
+				if arg.Name == nil && arg.Value != nil { // an option
+					c.recordNameReference([]wordTok{resolveWord(arg.Value)})
+				}
+			}
 		case *syntax.Redirect:
 			c.markLiteralWord(n.Hdoc)
 			c.classifyRedirect(n)
@@ -539,6 +548,12 @@ type wordTok struct {
 	// glob is true when an unquoted part holds a pathname-expansion pattern,
 	// so the word names whatever files match at run time.
 	glob bool
+	// known is how much of a dynamic word's text comes before its first
+	// computed part.
+	known int
+	// single is true when the word is one argument whatever its computed parts
+	// hold: each is quoted, and none is a list such as "$@".
+	single bool
 }
 
 // hasGlobPattern reports whether an unquoted literal holds an unescaped "*",
@@ -650,7 +665,12 @@ func resolveCommandWord(w *syntax.Word) wordTok {
 
 func resolveWord(w *syntax.Word) wordTok {
 	var b strings.Builder
-	dynamic, glob := false, false
+	dynamic, glob, known, single := false, false, 0, true
+	computed := func() {
+		if !dynamic {
+			dynamic, known = true, b.Len()
+		}
+	}
 	for _, part := range w.Parts {
 		switch p := part.(type) {
 		case *syntax.Lit:
@@ -658,25 +678,47 @@ func resolveWord(w *syntax.Word) wordTok {
 			b.WriteString(unescapeLit(p.Value))
 		case *syntax.SglQuoted:
 			if p.Dollar {
+				computed()
 				b.WriteString(decodeANSIC(p.Value))
-				dynamic = true
 				continue
 			}
 			b.WriteString(p.Value)
 		case *syntax.DblQuoted:
 			// $"..." is locale-translated at run time.
-			dynamic = dynamic || p.Dollar
+			if p.Dollar {
+				computed()
+			}
 			for _, inner := range p.Parts {
 				if lit, ok := inner.(*syntax.Lit); ok {
 					b.WriteString(unescapeDoubleQuoted(lit.Value))
 				} else {
-					dynamic = true
+					computed()
+					single = single && !mayBeList(inner)
 				}
 			}
 		default:
 			// ParamExp, CmdSubst, ArithmExp, ProcSubst, ExtGlob, ...
-			dynamic = true
+			computed()
+			single = false
 		}
 	}
-	return wordTok{text: b.String(), dynamic: dynamic, glob: glob}
+	text := b.String()
+	// zsh reads "$list[@]" as a list; the parser sees a name and literal text.
+	single = single && !glob && !strings.Contains(text, "[")
+	return wordTok{text: text, dynamic: dynamic, glob: glob, known: known, single: single}
+}
+
+// mayBeList reports whether an expansion inside double quotes can still give
+// several words: "$@", "${list[@]}", "${!name}" and the zsh forms that split.
+func mayBeList(part syntax.WordPart) bool {
+	list := false
+	syntax.Walk(part, func(node syntax.Node) bool {
+		if p, ok := node.(*syntax.ParamExp); ok {
+			list = list || p.Param == nil || p.Param.Value == "@" || p.Index != nil || p.Excl ||
+				p.Flags != nil || p.NestedParam != nil || p.Split != 0
+		}
+		_, command := node.(*syntax.CmdSubst) // its quoted output is one word
+		return !command
+	})
+	return list
 }

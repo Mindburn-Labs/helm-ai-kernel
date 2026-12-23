@@ -268,6 +268,37 @@ statically, it also routes to a decision rather than silently allowing it.
 This remains a selected-effect guardrail, not a complete OS sandbox or a claim
 to recognize every destructive tool, alias, or `eval` payload.
 
+Deletes of data that is not on this machine's file system are decided the same
+way:
+
+| Tool | Decided |
+| --- | --- |
+| `gh` | the delete commands of `repo` (also its `deploy-key` and `autolink`), `release`, `issue` (also its `artifact`), `label`, `gist`, `secret`, `variable`, `cache`, `run`, `codespace`, `project`, `event subscription`, `ssh-key` and `gpg-key`, and `gh api` with method `DELETE` |
+| `aws` | `delete-*`, `batch-delete-*` and `terminate-*` operations of any service, `kms schedule-key-deletion`, `sqs purge-queue`, `s3 rm` and `s3 rb` |
+| `docker`, `podman` | `compose down --volumes` (also `docker-compose` and `podman-compose`), `volume rm`, `volume prune` and `system prune --volumes` |
+| `podman` | `rm --force`, as for `docker`, `system reset`, `machine rm`, `machine reset` and `kube down --force` |
+
+An option the guard does not know never hides one of these: the reading of the
+command line that deletes is chosen. A word computed at run time is decided
+where it can hold the subcommand or an option, so `gh api $URL`,
+`gh api "$@"`, `podman rm "$NAME"` and `docker compose down "$SERVICE"` are, and
+`gh api "repos/$REPO/pulls"` and `docker compose -f "$FILE" up` are not. Nor is
+`gh api "$URL"`: a quoted word that is the only argument has to be the endpoint.
+
+Help and dry runs of these commands (`docker compose --dry-run`,
+`aws ec2 ... --dry-run`, `aws ... --generate-cli-skeleton`) pass;
+`aws s3 rm --dryrun` is decided. AWS operations that acknowledge a queue
+message, remove tags or a log retention limit, or close a session pass.
+
+Not decided: a GraphQL mutation sent with `gh api graphql`, an API call with
+another method, `gh repo archive`, `aws s3 sync --delete` and `aws s3 mv`,
+other AWS operations that lose data (`deregister-image`, `close-account`), the
+anonymous volumes `docker rm -v` removes, `podman pod rm`,
+`podman play kube --down --force` and `podman kube play --down --force`, the
+programs `nerdctl` and `podman-remote`, a command started by a program the guard
+does not know (`aws-vault exec`, `op run`, `parallel`), and a variable that the
+shell splits into further options.
+
 A credential path (`.env`, a private key, `.ssh/`, cloud and registry
 credential files) given to any command is a secret read, whatever the command:
 an encoder, a pager, an editor, an archiver, an interpreter given the path, or

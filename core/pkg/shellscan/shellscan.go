@@ -331,6 +331,9 @@ func newCollector(cwd string, opts []Option) *collector {
 }
 
 func (c *collector) result() Result {
+	if c.quotedEndpoint && c.nameReference {
+		c.decide(ghComputedArgument)
+	}
 	effectFacts, factCrossesIndirection := classifyEffectFacts(c.commands, c.facts, c.env)
 	if len(effectFacts) > 0 && (c.hasIndirection || factCrossesIndirection) {
 		// Parsed syntax can identify a potential effect, but it cannot prove
@@ -723,6 +726,11 @@ type collector struct {
 	// where a network client connects.
 	facts []EffectFact
 	env   []envOverride
+
+	// quotedEndpoint is set when "gh api" passed because its only computed
+	// argument is quoted, and nameReference when a name may stand for a list,
+	// quoted or not. Together they need a decision, in whatever order.
+	quotedEndpoint, nameReference bool
 }
 
 func (c *collector) decide(reason string) {
@@ -981,13 +989,30 @@ var dockerValueFlags = map[string]bool{
 var awsValueFlags = map[string]bool{
 	"--profile": true, "--region": true, "--output": true, "--endpoint-url": true,
 	"--ca-bundle": true, "--cli-read-timeout": true, "--cli-connect-timeout": true,
-	"--color": true, "--query": true,
+	"--color": true, "--query": true, "--cli-binary-format": true, "--cli-error-format": true,
 }
 
 var awsBoolFlags = map[string]bool{
 	"--debug": true, "--no-verify-ssl": true, "--no-paginate": true,
 	"--no-sign-request": true, "--no-cli-pager": true, "--cli-auto-prompt": true,
 	"--no-cli-auto-prompt": true,
+}
+
+// awsSpec reads the words after an AWS service: the operation, the global
+// options, and the ones that keep the CLI from calling AWS.
+var awsSpec = cliSpec{
+	value:    longOptions(awsValueFlags),
+	optional: withRoles(names("dry-run help"), longOptions(awsBoolFlags)),
+	words:    map[string]string{"--generate-cli-skeleton": "dry-run"},
+	equals:   true,
+}
+
+func longOptions(flags map[string]bool) map[string]optRole {
+	options := map[string]optRole{}
+	for flag := range flags {
+		options[strings.TrimPrefix(flag, "--")] = rolePlain
+	}
+	return options
 }
 
 // legacyNeedleHit reproduces the pre-AST substring classification verbatim.

@@ -19,6 +19,23 @@ func TestDemoEmployeeRefund(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	registerDemoRoutes(mux, &Services{ReceiptSigner: signer})
+	t.Run("reject symlink", func(t *testing.T) {
+		dir := t.TempDir()
+		target, link := filepath.Join(dir, "target"), filepath.Join(dir, "limit")
+		if err := os.WriteFile(target, []byte("100"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symlinks unavailable: %v", err)
+		}
+		t.Setenv("HELM_SAMPLE_REFUND_LIMIT", link)
+		body := `{"action_id":"employee_refund","args":{"amount_cents":1}}`
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/demo/run", strings.NewReader(body)))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("got status %d, want 400", rec.Code)
+		}
+	})
 	for _, tc := range []struct {
 		name, limit, amount, verdict string
 	}{

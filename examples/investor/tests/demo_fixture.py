@@ -1,4 +1,5 @@
 """Start the sample app and optional local kernel on disposable loopback ports."""
+# quantum_posture: The virtual authenticator uses classical ES256 for test credentials only.
 from contextlib import closing, contextmanager, ExitStack
 from hashlib import sha256
 import json

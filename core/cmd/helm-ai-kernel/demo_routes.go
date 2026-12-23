@@ -188,7 +188,7 @@ func registerDemoRoutes(mux routeMux, svc *Services) {
 		action, ok := demoActions[req.ActionID]
 		snapshot := demoPolicySnapshot()
 		if file := os.Getenv("HELM_SAMPLE_REFUND_LIMIT"); req.ActionID == "employee_refund" && file != "" {
-			data, err := os.ReadFile(file)
+			data, err := readRegularFile(file, "sample refund limit")
 			limit, parseErr := strconv.Atoi(strings.TrimSpace(string(data)))
 			amount, valid := req.Args["amount_cents"].(float64)
 			if err != nil || parseErr != nil || limit < 0 || limit > 10000000 || !valid || amount < 1 || amount > 10000000 || amount != float64(int(amount)) {

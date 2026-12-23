@@ -483,18 +483,23 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 	}
 	defer func() { _ = pack.Close() }()
 	files, _, err := verifier.ReceiptFiles(pack)
-
-	var results []verifier.CheckResult
 	if err != nil {
-		results = append(results, verifier.CheckResult{
+		return []verifier.CheckResult{{
 			Name:   "tee:read_receipt",
 			Pass:   false,
 			Reason: fmt.Sprintf("cannot read receipts: %v", err),
-		})
+		}}
 	}
-	receiptsSeen := 0
-	receiptsWithTEE := 0
-	receiptsWrongPlatform := 0
+
+	if len(files) == 0 {
+		return []verifier.CheckResult{{
+			Name:   "tee:require",
+			Pass:   false,
+			Reason: fmt.Sprintf("no receipts found in %s; --require-tee=%s needs at least one TEE-attested receipt", bundleRoot, platform),
+		}}
+	}
+
+	var results []verifier.CheckResult
 
 	for _, name := range files {
 		data, err := pack.ReadFile(name)
@@ -507,7 +512,6 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 			continue
 		}
 		var doc map[string]any
-		receiptsSeen++
 		if err := json.Unmarshal(data, &doc); err != nil {
 			results = append(results, verifier.CheckResult{
 				Name:   "tee:read_receipt",
@@ -526,11 +530,9 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 			})
 			continue
 		}
-		receiptsWithTEE++
 
 		gotPlatform, _ := att["platform"].(string)
 		if platform != "any" && !strings.EqualFold(gotPlatform, platform) {
-			receiptsWrongPlatform++
 			results = append(results, verifier.CheckResult{
 				Name:   "tee:platform_match",
 				Pass:   false,
@@ -543,14 +545,6 @@ func checkTEEAttestations(bundleRoot string, platform string) []verifier.CheckRe
 			Name:   "tee:receipt_attested",
 			Pass:   true,
 			Detail: fmt.Sprintf("%s carries tee_attestation platform=%s", name, gotPlatform),
-		})
-	}
-
-	if receiptsSeen == 0 {
-		results = append(results, verifier.CheckResult{
-			Name:   "tee:require",
-			Pass:   false,
-			Reason: fmt.Sprintf("no receipts found in %s; --require-tee=%s needs at least one TEE-attested receipt", bundleRoot, platform),
 		})
 	}
 

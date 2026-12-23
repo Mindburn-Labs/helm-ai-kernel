@@ -152,7 +152,7 @@ func readEvidenceVerificationInput(r *http.Request) ([]byte, *evidenceBundle, []
 	}
 	var receipts []*contracts.Receipt
 	for name, data := range parsed.Files {
-		if !parsed.isReceiptFile(name) {
+		if !verifier.IsReceiptFile(name, data) {
 			continue
 		}
 		receipt, err := receiptverify.ParseReceipt(data, receiptverify.AnySignatureProfile)
@@ -473,6 +473,13 @@ func receiptRequiresEvidenceArtifact(receipt *contracts.Receipt) bool {
 // bundle, which verifier.SignedObjects finds for `helm-ai-kernel verify` too,
 // so the two do not disagree about what a file holds.
 func checkEvidenceReceiptSignatures(result *evidenceVerification, bundle *evidenceBundle, receipts []*contracts.Receipt, svc *Services) {
+	embedded, unread := embeddedEvidenceReceipts(bundle)
+	if len(embedded) > maxEmbeddedEvidenceReceipts {
+		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictFailed,
+			"the bundle holds too many signed objects to check, so no signature was checked",
+			fmt.Sprintf("the bundle holds %d signed objects inside other objects or as attestations, and the limit is %d", len(embedded), maxEmbeddedEvidenceReceipts))
+		return
+	}
 	var failed, unverifiable []string
 	check := func(label string, receipt *contracts.Receipt) {
 		if strings.TrimSpace(receipt.Signature) == "" {
@@ -493,17 +500,10 @@ func checkEvidenceReceiptSignatures(result *evidenceVerification, bundle *eviden
 	for _, receipt := range receipts {
 		check(receipt.ReceiptID, receipt)
 	}
-	embedded, unread := embeddedEvidenceReceipts(bundle)
 	failed = append(failed, unread...)
 	total := len(receipts) + len(unread)
-	if len(embedded) > maxEmbeddedEvidenceReceipts {
-		total += len(embedded)
-		failed = append(failed, fmt.Sprintf("the bundle holds %d signed objects inside other objects or as attestations, more than the %d this route checks; none of them was checked",
-			len(embedded), maxEmbeddedEvidenceReceipts))
-		embedded = nil
-	}
 	for _, object := range embedded {
-		if !declaresOwnSignature(object.document) {
+		if !verifier.DeclaresOwnSignature(object.document) {
 			// Only witnesses signed it, and this route has no witness keys. Its
 			// members follow the rules `verify` applies to it all the same.
 			if err := receiptverify.ValidateReceiptDocument(object.document); err != nil {
@@ -554,20 +554,6 @@ func firstEvidenceErrors(errs []string) []string {
 		fmt.Sprintf("%d more receipts are not listed", len(errs)-maxListedEvidenceErrors))
 }
 
-// isReceiptFile is verifier.IsReceiptFile for a file of the bundle. It keeps the
-// answer, because finding it can take decoding the whole file.
-func (b *evidenceBundle) isReceiptFile(name string) bool {
-	is, known := b.receiptFiles[name]
-	if !known {
-		is = verifier.IsReceiptFile(name, b.Files[name])
-		if b.receiptFiles == nil {
-			b.receiptFiles = map[string]bool{}
-		}
-		b.receiptFiles[name] = is
-	}
-	return is
-}
-
 // embeddedEvidenceReceipt is a signed object that is not a receipt file of its
 // own, with the file it is in.
 type embeddedEvidenceReceipt struct {
@@ -580,7 +566,7 @@ type embeddedEvidenceReceipt struct {
 // read.
 func embeddedEvidenceReceipts(bundle *evidenceBundle) (found []embeddedEvidenceReceipt, unread []string) {
 	for name, data := range bundle.Files {
-		isReceipt := bundle.isReceiptFile(name)
+		isReceipt := verifier.IsReceiptFile(name, data)
 		if !isReceipt && !verifier.IsAttestationFile(name) {
 			continue
 		}
@@ -602,18 +588,6 @@ func embeddedEvidenceReceipts(bundle *evidenceBundle) (found []embeddedEvidenceR
 		}
 	}
 	return found, unread
-}
-
-// declaresOwnSignature reports whether an object has a signature or a
-// signature_version, in any letter case and with any value: an empty signature
-// is one that does not verify.
-func declaresOwnSignature(document map[string]any) bool {
-	for name := range document {
-		if strings.EqualFold(name, "signature") || strings.EqualFold(name, "signature_version") {
-			return true
-		}
-	}
-	return false
 }
 
 // receiptOfDocument parses an object verifier.SignedObjects found as the parser

@@ -162,11 +162,14 @@ type checkRun struct {
 
 	measured        bool
 	signedFilesSize error
+
+	// signatures is nil when embedded_signature_trust did not read the files,
+	// which counts as one signature that is not verified.
+	signatures *embeddedSignatures
 }
 
 // checkSignedFiles runs a check that reads the receipt files of the pack, and
 // fails it without reading them when there is more than SignedFilesSize allows.
-// The files are measured once for all these checks.
 func checkSignedFiles(name string, check func(*checkRun) CheckResult) func(*checkRun) []CheckResult {
 	return func(run *checkRun) []CheckResult {
 		if !run.measured {
@@ -225,7 +228,7 @@ var checkRegistry = []registeredCheck{
 	{"replay_determinism", func(run *checkRun) []CheckResult { return []CheckResult{checkReplayDeterminism(run.bundlePath)} }},
 	{"host_evidence", func(run *checkRun) []CheckResult { return checkHostEvidence(run.bundlePath, run.opts) }},
 	{"embedded_signature_trust", checkSignedFiles("embedded_signature_trust", func(run *checkRun) CheckResult {
-		result := checkEmbeddedSignatureTrust(run.bundlePath, run.opts).normalized()
+		result := checkEmbeddedSignatureTrust(run).normalized()
 		// With no trust root for the seal, nothing vouches for the keys these
 		// signatures would be checked against either. That is unproven, not
 		// tampered, so it must not turn an UNVERIFIABLE pack into a FAILED one.
@@ -287,7 +290,7 @@ func VerifyBundleWithOptions(bundlePath string, opts VerifyOptions) (*VerifyRepo
 		report.addChecks(results)
 	}
 
-	enrichReportMetadata(bundlePath, report, run.opts)
+	enrichReportMetadata(bundlePath, report, run.signatures)
 	report.Finalize()
 	return report, nil
 }
@@ -398,7 +401,7 @@ func checkEvidencePackSeal(bundlePath string, report *VerifyReport, opts VerifyO
 	return failed("evidence_pack_seal", reason)
 }
 
-func enrichReportMetadata(bundlePath string, report *VerifyReport, opts VerifyOptions) {
+func enrichReportMetadata(bundlePath string, report *VerifyReport, signatures *embeddedSignatures) {
 	pack := openPack(bundlePath)
 	defer pack.close()
 	for _, name := range []string{"00_INDEX.json", "manifest.json"} {
@@ -429,7 +432,10 @@ func enrichReportMetadata(bundlePath string, report *VerifyReport, opts VerifyOp
 		}
 	}
 
-	valid, total := countEmbeddedSignatures(bundlePath, opts)
+	valid, total := 0, 1
+	if signatures != nil {
+		valid, total = signatures.valid, signatures.signatures+len(signatures.tooDeep)+len(signatures.unread)
+	}
 	if report.SealState != "" {
 		total++
 		if report.SealSignatureValid {

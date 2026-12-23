@@ -2446,9 +2446,9 @@ removal_proofs:
     tests:
       - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
   - control: CTL-064
-    file: core/pkg/verifier/signature_trust.go
-    find: "\tif signedFilesTooLarge(bundlePath) != nil {\n"
-    replace: "\tif false {\n"
+    file: core/pkg/verifier/verifier.go
+    find: "\tvalid, total := 0, 1\n"
+    replace: "\tvalid, total := 0, 0\n"
     tests:
       - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
   - control: CTL-064
@@ -2483,9 +2483,9 @@ removal_proofs:
     tests:
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteBoundsTheReceiptsInsideABundle"
   - control: CTL-064
-    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
-    find: "\t\tif strings.EqualFold(name, \"signature\") || strings.EqualFold(name, \"signature_version\") {\n"
-    replace: "\t\tif document[name] != \"\" && document[name] != nil && (strings.EqualFold(name, \"signature\") || strings.EqualFold(name, \"signature_version\")) {\n"
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn declares(document, \"signature\", \"signature_version\")\n"
+    replace: "\treturn declares(document, \"signature\", \"signature_version\") && document[\"signature\"] != \"\"\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
   - control: CTL-064
@@ -2532,7 +2532,7 @@ removal_proofs:
       - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
-    find: "\t\tif !parsed.isReceiptFile(name) {\n"
+    find: "\t\tif !verifier.IsReceiptFile(name, data) {\n"
     replace: "\t\tif !strings.HasPrefix(name, \"receipts/\") || !strings.HasSuffix(name, \".json\") {\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes"
@@ -2544,8 +2544,8 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/host_evidence_cmd.go
-    find: "\t\tif bundle.Receipts != nil || receipt.ReceiptID == \"\" && verifier.HoldsReceipt(data) {\n"
-    replace: "\t\tif bundle.Receipts != nil {\n"
+    find: "\t\tcase verifier.HoldsReceipt(data):\n"
+    replace: "\t\tcase false:\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
   - control: CTL-064

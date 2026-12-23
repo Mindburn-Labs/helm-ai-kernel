@@ -27,9 +27,7 @@ var attestationDirs = [][]string{{"07_ATTESTATIONS"}}
 // IsReceiptFile holds, and those there it cannot read, so that the caller fails
 // on them. found reports whether the pack has such a directory at all.
 //
-// It is the one answer to which files of a pack are its receipts. A check that
-// picks them itself can pass a pack for the receipts it saw and say nothing
-// about one it did not.
+// Every check that reads receipts uses this list.
 //
 // It fails for a pack whose signed files are too large to check (SignedFilesSize).
 func ReceiptFiles(pack *packfs.FS) (files []string, found bool, err error) {
@@ -83,11 +81,11 @@ func (s *SignedFilesSize) Add(name string, data []byte) {
 // Err says which limit the files counted so far are over, if any.
 func (s *SignedFilesSize) Err() error {
 	if s.bytes > MaxSignedFileBytes {
-		return fmt.Errorf("the receipt and attestation files hold %d bytes, and the limit is %d (%s)",
+		return fmt.Errorf("the receipt and attestation files hold %d bytes, and the limit is %d (%s); export a narrower session",
 			s.bytes, MaxSignedFileBytes, packfs.Bytes(MaxSignedFileBytes))
 	}
 	if s.values > MaxSignedFileValues {
-		return fmt.Errorf("the receipt and attestation files hold up to %d JSON values, and the limit is %d", s.values, MaxSignedFileValues)
+		return fmt.Errorf("the receipt and attestation files hold up to %d JSON values, and the limit is %d; export a narrower session", s.values, MaxSignedFileValues)
 	}
 	return nil
 }
@@ -180,34 +178,36 @@ func IsAttestationFile(name string) bool {
 // and is not a receipt. An object of that name with a version of a receipt is
 // one.
 //
-// A .json file is one JSON text, and a JSON lines file has one on each line. A
-// UTF-8 byte order mark is read past, as eu_ai_act_profile does, and a file or
-// line with nothing in it holds nothing. SignedObjects fails on a text in which
-// it cannot be sure to have found every signature.
+// A .json file is one JSON text, and a JSON lines file has one on each line; a
+// file with one line is read as a .json file. A UTF-8 byte order mark is read
+// past, as eu_ai_act_profile does, and a file or line with nothing in it holds
+// nothing. SignedObjects fails on a text in which it cannot be sure to have
+// found every signature.
 func SignedObjects(name string, data []byte) (whole map[string]any, inner []map[string]any, err error) {
-	data = bytes.TrimPrefix(data, utf8BOM)
-	if !isJSONLinesFile(name) {
-		value, err := decodeText(data)
+	texts := [][]byte{bytes.TrimPrefix(data, utf8BOM)}
+	if isJSONLinesFile(name) {
+		texts = bytes.Split(texts[0], []byte("\n"))
+	}
+	var values []any
+	for _, text := range texts {
+		if len(bytes.TrimSpace(text)) == 0 {
+			continue
+		}
+		value, err := decodeJSON(text)
 		if err != nil {
 			return nil, nil, err
 		}
-		object, ok := value.(map[string]any)
-		if !ok {
-			return nil, innerReceipts(nil, value), nil
-		}
-		if declaresSignature(object) {
-			whole = object
-		}
-		return whole, receiptsInside(nil, object), nil
+		values = append(values, value)
 	}
-	for line := range bytes.Lines(data) {
-		value, err := decodeText(line)
-		if err != nil {
-			return nil, nil, err
+	if len(values) == 1 {
+		if object, ok := values[0].(map[string]any); ok {
+			if declaresSignature(object) {
+				whole = object
+			}
+			return whole, receiptsInside(nil, object), nil
 		}
-		inner = innerReceipts(inner, value)
 	}
-	return nil, inner, nil
+	return nil, innerReceipts(nil, values), nil
 }
 
 // innerReceipts appends the signed receipts in a value: itself, or at any depth
@@ -329,17 +329,6 @@ func (p *packFiles) receiptFiles() ([]string, bool, error) {
 	return listReceiptFiles(p.fs)
 }
 
-// signedFiles lists the files a receipt signature is looked for in: the receipt
-// files and the JSON files of the attestations directory.
-func (p *packFiles) signedFiles() ([]string, error) {
-	files, _, err := p.receiptFiles()
-	if err != nil || p.fs == nil {
-		return nil, err
-	}
-	attestations, _, err := filesUnder(p.fs, attestationDirs, isJSONFile)
-	return append(files, attestations...), err
-}
-
 // decodeJSON decodes one JSON text that says the same thing to every reader:
 // receiptverify.ValidateJSONStructure refuses one that writes a member twice,
 // is not UTF-8 or is nested too deep.
@@ -354,18 +343,17 @@ func decodeJSON(text []byte) (any, error) {
 	return value, err
 }
 
-// decodeText is decodeJSON for a text that may be empty.
-func decodeText(text []byte) (any, error) {
-	if len(bytes.TrimSpace(text)) == 0 {
-		return nil, nil
-	}
-	return decodeJSON(text)
-}
-
 // declaresSignature reports whether an object declares a signature of its own
 // or of a witness.
 func declaresSignature(document map[string]any) bool {
 	return declares(document, "signature", "signature_version", "witness_signatures")
+}
+
+// DeclaresOwnSignature reports whether an object has a signature or a
+// signature_version, in any letter case and with any value: an empty signature
+// is one that does not verify.
+func DeclaresOwnSignature(document map[string]any) bool {
+	return declares(document, "signature", "signature_version")
 }
 
 // declares reports whether a document has one of the members, in any letter

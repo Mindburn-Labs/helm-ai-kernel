@@ -324,8 +324,7 @@ func TestEvidenceVerifyReadsAReceiptFileAsItsReaderDoes(t *testing.T) {
 		})
 	}
 
-	// The same receipt under a name the route did not take for a receipt was
-	// left out of the count and of every check.
+	// The route checks a receipt file whatever its name.
 	for _, file := range []string{"receipts/deny-2.JSON", "receipts/deny-2.ndjson", "receipts/deny-2.txt", "02_PROOFGRAPH/receipts/deny-2.json"} {
 		bundle := sealedEvidenceBundleOfFiles(t, svc, "sess-a", map[string][]byte{"receipts/deny-1.json": genuine, file: shadow}, []*contracts.Receipt{denial})
 		result := postEvidenceVerification(t, mux, "/api/v1/evidence/verify", bundle)

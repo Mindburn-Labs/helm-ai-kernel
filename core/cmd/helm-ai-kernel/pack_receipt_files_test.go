@@ -41,10 +41,8 @@ func writePackFiles(t *testing.T, files map[string]string) string {
 // receipts/a.json.
 var receiptFilePlaces = []string{"receipts/b.json", "receipts/b.JSON", "receipts/b.txt", "receipts/b", "receipts/sub/b.json", "02_PROOFGRAPH/receipts/b.json"}
 
-// TestRequireTEEReadsEveryReceiptOfThePack: --require-tee demands an
-// attestation on every receipt, and read only the .json files directly in
-// receipts/. A receipt without one in any other place passed unnoticed, and so
-// did a file that is not one JSON object.
+// TestRequireTEEReadsEveryReceiptOfThePack: --require-tee checks every receipt
+// file. When it cannot list them, that is the one failure it reports.
 func TestRequireTEEReadsEveryReceiptOfThePack(t *testing.T) {
 	const attested = `{"receipt_id":"a","tee_attestation":{"platform":"tdx"}}`
 	failures := func(files map[string]string) (reasons []string) {
@@ -66,10 +64,26 @@ func TestRequireTEEReadsEveryReceiptOfThePack(t *testing.T) {
 			}
 		}
 	}
+	if got := failures(map[string]string{"receipts/note.txt": "none"}); len(got) != 1 || !strings.Contains(got[0], "no receipts found") {
+		t.Errorf("a pack without a receipt: want one failure that says so, got %v", got)
+	}
+	unreadable := writePackFiles(t, map[string]string{"receipts/a.json": attested})
+	if err := os.Chmod(filepath.Join(unreadable, "receipts", "a.json"), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.ReadFile(filepath.Join(unreadable, "receipts", "a.json")); err != nil {
+		if got := checkTEEAttestations(unreadable, "any"); len(got) != 1 || !strings.Contains(got[0].Reason, "cannot read receipts/a.json") {
+			t.Errorf("one receipt that cannot be read: want one failure that says so, got %+v", got)
+		}
+	}
+	tooLarge := map[string]string{"receipts/a.json": "[" + strings.Repeat("1,", verifier.MaxSignedFileValues) + "1]"}
+	if got := failures(tooLarge); len(got) != 1 || !strings.Contains(got[0], "the limit is 1000000; export a narrower session") {
+		t.Errorf("past the size limit: want one failure that names the limit and the next step, got %v", got)
+	}
 }
 
-// TestCorrelateHostReadsEveryReceiptOfThePack: the correlation of a host chain
-// with the receipts of a pack is only as good as the list of receipts.
+// TestCorrelateHostReadsEveryReceiptOfThePack: correlate-host reads every
+// receipt file, and names one it refuses and the reason.
 func TestCorrelateHostReadsEveryReceiptOfThePack(t *testing.T) {
 	for _, file := range receiptFilePlaces {
 		receipts, err := loadHELMReceipts(writePackFiles(t, map[string]string{"receipts/a.json": `{"receipt_id":"a"}`, file: `{"receipt_id":"b"}`}))
@@ -80,10 +94,17 @@ func TestCorrelateHostReadsEveryReceiptOfThePack(t *testing.T) {
 			t.Errorf("%s: read %d receipts, want 2", file, len(receipts))
 		}
 	}
-	for _, data := range []string{`[{"receipt_id":"b"}]`, `{"receipts":[{"receipt_id":"b"}]}`, `{"receipt":{"receipt_id":"b"}}`, `{"receipt_id":7}`, `{"receipt_id":"b","verdict":5}`} {
+	for data, reason := range map[string]string{
+		`[{"receipt_id":"b"}]`:                                 "",
+		`{"receipt_id":7}`:                                     "",
+		`{"receipt_id":"b","verdict":5}`:                       "",
+		`{"receipts":[{"receipt_id":"b"}]}`:                    "holds a receipt inside another object",
+		`{"receipt":{"receipt_id":"b"}}`:                       "has no receipt_id",
+		`{"signature_version":"receipt.v5","verdict":"ALLOW"}`: "has no receipt_id",
+	} {
 		receipts, err := loadHELMReceipts(writePackFiles(t, map[string]string{"receipts/a.json": `{"receipt_id":"a"}`, "receipts/b.json": data}))
-		if err == nil || !strings.Contains(err.Error(), "receipts/b.json") {
-			t.Errorf("%s: read as %d receipts with error %v, want an error that names the file", data, len(receipts), err)
+		if err == nil || !strings.Contains(err.Error(), "receipts/b.json") || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%s: read as %d receipts with error %v, want an error that names the file and says %q", data, len(receipts), err, reason)
 		}
 	}
 	if receipts, err := loadHELMReceipts(writePackFiles(t, map[string]string{"manifest.json": "{}"})); err != nil || len(receipts) != 0 {
@@ -93,9 +114,8 @@ func TestCorrelateHostReadsEveryReceiptOfThePack(t *testing.T) {
 
 // TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack sends the same receipt and
 // attestation files to POST /api/v1/evidence/verify and to `helm-ai-kernel
-// verify`, each sealed the way it expects and with one key trusted. The route
-// answered VERIFIED for a genuine receipt with a forged one inside it, and did
-// not look at the attestations of a bundle at all.
+// verify`, each sealed the way it expects and with one key trusted. Both give
+// the same verdict.
 func TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack(t *testing.T) {
 	signer, err := helmcrypto.NewEd25519SignerFromSeed(bytes.Repeat([]byte{0x62}, ed25519.SeedSize), "runtime-signer")
 	if err != nil {
@@ -144,6 +164,7 @@ func TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack(t *testing.T) {
 		"a verdict in another letter case":                     {receipts + "a.json", with(`"Verdict":"ALLOW"`), false},
 		"a bundle":                                             {receipts + "a.json", `{"receipts":[` + forged + `]}`, false},
 		"a forged receipt under another name":                  {receipts + "b.txt", forged, false},
+		"a bad signature on the one line of a .jsonl file":     {receipts + "b.jsonl", `{"verdict":"ALLOW","signature":"00"}` + "\n", false},
 		"a forged attestation":                                 {attestations + "b.json", forged, false},
 		"a forged receipt in an attestation":                   {attestations + "b.JSON", `[{"receipt":` + forged + `}]`, false},
 		"a forged receipt on a line of an attestation":         {attestations + "b.jsonl", genuine + "\n" + forged + "\n", false},
@@ -201,7 +222,8 @@ func TestEvidenceRouteBoundsTheReceiptsInsideABundle(t *testing.T) {
 	}
 	check := func(files map[string][]byte) evidenceVerification {
 		result := evidenceVerification{}
-		checkEvidenceReceiptSignatures(&result, &evidenceBundle{Files: files}, []*contracts.Receipt{receipt}, svc)
+		bundle := &evidenceBundle{Files: files}
+		checkEvidenceReceiptSignatures(&result, bundle, []*contracts.Receipt{receipt}, svc)
 		return result
 	}
 	copies := func(n int, object string) map[string][]byte {
@@ -210,8 +232,8 @@ func TestEvidenceRouteBoundsTheReceiptsInsideABundle(t *testing.T) {
 	const unsigned = `{"receipt_id":"x","signature":""}`
 
 	if got := check(copies(maxEmbeddedEvidenceReceipts+1, unsigned)); got.ChecksRun[0].Status != "FAILED" || len(got.Errors) != 1 ||
-		!strings.Contains(got.Errors[0], "none of them was checked") {
-		t.Errorf("past the limit the check answers %+v with %d errors, want FAILED with one", got.ChecksRun, len(got.Errors))
+		!strings.Contains(got.ChecksRun[0].Detail, "too many signed objects to check") || !strings.Contains(got.Errors[0], "holds 10001 signed objects") {
+		t.Errorf("past the limit the check answers %+v with errors %q, want FAILED with one that says there are too many", got.ChecksRun, got.Errors)
 	}
 	if got := check(copies(maxListedEvidenceErrors+5, unsigned)); got.ChecksRun[0].Status != "FAILED" || len(got.Errors) != maxListedEvidenceErrors+1 ||
 		got.Errors[maxListedEvidenceErrors] != "5 more receipts are not listed" {

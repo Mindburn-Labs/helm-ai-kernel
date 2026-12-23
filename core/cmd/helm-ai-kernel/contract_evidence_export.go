@@ -47,8 +47,6 @@ type evidenceManifest struct {
 type evidenceBundle struct {
 	Manifest evidenceManifest
 	Files    map[string][]byte
-
-	receiptFiles map[string]bool // what isReceiptFile answered
 }
 
 type runtimeEvidenceSealSigner struct {

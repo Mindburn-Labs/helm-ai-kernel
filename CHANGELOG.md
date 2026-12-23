@@ -53,6 +53,9 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   several JSON lines, and for a receipt that spells a member in another letter
   case. `evidence correlate-host` exits 2 for a bundle, an array or a receipt
   member of the wrong type.
+- `helm-ai-kernel verify` and `POST /api/v1/evidence/verify` check a JSON lines
+  file with one line like a JSON file, so a pack with such a file can fail where
+  it verified before.
 - Upgrade note: all files under the receipts directories of a pack and the JSON
   files under `07_ATTESTATIONS/` may hold 32 MiB and 1,000,000 JSON values
   together. `helm-ai-kernel verify`, `evidence correlate-host` and
@@ -75,6 +78,11 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ### Fixed
 
+- `POST /api/v1/evidence/verify` says that a bundle holds too many signed objects
+  to check. It gave a count of invalid receipts that it had not checked.
+- `verify --require-tee` names a receipt that it cannot read, and no longer adds
+  that the pack has none. `evidence correlate-host` says when a receipt has no
+  `receipt_id`.
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
   `terraform`, `git` and `kubectl`.
 - The conformance guide's command for the gate tests works. It asked for the

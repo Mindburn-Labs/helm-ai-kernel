@@ -840,8 +840,7 @@ func TestVerifyBundleReceiptV5RejectsAmbiguousRawJSON(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		valid, total := countEmbeddedSignatures(dir, VerifyOptions{})
-		return report, valid, total
+		return report, report.SignatureValidCount - 1, report.SignatureTotalCount - 1 // without the seal
 	}
 
 	baselineSignature := signV5(1)
@@ -1096,9 +1095,8 @@ func TestVerifyBundleWitnessSignatureTrust(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			valid, total := countEmbeddedSignatures(dir, opts)
-			if valid != 0 || total != 1 {
-				t.Fatalf("malformed witness signature count = %d/%d, want 0/1", valid, total)
+			if valid, total := report.SignatureValidCount, report.SignatureTotalCount; valid != 1 || total != 2 {
+				t.Fatalf("signature count with the seal = %d/%d, want 1/2", valid, total)
 			}
 			assertEmbeddedSignatureTrustFails(t, report)
 		})

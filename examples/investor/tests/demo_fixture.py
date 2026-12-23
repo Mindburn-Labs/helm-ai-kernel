@@ -91,12 +91,17 @@ class DemoSite:
         self.data = data
         self.origin = origin
         self.use_kernel = kernel
-        self.password = secrets.token_urlsafe(24)
-        self.token = secrets.token_urlsafe(24)
         self.standard_ports = None
         self.resources = None
-        for name, value in (("owner", self.password), ("employee", self.token), ("limit", "10000")):
-            (data / name).write_text(value)
+        # Generate disposable credentials inside the private fixture directory.
+        # Never copy a developer's credentials or overwrite an existing file.
+        for name in ("owner", "employee"):
+            fd = os.open(data / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w") as stream:
+                stream.write(secrets.token_urlsafe(24))
+        self.password = (data / "owner").read_text()
+        self.token = (data / "employee").read_text()
+        (data / "limit").write_text("10000")
         (data / "home").mkdir()
 
     @property

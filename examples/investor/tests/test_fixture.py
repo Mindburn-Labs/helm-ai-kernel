@@ -11,6 +11,8 @@ class FixtureTests(unittest.TestCase):
                  "ALL_PROXY", "DEMO_DATA", "DEMO_ORIGIN", "DEMO_KERNEL", "HELM_SAMPLE_REFUND_LIMIT",
                  "HELM_EMPLOYEE_TOKEN")
         with patch.dict(os.environ, dict.fromkeys(names, "invalid-synthetic")), demo_site(start=False) as site:
+            for name in ("owner", "employee"):
+                self.assertEqual((site.data / name).stat().st_mode & 0o777, 0o600)
             site.origin = "https://public.example.test"
             minimal = dict(PATH="/usr/bin:/bin", HOME=str(site.data / "home"), TMPDIR=str(site.data))
             self.assertEqual(site.env(kernel_port=31000), dict(minimal, DEMO_DATA=str(site.data),

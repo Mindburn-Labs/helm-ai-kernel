@@ -11,8 +11,8 @@ cd sdk/python
 python -m pip install .
 ```
 
-Package metadata identifies source target `0.14.0`; this README does not claim
-that a registry package has been published.
+The newest release is on PyPI: `python -m pip install helm-sdk`. This source is
+version `0.14.0`.
 
 ## Local Development
 

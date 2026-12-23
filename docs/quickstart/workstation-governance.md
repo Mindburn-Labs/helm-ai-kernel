@@ -42,8 +42,9 @@ or grant broad operating permissions.
 
 ## Scan The Agent Surface
 
-Before installing an in-path hook, run the local risk scanner against the repo
-and agent config files:
+Before installing an in-path hook, you can run the local risk scanner against the
+repo and agent config files. It is a separate binary that you
+[build from source](../reference/agent-risk-scan.md#where-it-runs):
 
 ```bash
 mkdir -p out

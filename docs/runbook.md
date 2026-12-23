@@ -16,11 +16,14 @@ setup surfaces independently rather than only asking the server whether it is al
 ## What did it decide, and why?
 
 ```bash
-helm-ai-kernel receipts tail --agent <id>   # durable receipts as they land
+helm-ai-kernel receipts tail --agent <session-id>   # durable receipts as they land
 helm-ai-kernel traces                       # hash-linked harness traces
 helm-ai-kernel boundary status              # execution-boundary status
 helm-ai-kernel boundary records --verdict <ALLOW|DENY|ESCALATE>
 ```
+
+`receipts tail` reads the running server, so it needs the server's
+[address and credential](reference/cli.md#receipts).
 
 Receipts and boundary records are the audit surface. There is no `audit.log` file to
 tail; durability lives in the receipt store and the transparency log.

@@ -43,7 +43,44 @@ recipe explicitly trusts the checked-out mise configuration and installs the
 pinned toolchain before building. If mise is unavailable, use a compatible
 native Go toolchain instead.
 
-## Get An ALLOW, A DENY And Verifiable Receipts
+## Get An ALLOW, A DENY And An ESCALATE
+
+Start a local server. It writes a starter policy and keeps it, its keys and its
+receipts in the data directory:
+
+```bash
+helm-ai-kernel quickstart --data-dir ./helm-first --port 7714
+```
+
+In a second terminal in the same directory, run three sample actions in the
+server's public sandbox and save each signed receipt. The sandbox needs no
+credential, has a small policy of its own and dispatches nothing. The commands
+use `jq`:
+
+```bash
+for action in read_ticket dangerous_shell large_refund; do
+  curl -fsS http://127.0.0.1:7714/api/demo/run \
+    -H 'Content-Type: application/json' \
+    -d "{\"action_id\":\"$action\"}" | jq .receipt > "$action.receipt.json"
+  jq -r .verdict "$action.receipt.json"
+done
+```
+
+It prints `ALLOW`, `DENY` and `ESCALATE`. Stop the server with Ctrl-C, then
+verify the receipts offline with the server's public key:
+
+```bash
+for action in read_ticket dangerous_shell large_refund; do
+  helm-ai-kernel verify receipt --receipt "$action.receipt.json" \
+    --trusted-public-key-file ./helm-first/root.pub
+done
+```
+
+Each one is `ADMISSIBLE`. Change a verdict in a file and it becomes `TAMPERED`.
+Keep `helm-first` private: it holds local signing keys and a one-time session
+token.
+
+## Run The Full Walkthrough
 
 Install Python 3.10 or newer, then run the walkthrough from the tagged source
 checkout used above.
@@ -56,12 +93,13 @@ With a compatible native Go toolchain, use `make first-use` directly. This
 builds `bin/helm-ai-kernel` and `bin/receipt_verify`, starts a loopback server
 with a fresh HOME and a generated local credential, then submits two requests
 under the sample policy: `read-ticket` must return `ALLOW` and
-`dangerous-shell` must return `DENY`. It also checks that requests without
-credentials or with the wrong tenant are refused.
+`dangerous-shell` must return `DENY`. The server's public sandbox adds an
+`ESCALATE`. It also checks that requests without credentials or with the wrong
+tenant are refused.
 
-The walkthrough fetches the corresponding `receipt.v5` records, exports
+The walkthrough saves the corresponding `receipt.v5` records, exports
 `root.pub` from its own server's data directory, stops the server, and verifies
-both receipts offline. Changing a verdict or using another public key must
+the three receipts offline. Changing a verdict or using another public key must
 fail verification. It prints `PASS` only when every check succeeds and prints
 the evidence directory containing the requests' results, receipts, verifier
 output and server log. This demonstrates policy evaluation; it dispatches no
@@ -101,9 +139,9 @@ are client libraries, not executable Kernel installs.
 | Cursor / Windsurf / VS Code config | `helm-ai-kernel setup --client cursor --print-config` |
 | OpenClaw / Hermes adapters | [tool runtime adapters](INTEGRATIONS/tool-runtime-adapters.md) |
 | Framework adapters | [framework adapters](INTEGRATIONS/framework-adapters.md) |
-| Skill Packs | `helm-ai-kernel skills search --json` |
-| Agent risk scan | `helm-risk-scan scan --path . --risk-envelope out/risk-envelope.json --preview out/risk-report.md` (separate `helm-risk-scan` binary) |
-| MCP quarantine and recovery | `mcp authorize-call`, `mcp quarantine`, `mcp pending`, `mcp receipts`, `mcp revoke`; `mcp approve` rejects opaque local approval metadata |
+| Skill Packs | `helm-ai-kernel skills search --json`, in a checkout of this repository: the packs are not inside the binary |
+| Agent risk scan | `helm-risk-scan` is a separate binary that releases do not include yet; [build it from source](reference/agent-risk-scan.md#where-it-runs) |
+| MCP quarantine and recovery | `mcp authorize-call`, `mcp list`, `mcp pending`, `mcp receipts`, `mcp revoke`; `mcp approve` rejects opaque local approval metadata |
 | OpenAI proxy | `helm-ai-kernel proxy --port 9090` |
 | Receipts | `helm-ai-kernel receipts status --format json`, `mcp receipts --json`, `boundary records --json` |
 | Conformance | `helm-ai-kernel conform vectors --json` and `conform negative --json` |
@@ -168,9 +206,9 @@ helm-ai-kernel mcp authorize-call \
   --tool-name file_read
 ```
 
-Every verdict prints the same shape: verdict, decision id, reason, and receipt
-path. A local quarantine escalation intentionally does not print a command
-that could mint approval authority.
+Every verdict prints the same shape: verdict, decision id, reason, and the path
+of a local record. A local quarantine escalation intentionally does not print a
+command that could mint approval authority.
 
 ```text
 HELM ESCALATE
@@ -193,7 +231,7 @@ effect scope, expiry, and revocation before it dispatches.
 Inspect the local, no-dispatch state and its evidence:
 
 ```bash
-helm-ai-kernel mcp quarantine --json
+helm-ai-kernel mcp list --json
 helm-ai-kernel mcp pending --json
 helm-ai-kernel mcp receipts --json
 ```

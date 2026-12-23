@@ -115,19 +115,39 @@ helm-ai-kernel receipts list --format json
 helm-ai-kernel receipts show <receipt-id> --format json
 helm-ai-kernel receipts verify --receipt <receipt.v5.json> --trusted-public-key-file <expected-ed25519.pub>
 helm-ai-kernel receipts export --evidence DIR --out DIR
-helm-ai-kernel receipts tail --agent <agent-id>
+helm-ai-kernel receipts tail --agent <session-id>
 helm-ai-kernel workstation verify-decision --receipt <receipt.json>
 helm-ai-kernel workstation verify-decision --receipt <receipt.json> --trusted-public-key-file <expected-ed25519-public-key>
 helm-ai-kernel verify receipt --receipt <receipt.v5.json> --trusted-public-key-file <expected-ed25519.pub>
 ```
+
+`status`, `list`, `show`, `tail` and `export --ndjson` read a running `serve`.
+Name it and its credential once:
+
+```bash
+export HELM_URL=http://127.0.0.1:7714
+export HELM_ADMIN_API_KEY="$(cat <data-dir>/admin.key)"
+export HELM_RUNTIME_TENANT_ID=default
+export HELM_RUNTIME_PRINCIPAL_ID=system-admin
+```
+
+A server that was started without `HELM_RUNTIME_TENANT_ID` and
+`HELM_RUNTIME_PRINCIPAL_ID` uses `default` and `system-admin`; otherwise give the
+values that it was started with. If it was started with `HELM_ADMIN_API_KEY`,
+use that key: it writes no `admin.key`. `--server`, `--api-key-file` (a private
+file), `--tenant` and `--principal` do the same for one command. A `quickstart`
+server writes no `admin.key`, so these commands need a `serve` server.
+
+`tail` prints the receipts that one session already has, then waits for new ones
+until Ctrl-C. `--agent` takes the `session_id` of the evaluation request.
 
 `status`, `list`, and `show` are bounded inspect. `tail` streams SSE and is
 refused as a listener inside the operator TUI. `verify` and `export` are
 aliases of the existing routes. `export` refuses a folder that is not an
 evidence pack.
 
-`ALLOW`, `DENY`, and `ESCALATE` records include a reason code. `DENY` and
-`ESCALATE` do not dispatch in enforce mode.
+`DENY` and `ESCALATE` records include a reason code; the reason code of an
+`ALLOW` is empty. `DENY` and `ESCALATE` do not dispatch in enforce mode.
 
 Workstation verification exits successfully only when receipt integrity and
 the signer trust anchor both verify. A signature that validates against the

@@ -258,7 +258,17 @@ authorized, nor does it establish runtime provenance or live posture.
 
 ## Where It Runs
 
-`helm-risk-scan` is its own binary, built from `tools/riskscan`. It moved out of
+`helm-risk-scan` is its own binary, built from `tools/riskscan`. Releases and the
+Homebrew tap do not include it yet, so build it with Go 1.26.12:
+
+```bash
+git clone https://github.com/Mindburn-Labs/helm-ai-kernel.git
+(cd helm-ai-kernel/tools/riskscan && GOWORK=off go build -o "$(go env GOPATH)/bin/helm-risk-scan" .)
+export PATH="$(go env GOPATH)/bin:$PATH"
+helm-risk-scan scan --path /path/to/your/project
+```
+
+It moved out of
 `helm-ai-kernel` in HELM-756 because it observes configuration and enforces
 nothing. `helm-ai-kernel scan` and `helm-ai-kernel verify-scan` remain for one
 release as stubs that print the new command and exit `2`. Nothing leaves the

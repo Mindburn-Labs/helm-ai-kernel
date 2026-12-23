@@ -38,7 +38,7 @@ same checks enforced at serve time).
 
 | Code | Verdict | Usual cause | Next step |
 | --- | --- | --- | --- |
-| `APPROVAL_REQUIRED` | ESCALATE | The MCP server is unknown or remains quarantined because local credential verification is unavailable. | Inspect with `mcp quarantine` or `mcp pending`. Local `mcp approve` rejects opaque values; the governing approval integration must issue a credential-verified durable dispatch admission before re-evaluation. |
+| `APPROVAL_REQUIRED` | ESCALATE | The MCP server is unknown or remains quarantined because local credential verification is unavailable. | Inspect with `mcp list` or `mcp pending`. Local `mcp approve` rejects opaque values; the governing approval integration must issue a credential-verified durable dispatch admission before re-evaluation. |
 | `APPROVAL_REQUIRED` | DENY | A verifier-backed server exists, but this tool or effect is outside the exact admitted scope. | Do not widen scope locally. The governing approval integration must issue a new credential-verified durable dispatch admission for the exact request. |
 | `APPROVAL_TIMEOUT` | DENY | A verifier-backed dispatch admission expired or was revoked. | Obtain a new credential-verified durable dispatch admission from the governing approval integration, then re-evaluate. |
 | `SCHEMA_VIOLATION` | ESCALATE or DENY | The tool is not in this server's catalog (ESCALATE), or its schema is not a valid JSON Schema (DENY). | Register the tool, or rerun `mcp authorize-call` with `--tool-schema-json '<schema>'`. |

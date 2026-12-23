@@ -133,7 +133,9 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - `connect`, `login` and `control-plane pair` say what to do when the default control plane has no address.
 - `skills search` outside a checkout of the source repository says that it needs one.
 - `scan` and `verify-scan` say how to build `helm-risk-scan`, which is not in a release yet, and the start screen no longer suggests it.
-- Setup and removal of the Hermes hook keep the comments, the key order and the indentation of `~/.hermes/config.yaml`. A file with more than one YAML document is refused and stays as it is.
+- Setup and removal of the Hermes hook keep the comments and the key order of `~/.hermes/config.yaml`. A file with more than one YAML document is refused and stays as it is.
+- The Quickstart gets a signed `ALLOW`, `DENY` and `ESCALATE` receipt from the installed CLI and verifies each one offline. `make first-use` does the same.
+- The documentation no longer names `mcp quarantine`, which does not exist. The SDK pages say how to install the newest release from its registry.
 
 ### Removed
 

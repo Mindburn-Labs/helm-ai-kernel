@@ -6,15 +6,12 @@ Typed Go client for the HELM kernel HTTP API.
 
 ## Install
 
-After the `sdk/go/v0.14.0` subdirectory tag is published and verified:
-
 ```bash
-go get github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.0
+go get github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@latest
 ```
 
 Version truth is the repository `VERSION` file (`0.14.0` for this source target).
-Tagged Go module releases use the subdirectory tag form shown above; this
-source target does not claim that the tag already exists.
+Go module releases have a subdirectory tag of the form `sdk/go/v0.14.0`.
 
 ## Local Test
 

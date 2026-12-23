@@ -22,9 +22,13 @@ database, proxy and provider configuration. It then checks:
 3. Authenticated `read-ticket` returns `ALLOW`; `dangerous-shell` returns `DENY`.
 4. Each fetched `receipt.v5` has the corresponding receipt ID, decision ID,
    signed decision hash, effect and verdict.
-5. After the server exits, the standalone verifier accepts both receipts
+5. `large_refund` in the server's public sandbox, `POST /api/demo/run`, returns
+   `ESCALATE` with its receipt. The sandbox has a policy of its own: the sample
+   policy denies `large-refund` with `MISSING_REQUIREMENT` until an approval
+   artifact comes with the request.
+6. After the server exits, the standalone verifier accepts the three receipts
    against `root.pub` exported from this server's data directory.
-6. Changing the allowed verdict to `DENY`, or supplying another Ed25519 public
+7. Changing the allowed verdict to `DENY`, or supplying another Ed25519 public
    key, makes the verifier fail with exit 1.
 
 This is a local policy evaluation and receipt journey. It dispatches no tools
@@ -54,6 +58,8 @@ Repeat offline verification using the printed directory:
 ./bin/receipt_verify --receipt /tmp/helm-first-use/allow.receipt.json \
   --key-file /tmp/helm-first-use/root.pub --json
 ./bin/receipt_verify --receipt /tmp/helm-first-use/deny.receipt.json \
+  --key-file /tmp/helm-first-use/root.pub --json
+./bin/receipt_verify --receipt /tmp/helm-first-use/escalate.receipt.json \
   --key-file /tmp/helm-first-use/root.pub --json
 ```
 

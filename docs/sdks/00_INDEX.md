@@ -47,9 +47,7 @@ The matching Java coordinate is `io.github.mindburnlabs:helm-sdk:0.14.0`:
 </dependency>
 ```
 
-Rust source exists under `sdk/rust/`, but no public crate availability is
-claimed here. Recheck the target registry before publishing `cargo add` as a
-supported install path.
+The Rust crate is on crates.io: `cargo add helm-sdk`.
 
 Use `version-status.json` and `make version-drift-published` before changing a
 pinned version claim.

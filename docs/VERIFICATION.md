@@ -56,12 +56,13 @@ and its signature fails under your key, the answer is `UNVERIFIED`;
 are labeled DENY / no permit.
 
 Integrity here is the `receipt.v5` signature over its 13 signed members, not
-the whole file. The report lists those as `signed_members` and the file's
-other members (`tool_name`, `timestamp`, `key_id` among them) as
-`unsigned_members`. The signature does not cover those, so `integrity_valid`
-does not establish them. It does not establish the key it is checked under
-either: the receipt's `public_key_set.ed25519`, or else the bundle's
-`public_key_hex`.
+the whole file. The report lists those as `signed_members` and the receipt's
+other members (`tool_name`, `timestamp`, `key_id` among them), except
+`signature`, as `unsigned_members`. For a bundle, a second `unsigned_members`
+lists the members beside `receipts`, `permits` and `gateway_bindings`. The
+signature covers none of these, so `integrity_valid` does not establish them. It
+does not establish the key it is checked under either: the receipt's
+`public_key_set.ed25519`, or else the bundle's `public_key_hex`.
 
 In an unbroken chain, the signed `prev_hash` of a receipt pins the receipt
 before it: the members the receipt format defines, as the verifier decodes
@@ -514,16 +515,19 @@ receipt, receipt array or bundle, or a legacy receipt without
 `--allow-legacy-v4`. See [LLM audit receipts](use-cases/llm-audit-receipts.md) for what a verified
 result does and does not establish.
 
-These rules decide whether a file is checked at all:
+These rules decide whether a file is checked at all, except where one names a
+check:
 
-- **Member names are matched exactly.** A file in which a receipt, bundle,
-  permit or binding member is spelled in another letter case (`"Verdict"` for
-  `verdict`) does not parse (exit `2`). Go's JSON decoder would bind
-  `"Verdict"` to the verdict; `jq` and JavaScript would not, so the same file
-  would say one thing to the verifier and another to its reader. Keys of
+- **Member names are matched exactly.** A file in which a receipt, bundle or
+  permit member is spelled in another letter case (`"Verdict"` for `verdict`)
+  does not parse (exit `2`). A binding document with one of its own members in
+  another letter case fails the `binding` check (exit `1`). Go's JSON decoder
+  would bind `"Verdict"` to the verdict; `jq` and JavaScript would not, so the
+  same file would say one thing to the verifier and another to its reader. Keys of
   `metadata`, `public_key_set`, `subject` and other free-form values are
-  compared exactly: `a` and `A` there are two keys to every reader. A member
-  written twice is refused wherever it is.
+  compared exactly: `a` and `A` there are two keys to every reader. A file with a
+  member written twice does not parse, and a binding document with one fails the
+  `binding` check.
 - **A bundle holds receipts only inside `receipts`.** In the bundle form (an
   object with a `receipts` array) the verifier checks the receipts in that
   array. A receipt member beside it, such as `verdict`, `status` or

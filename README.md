@@ -58,7 +58,7 @@ Local `mcp approve` rejects opaque local approval metadata. For text output use
 | Agent tries to... | HELM does this | Proof |
 | --- | --- | --- |
 | Run a destructive shell command¹ | `DENY` | signed receipt |
-| Use an unknown MCP tool | `ESCALATE` | quarantine record |
+| Use a tool of an MCP server you did not approve | `DENY` | signed receipt |
 | Read protected secrets from a shell command¹ | `DENY` | fail-closed receipt |
 | Run work that a policy allows | `ALLOW` | signed receipt² |
 | Export a review bundle | verify offline | EvidencePack |

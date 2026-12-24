@@ -87,6 +87,8 @@ pkg/gateway/admission TestPostgresConcurrentObservationsDeduplicateAndKeepDistin
 pkg/gateway/admission TestPostgresConcurrentProposalsAdmitOnce 10 race
 pkg/gateway/admission TestPostgresConcurrentStopsUnderOneKeyReplay 5 race
 pkg/gateway/adapters/provision TestPostgresANarrowingPlanHasItsPlaceAlone 1 race
+pkg/gateway/adapters/provision TestPostgresAPlanWaitsForAStopOnItsWay 1 race
+pkg/gateway/adapters/provision TestPostgresAStopAfterTheClaimHoldsBackAPlan 1 race
 pkg/gateway/admission TestPostgresAStopIsServedFirstUnderLoad 1 race
 pkg/gateway/admission TestPostgresARecoveryFenceIsServedFirstUnderLoad 1 race
 pkg/gateway/admission TestPostgresAStopHasItsOwnConnections 1 race
@@ -198,6 +200,9 @@ pkg/gateway/mcpserver TestPostgresSignedContinuationReplaysOnlyCommittedAttempts
 pkg/gateway/mcpserver TestPostgresSignedContinuationKeepsTheOriginalEscalation 1 race
 pkg/gateway/mcpserver TestPostgresSignedDraftContinuationAfterLostReply 1 race
 pkg/gateway/mcpserver TestPostgresSignedCrossSeatGrantReplaysOnlyNativeMembers 1 race
+pkg/gateway/mcpserver TestPostgresAGrantWaitsForAStopOnItsWay 1 race
+pkg/gateway/mcpserver TestPostgresAStopLeavesAnAppliedReassignment 1 race
+pkg/gateway/mcpserver TestPostgresAStoppedRequesterGrantsNothing 1 race
 pkg/gateway/mcpserver TestPostgresEmptyDrainGrantsNoRetainedHistory 1 race
 pkg/gateway/mcpserver TestPostgresRecoveryNamesTheExactRevokedGrantNotAnAttempt 1 race
 pkg/gateway/mcpserver TestPostgresGitHubApplyThenDropReplayAllDeclaredWrites 1 race

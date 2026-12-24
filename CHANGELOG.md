@@ -115,6 +115,10 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   wait only for the acts already under way, and stops and fences have database
   connections of their own. Each gateway process opens at most 44 connections
   to PostgreSQL. Update every instance: the fix holds once no older one is left.
+- A stop also holds back an authority plan or a work reassignment that was
+  claimed and is not applied yet. Up to and including v0.14.0 it went through: a
+  plan (since v0.11.0) after a stop of its tenant, its requester or its workload,
+  a reassignment (since v0.11.2) after a stop of its requester or its workload.
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
   `terraform`, `git` and `kubectl`.
 - The conformance guide's command for the gate tests works. It asked for the

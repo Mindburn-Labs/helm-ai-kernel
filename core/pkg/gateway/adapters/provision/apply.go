@@ -106,6 +106,9 @@ func (a *Adapter) apply(ctx context.Context, tx *authorityrows.Tx, in applyInput
 	if r := CheckStage(plan, a.boundCatalog()); r != nil {
 		return r
 	}
+	if err := adapters.NotStopped(ctx, sqlTx, tx.TenantID(), in.attemptID, plan.Schema); err != nil {
+		return err
+	}
 
 	// 1. Principals, then the ones the plan disables. A passkey the plan
 	// enrolls for a human is recorded with it: after the owner's genesis

@@ -186,10 +186,14 @@ func (a *Adapter) Dispatch(ctx context.Context, _ adapters.TokenSource, effect a
 		return notSent(adapters.Refuse(contracts.ReasonSchemaViolation, "target must be the plan's org_ref %q", c.Plan.OrgRef))
 	}
 	err = a.rows.InTenant(ctx, inv.TenantID, func(tx *authorityrows.Tx) error {
+		// A plan that narrows has its place alone, as a stop has. Any other shares
+		// one: a stop has answered before the plan, and is seen, or waits for it.
+		place := mandates.SharePlace
 		if c.Plan.Schema == effectargs.AuthorityNarrow {
-			if err := mandates.TakePlace(ctx, tx.SQL(), inv.TenantID); err != nil {
-				return err
-			}
+			place = mandates.TakePlace
+		}
+		if err := place(ctx, tx.SQL(), inv.TenantID); err != nil {
+			return err
 		}
 		approver := ""
 		if c.Plan.Schema == effectargs.AuthorityProvision {

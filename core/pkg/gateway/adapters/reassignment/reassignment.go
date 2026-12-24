@@ -214,6 +214,9 @@ func revoke(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, r *effect
 		}
 		return adapters.Refuse(contracts.ReasonPreconditionFailed, "the grant is already revoked")
 	}
+	if err := adapters.NotStopped(ctx, tx, inv.TenantID, inv.AttemptID, revokeEffectType); err != nil {
+		return err
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE authority_reassignment_grants
 		SET revoked_at = now(), revoked_by = $4, revoke_reason = $5
 		WHERE tenant_id = $1 AND workspace_id = $2 AND grant_id = $3`,
@@ -259,7 +262,7 @@ func (a *Adapter) observeRevoke(ctx context.Context, effect adapters.Effect) ada
 }
 
 func (a *Adapter) inTenant(ctx context.Context, tenantID string, fn func(*sql.Tx) error) error {
-	tx, err := a.db.BeginTx(ctx, nil)
+	tx, err := a.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return err
 	}
@@ -274,6 +277,10 @@ func (a *Adapter) inTenant(ctx context.Context, tenantID string, fn func(*sql.Tx
 }
 
 func install(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g *effectargs.WorkReassignmentGrant) error {
+	// A stop has answered before the grant, and is seen, or waits for it.
+	if err := mandates.SharePlace(ctx, tx, inv.TenantID); err != nil {
+		return err
+	}
 	var tenantVersion int64
 	if err := tx.QueryRowContext(ctx, `SELECT version FROM authority_tenants WHERE tenant_id = $1 FOR SHARE`,
 		inv.TenantID).Scan(&tenantVersion); err != nil {
@@ -338,6 +345,9 @@ func install(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g *effec
 			return nil
 		}
 		return adapters.Refuse(contracts.ReasonIdempotencyConflict, "the reassignment ID has different bytes")
+	}
+	if err := adapters.NotStopped(ctx, tx, inv.TenantID, inv.AttemptID, effectType); err != nil {
+		return err
 	}
 	if currentGeneration != g.ExpectedGeneration {
 		return adapters.Refuse(contracts.ReasonPreconditionFailed, "the current reassignment generation changed")

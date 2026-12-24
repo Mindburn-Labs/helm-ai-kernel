@@ -269,7 +269,10 @@ nothing and succeeds, whatever its base: a lost response is safe to retry.
 ### What applying does
 
 Everything below runs in one transaction bound to the token's tenant under
-forced row security: a plan applies whole or not at all. Principals and effect
+forced row security: a plan applies whole or not at all. The transaction waits
+for a stop that is on its way and reads the stops again, so a stop that answers
+after the dispatch claim and before the plan is applied holds the plan back
+(`NOT_SENT`, `EMERGENCY_STOP_FENCED`). Principals and effect
 types first, then the mandates from the root down, then limits, then
 `disable_principals`.
 
@@ -450,7 +453,7 @@ carry:
 | Dispatch outcome (`FAILED`) | `PRECONDITION_FAILED` | the base moved after Propose; a holder is not registered; the plan does not fit the organization |
 | Dispatch outcome (`FAILED`) | `PRINCIPAL_INACTIVE` | a holder or a listed principal is disabled |
 | Dispatch outcome (`FAILED`) | `DELEGATION_SCOPE_VIOLATION` | a child mandate is wider than its parent, or a narrow plan would widen |
-| Dispatch outcome (`FAILED`) | `EMERGENCY_STOP_FENCED` | delegation under an active stop; a plan that would re-create a mandate under an active mandate stop |
+| Dispatch outcome (`FAILED`) | `EMERGENCY_STOP_FENCED` | a stop of the tenant, the requester or the workload that dispatches it, answered after the claim; delegation under an active stop; a plan that would re-create a mandate under an active mandate stop |
 | Dispatch outcome (`FAILED`) | `IDENTITY_ISOLATION_VIOLATION` | a plan re-types a principal or gives a human's subject to another; a plan enrols a credential id the tenant has for another principal or key |
 
 `AuthorityAdminService` errors carry the codes in the service comment of the

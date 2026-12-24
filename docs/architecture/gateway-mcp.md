@@ -131,7 +131,7 @@ clients. `status` says what happened, and `isError` whether the call did not:
 | `succeeded` | false | observed or reconciled as succeeded; `result` and `result_kind` hold the typed result the effect defines |
 | `escalated` | false | a human must approve; `attempt_id`. The attempt stays `ESCALATED` until a human decides, and the worker stops and reports it |
 | `reconciling` | false | awaiting CP resume after approval, or dispatched and not yet known (`UNKNOWN`, in flight): read it again with `helm_attempt_get` |
-| `failed` | true | not sent, or observed as failed; `reason_code` says why, and `result` holds what was observed when the effect defines a result |
+| `failed` | true | not sent, or observed as failed; `reason_code` says why, and `observation` names its source. `result` holds what was observed, when the effect defines a result; a call that was not sent has none |
 | `denied` | true | `reason_code` and `message` say which part of authority refused |
 | `rejected`, `expired`, `cancelled` | true | an approver rejected it, nobody decided in time, a stop or an expired permit cancelled it |
 | `invalid` | true | the arguments break the tool's schema or the contract above; no attempt was made |

@@ -929,6 +929,35 @@ func TestSetupIgnoresADataDirThatIsNotHere(t *testing.T) {
 	}
 }
 
+// TestSetupRemoveNamesTheHookOfTheOtherScope: setup installs for the project,
+// remove looks at the user's settings. A hook that stays behind blocks every
+// matched call once the program is gone.
+func TestSetupRemoveNamesTheHookOfTheOtherScope(t *testing.T) {
+	m := newMatcherTestSetup(t, "claude-code")
+	m.install(t)
+	t.Chdir(m.opts.Workspace)
+	remove := func(args ...string) string {
+		var out, errOut bytes.Buffer
+		if code := Run(append([]string{"helm-ai-kernel", "setup", "remove", "claude-code", "--yes"}, args...), &out, &errOut); code != 0 {
+			t.Fatalf("remove %v = exit %d:\n%s", args, code, errOut.String())
+		}
+		return errOut.String()
+	}
+	const other = "setup remove claude-code --scope project --workspace "
+	if stderr := remove(); !strings.Contains(stderr, other) || !strings.Contains(stderr, m.hookPath) {
+		t.Fatalf("remove in the user scope does not name the project hook:\n%s", stderr)
+	}
+	if stderr := remove("--data-dir", m.opts.DataDir); !strings.Contains(stderr, " --data-dir ") {
+		t.Fatalf("the command for the other scope loses --data-dir:\n%s", stderr)
+	}
+	if stderr := remove("--scope", "project"); strings.Contains(stderr, "still installed") {
+		t.Fatalf("remove names a hook that is gone:\n%s", stderr)
+	}
+	if stderr := remove(); strings.Contains(stderr, "still installed") {
+		t.Fatalf("remove names a hook that is gone:\n%s", stderr)
+	}
+}
+
 // Remove must not report an install as removed when it cannot read the hooks.
 func TestSetupRemoveStopsAtSettingsItCannotRead(t *testing.T) {
 	m := newMatcherTestSetup(t, "claude-code")

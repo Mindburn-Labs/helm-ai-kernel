@@ -5,7 +5,7 @@ last_reviewed: 2026-06-11
 
 # OpenAI-Compatible Execution Boundary
 
-If your applications already speak the OpenAI chat-completions API, you can put a policy boundary in front of them without changing a line of client code. HELM AI Kernel ships a proxy that accepts OpenAI-compatible requests, forwards them to the upstream model, and decides every tool call in the response against your policy before the client sees it.
+If your applications already speak the OpenAI chat-completions API, you can put a policy boundary in front of them by changing the base URL. A request that offers tools must not stream: the proxy refuses it with `400`. Coding agents such as Codex and Claude Code stream, so they do not work through this proxy; use [the agent hook](../INTEGRATIONS/agent-clients.md) for them. HELM AI Kernel ships a proxy that accepts OpenAI-compatible requests, forwards them to the upstream model, and decides every tool call in the response against your policy before the client sees it.
 
 Tool calls that policy does not allow never reach your client: the response comes back as `403` with `X-Helm-Status: DENIED` instead, and the decision is recorded as a hash-chained receipt either way. Receipts are signed only when the proxy starts with `--sign <seed>`; `make proxy` and the demo script do not pass it. The request itself does reach the provider. Allowed traffic flows through with receipt metadata attached, so every governed response in your fleet is attributable to a receipt.
 

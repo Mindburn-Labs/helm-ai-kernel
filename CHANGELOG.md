@@ -43,8 +43,9 @@ gateway, read the first four entries under Security: each needs a step from you.
   chose another), the output holds the keys that sign your receipts, the local
   API key, and the database of stored provider credentials with its key. These
   commands now refuse a folder that is not an evidence pack. Look into the
-  archives that you shared: `tar -tf <archive> | grep -E '\.key|\.seed'`. If a key
-  is there:
+  archives that you shared: `tar -tf <archive> | grep -E '\.key|\.seed'`. An
+  NDJSON file of `receipts export --ndjson` can hold them as lines: look there for
+  lines that are no receipts. If a key is there:
   1. Stop HELM, move the data folder away and run `setup` or the server again.
      HELM makes new keys.
   2. Revoke at each provider the credentials that were stored in HELM, and
@@ -68,10 +69,12 @@ gateway, read the first four entries under Security: each needs a step from you.
   reassignment (since v0.11.2) after a stop of its requester or its workload; a
   revocation also after a stop of its effect type. Now the gateway reads the stops
   again, in the tenant's stop order, when it applies the change. Severity: medium
-  (CVSS 3.1: 5.3). **Update every gateway instance.** Then run this query as the
-  owner of the schema, or once per tenant. It lists the changes to look at: those
-  read back after a stop, and those never read back. Revoke what a stopped change
-  granted.
+  (CVSS 3.1: 5.3). **Update every gateway instance.** Then run this query as
+  a superuser or a role with `BYPASSRLS`, or as any other role once per tenant
+  after `SET app.current_tenant = '<tenant>'`. Without that setting such a role,
+  the owner of the schema too, sees no rows and no error. The query lists the
+  changes to look at: those read back after a stop, and those never read back.
+  Revoke what a stopped change granted.
 
   ```sql
   SELECT a.tenant_id, a.attempt_id, a.effect_type, a.target, a.state, p.consumed_at AS claimed, s.created_at AS stopped, s.scope_kind, s.scope_key, o.observed_at AS read_back
@@ -80,9 +83,8 @@ gateway, read the first four entries under Security: each needs a step from you.
   JOIN authority_stops s USING (tenant_id)
   LEFT JOIN authority_observations o ON o.tenant_id = a.tenant_id AND o.attempt_id = a.attempt_id AND o.outcome = 'SUCCEEDED'
   WHERE a.effect_type IN ('helm.authority.provision.v1', 'helm.authority.narrow.v1', 'helm.authority.work_reassignment.grant.v1', 'helm.authority.work_reassignment.revoke.v1')
-    AND s.created_at > p.consumed_at
-    AND (s.created_at < o.observed_at OR o.observed_at IS NULL AND a.state IN ('DISPATCHING', 'DISPATCHED', 'UNKNOWN'))
-    AND (s.lifted_at IS NULL OR o.observed_at IS NULL OR s.lifted_at > o.observed_at)
+    AND COALESCE(LEAST(s.lifted_at, s.expires_at), 'infinity') > p.consumed_at
+    AND (s.created_at < o.observed_at OR o.observed_at IS NULL AND a.state IN ('DISPATCHING', 'DISPATCHED', 'UNKNOWN', 'ESCALATED_TO_HUMAN'))
     AND (s.scope_kind = 'tenant' AND a.effect_type = 'helm.authority.provision.v1'
       OR s.scope_kind = 'effect_type' AND s.scope_key = a.effect_type AND a.effect_type <> 'helm.authority.work_reassignment.grant.v1'
       OR s.scope_kind = 'principal' AND s.scope_key IN (a.requester_principal_id, a.requester_actor_id, p.claimed_by_principal_id, p.claimed_by_actor_id))
@@ -157,6 +159,9 @@ gateway, read the first four entries under Security: each needs a step from you.
   moved, and `setup status` reports it. Setup used to add a second hook, and
   remove left the first one. A hook that starts a program of another name,
   such as your own wrapper around HELM, is left alone.
+- `setup remove` names a HELM hook of the same data folder that stays in the
+  other scope, with the command that removes it. It said `removed` and left the
+  hook of the project when it had looked at the user's settings only.
 - For Claude Code, setup without `--data-dir` keeps the data folder of the
   install. An MCP server that `connect` wrote, or that you gave a policy, an
   environment or another setting, is left alone.

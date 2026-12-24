@@ -281,7 +281,7 @@ func failed(status string, reason contracts.ReasonCode, message string) Result {
 // in:
 //
 //	OBSERVED, RECONCILED (SUCCEEDED)  succeeded, with the typed result
-//	OBSERVED, RECONCILED (FAILED)     an error: failed
+//	OBSERVED, RECONCILED (FAILED)     an error: failed, with what was observed
 //	ESCALATED                         not an error: escalated, a human decides
 //	DENIED, REJECTED, EXPIRED,
 //	CANCELLED                         an error, with the reason code
@@ -305,9 +305,9 @@ func resultFor(a admission.Attempt) Result {
 		status, isError = "cancelled", true
 	case "OBSERVED", "RECONCILED", "SETTLED", "COMPENSATED":
 		out["outcome"] = a.Outcome
+		addResult(out, a.LatestObservation)
 		if a.Outcome == "SUCCEEDED" {
 			status = "succeeded"
-			addResult(out, a.LatestObservation)
 		} else {
 			status, isError = "failed", true
 		}

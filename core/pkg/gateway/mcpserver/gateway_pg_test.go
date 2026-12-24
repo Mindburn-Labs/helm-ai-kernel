@@ -365,6 +365,29 @@ func TestPostgresAnUnknownOutcomeIsReconcilingUntilItIsKnown(t *testing.T) {
 	if failed["attempt_id"] == done["attempt_id"] || e.adapter.dispatched.Load() != 2 {
 		t.Fatalf("a different intent did not get its own dispatch: %v", failed)
 	}
+	if failed["result"] != nil || failed["result_kind"] != nil {
+		t.Fatalf("a call that was never sent has no result: %v", failed)
+	}
+	// One that was sent and is observed as failed is an error too, and says what
+	// the provider showed, in the call and when its attempt is read again.
+	e.adapter.script(nil, func(effect adapters.Effect) adapters.ObserveResult {
+		observed := succeeded(effect)
+		observed.Outcome, observed.Reason = adapters.OutcomeFailed, "READBACK_MISMATCH"
+		return observed
+	})
+	mismatch := map[string]any{"target": repoA, "arguments": map[string]any{"schema": "helm.github.repository.get.v1", "branch": "other"}}
+	contradicted, isError := e.callTool(t, tokenSeat1Ep1, "f-2", "github_repository_get", mismatch).structured(t)
+	again, againIsError := e.callTool(t, tokenSeat1Ep1, "g-2", AttemptGetTool, map[string]any{"attempt_id": contradicted["attempt_id"]}).structured(t)
+	for name, got := range map[string]map[string]any{"the call": contradicted, "helm_attempt_get": again} {
+		result, _ := got["result"].(map[string]any)
+		if got["status"] != "failed" || got["outcome"] != "FAILED" || got["reason_code"] != "READBACK_MISMATCH" ||
+			got["result_kind"] != "github_repository" || result["default_branch_sha"] != commitSHA {
+			t.Fatalf("%s of an effect observed as failed = %v", name, got)
+		}
+	}
+	if !isError || !againIsError {
+		t.Fatalf("an effect observed as failed must be an error: call %v, read %v", isError, againIsError)
+	}
 }
 
 func TestPostgresATokenOfAnotherTenantReachesNothingOfThisOne(t *testing.T) {

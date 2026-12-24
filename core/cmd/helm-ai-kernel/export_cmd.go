@@ -181,6 +181,10 @@ func runExportCmd(args []string, stdout, stderr io.Writer) int {
 		if !isArchivePath(tarPath) {
 			tarPath = exportPath + ".tar"
 		}
+		if err := os.MkdirAll(filepath.Dir(tarPath), 0o750); err != nil {
+			_, _ = fmt.Fprintf(stderr, "Error: cannot create the folder of the archive: %v\n", err)
+			return 2
+		}
 		if err := deterministicTarArchive(exportRoot, tarPath); err != nil {
 			_, _ = fmt.Fprintf(stderr, "Error creating .tar: %v\n", err)
 			return 2

@@ -283,6 +283,7 @@ func setupMCPEntry(opts setupOptions, path string) (setupMCPServer, bool) {
 		}
 		path = resolved
 	}
+	//nolint:gosec // G304: the client's own configuration file; in a project it must lie inside the workspace.
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return setupMCPServer{}, false

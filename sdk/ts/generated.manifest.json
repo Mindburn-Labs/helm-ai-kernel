@@ -2,13 +2,13 @@
   "files": [
     {
       "path": "src/types.gen.ts",
-      "sha256": "ce8004aa5d223add0e7337cf6f8468b1f2ca1f4e2917d5c9f0a92c0c904d12f7"
+      "sha256": "9d3d2f352ea5541677f7c3d28cfbe32a6e2b6de12ce444c04f47c2d57dc118ab"
     }
   ],
   "generator": "openapitools/openapi-generator-cli:v7.4.0@sha256:579832bed49ea6c275ce2fb5f2d515f5b03d2b6243f3c80fa8430e4f5a770e9a",
   "sdk": "ts",
   "source": {
-    "sha256": "f16751c6177f08989e6625e743c1c7b816462226dca13c44689224e20eaa2caf",
+    "sha256": "8d64d453175322d3030e736715104b5d9422ed99ad249b3dd893ef3c2fd0ca62",
     "spec": "api/openapi/helm.openapi.yaml"
   }
 }

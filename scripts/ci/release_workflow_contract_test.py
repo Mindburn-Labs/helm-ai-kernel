@@ -23,6 +23,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 import yaml
 
@@ -857,11 +858,16 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
                 encoding="utf-8",
             )
             mvn.chmod(0o755)
-            env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "MAVEN_RETRY_WAITS": "0 0"}
+            env = {**os.environ, "PATH": f"{root}{os.pathsep}{os.environ['PATH']}", "MAVEN_RETRY_WAITS": "0 0", "HOME": directory}
             command = ["bash", str(MAVEN_RETRY), "-q", "test"]
             result = subprocess.run(command, cwd=root, env=env, capture_output=True, check=False)
             seen = calls.read_text(encoding="utf-8").splitlines()
-            self.assertEqual({"--batch-mode -q test"}, set(seen))
+            mirror = MAVEN_RETRY.with_name("maven-mirror.xml")
+            for number, line in enumerate(seen):
+                self.assertTrue(line.startswith("--batch-mode ") and line.endswith(" -q test"), line)
+                # Only the second source is another one, and it never fills the usual repository unchecked.
+                for argument in (f"-gs {mirror}", "-Dmaven.repo.local=", "trustedChecksums.failIfMissing=true"):
+                    self.assertEqual(number % 2 == 1, argument in line, line)
             return result.returncode, len(seen)
 
     def test_maven_downloads_are_retried_before_the_job_signs_or_uploads(self) -> None:
@@ -874,6 +880,19 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         prefix = "[ERROR] No plugin found for prefix 'dependency' in the current project"
         self.assertEqual((0, 3), self.run_maven_retry(2, prefix))
         self.assertEqual((1, 1), self.run_maven_retry(99, "[ERROR] There are test failures."))
+
+        # The mirror is of no use once pom.xml names a version that the list does not hold.
+        project = ElementTree.parse(ROOT / "sdk" / "java" / "pom.xml").getroot()
+        names = {"m": "http://maven.apache.org/POM/4.0.0"}
+        recorded = (ROOT / "sdk/java/.mvn/checksums/checksums.sha256").read_text(encoding="utf-8")
+        found = [*project.iterfind(".//m:dependency", names), *project.iterfind(".//m:plugin", names)]
+        self.assertGreater(len(found), 5)
+        for item in found:
+            group, artifact, version = (item.findtext(f"m:{key}", "", names) for key in ("groupId", "artifactId", "version"))
+            if version.startswith("${"):
+                version = project.findtext(f"m:properties/m:{version[2:-1]}", "", names)
+            path = f"{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.pom"
+            self.assertIn(path, recorded, "run `make java-checksums`")
 
         job = self.job("maven-sdk")
         build = job.index("maven_retry.sh -q dependency:go-offline test package")

@@ -6877,7 +6877,7 @@ controls:
         - "core/pkg/gateway/admission.TestPostgresNarrowPlanCannotRaiseTheStage"
         - "core/pkg/gateway/admission.TestPostgresDraftPlanGrantingAnUndeclaredEffectIsRefused"
   - id: CTL-068
-    title: "Authority comes from the owner's passkey"
+    title: "The gateway checks the owner's passkey itself"
     owner: Mindburn Labs core team (kernel)
     claim: >-
       helm-gateway verifies the owner's own WebAuthn assertion itself
@@ -6930,6 +6930,7 @@ controls:
       - "Any enrolled human approves, not only the genesis owner: the owner delegates approval by approving the plan that enrols another human's passkey."
       - "The receipt binding is unchanged (binding v1 names the approver principal and any step-up proof's issuer and jti); the approval row keeps the assertion for a later binding version, so an offline verifier cannot yet check it from receipts alone."
       - "A Postgres role with UPDATE on authority_approvals can rewrite a recorded assertion; the receipt chain, not this table, is the tamper-evident record."
+      - "The gateway's own database account stands inside this control: whoever holds it, or the gateway itself, can write principals, passkeys, mandates and limits without an approval."
     tests:
       allowed:
         - "core/pkg/gateway/admission.TestVerifyAssertionAcceptsTheApproversOwnPasskey"

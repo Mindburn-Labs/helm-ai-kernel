@@ -275,6 +275,20 @@ func TestExportArchiveHoldsOnlyTheExport(t *testing.T) {
 	}
 }
 
+// TestExportArchiveMakesItsParentFolder covers --out below a folder that does
+// not exist yet, for a folder name and for an archive name.
+func TestExportArchiveMakesItsParentFolder(t *testing.T) {
+	src, root := packSource(t), t.TempDir()
+	for name, archive := range map[string]string{"a/b/pack": "a/b/pack.tar", "c/d/pack.tar": "c/d/pack.tar"} {
+		if code, _, stderr := runCLI(t, "export", "--tar", "--evidence", src, "--out", filepath.Join(root, name)); code != 0 {
+			t.Fatalf("--out %s: exit = %d, stderr=%q", name, code, stderr)
+		}
+		if names := tarNames(t, filepath.Join(root, archive)); !strings.Contains(names, "01_SCORE.json") {
+			t.Fatalf("--out %s: archive holds %s", name, names)
+		}
+	}
+}
+
 func TestPackCreateTakesReceiptsAndNothingElse(t *testing.T) {
 	run := func(t *testing.T, name, content string) (code int, out string) {
 		t.Chdir(t.TempDir())

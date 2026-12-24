@@ -28,9 +28,72 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.14.1]
+
+This release repairs what v0.14.0 did not hold: what an export copies, what
+`verify` reads, what a stop holds back, and what happens when the Claude Code
+hook fails. If you exported evidence, installed the Claude Code hook or run the
+gateway, read the first four entries under Security: each needs a step from you.
+
 ### Security
 
-- `helm-ai-kernel verify` reads every receipt file of a pack. It reads
+- **Exports of earlier versions can hold your keys.** Up to and including
+  v0.14.0, `export`, `receipts export` and `pack create` copied any folder that
+  they were given. If that was HELM's data folder (`~/.helm-ai-kernel` unless you
+  chose another), the output holds the keys that sign your receipts, the local
+  API key, and the database of stored provider credentials with its key. These
+  commands now refuse a folder that is not an evidence pack. Look into the
+  archives that you shared: `tar -tf <archive> | grep -E '\.key|\.seed'`. An
+  NDJSON file of `receipts export --ndjson` can hold them as lines: look there for
+  lines that are no receipts. If a key is there:
+  1. Stop HELM, move the data folder away and run `setup` or the server again.
+     HELM makes new keys.
+  2. Revoke at each provider the credentials that were stored in HELM, and
+     connect them anew.
+  3. Give the new public keys to whoever checks your receipts and tell them to
+     stop trusting the old ones. Old receipts still verify with the old key, but
+     no longer prove who signed them.
+- A Claude Code hook that crashes, times out or cannot start no longer lets the
+  action through. Claude Code runs the action in that case unless the hook says
+  `"onFailure": "block"`, and `setup claude-code` did not write it. Now it does.
+  Claude Code 2.1.295 or later is needed; older versions ignore the field.
+  **Update an existing install:** run `helm-ai-kernel setup status claude-code`
+  in the project, or with `--scope user` for a user install, then the
+  `setup repair` command that it prints. It keeps your policy profile and signing
+  seed. Codex has no such setting, so a broken hook there still lets calls
+  through.
+- If you use the gateway's provisioning plans or work reassignments, a stop did
+  not reliably hold back a change that a workload had already claimed. Up to and
+  including v0.14.0 the gateway still applied a plan (since v0.11.0) after a stop
+  of its tenant, its effect type, its requester or its workload, and a
+  reassignment (since v0.11.2) after a stop of its requester or its workload; a
+  revocation also after a stop of its effect type. Now the gateway reads the stops
+  again, in the tenant's stop order, when it applies the change. Severity: medium
+  (CVSS 3.1: 5.3). **Update every gateway instance.** Then run this query as
+  a superuser or a role with `BYPASSRLS`, or as any other role once per tenant
+  after `SET app.current_tenant = '<tenant>'`. Without that setting such a role,
+  the owner of the schema too, sees no rows and no error. The query lists the
+  changes to look at: those read back after a stop, and those never read back.
+  Revoke what a stopped change granted.
+
+  ```sql
+  SELECT a.tenant_id, a.attempt_id, a.effect_type, a.target, a.state, p.consumed_at AS claimed, s.created_at AS stopped, s.scope_kind, s.scope_key, o.observed_at AS read_back
+  FROM authority_effect_attempts a
+  JOIN authority_permits p USING (tenant_id, attempt_id)
+  JOIN authority_stops s USING (tenant_id)
+  LEFT JOIN authority_observations o ON o.tenant_id = a.tenant_id AND o.attempt_id = a.attempt_id AND o.outcome = 'SUCCEEDED'
+  WHERE a.effect_type IN ('helm.authority.provision.v1', 'helm.authority.narrow.v1', 'helm.authority.work_reassignment.grant.v1', 'helm.authority.work_reassignment.revoke.v1')
+    AND COALESCE(LEAST(s.lifted_at, s.expires_at), 'infinity') > p.consumed_at
+    AND (s.created_at < o.observed_at OR o.observed_at IS NULL AND a.state IN ('DISPATCHING', 'DISPATCHED', 'UNKNOWN', 'ESCALATED_TO_HUMAN'))
+    AND (s.scope_kind = 'tenant' AND a.effect_type = 'helm.authority.provision.v1'
+      OR s.scope_kind = 'effect_type' AND s.scope_key = a.effect_type AND a.effect_type <> 'helm.authority.work_reassignment.grant.v1'
+      OR s.scope_kind = 'principal' AND s.scope_key IN (a.requester_principal_id, a.requester_actor_id, p.claimed_by_principal_id, p.claimed_by_actor_id))
+  ORDER BY s.created_at;
+  ```
+
+- `helm-ai-kernel verify` reads every receipt file of a pack. v0.14.0 could pass a
+  forged receipt in a file named `r.JSON`, `r.txt` or `r.jsonl`, or inside an
+  attestation: verify again what you accepted with it. It reads
   `receipts/` and `02_PROOFGRAPH/receipts/` together, takes a file there that
   holds JSON with a receipt in it whatever its name, and checks signed receipts
   inside arrays, bundles and other objects, also in `07_ATTESTATIONS/`. A signed
@@ -42,14 +105,6 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `helm-ai-kernel verify`. The counts in its `receipt_signatures` check include
   all of them. It fails a bundle with more than 10,000 receipts that are not a
   receipt file of their own, and lists the first 100 errors of that check.
-- A Claude Code hook that crashes, times out or cannot start no longer lets the
-  action through. Claude Code runs the action in that case unless the hook says
-  `"onFailure": "block"`, and `setup claude-code` did not write it. Now it does.
-  Claude Code 2.1.295 or later is needed; older versions ignore the field.
-  **Update an existing install:** run `helm-ai-kernel setup status claude-code`
-  in the project, or with `--scope user` for a user install, then the
-  `setup repair` command that it prints. It keeps your policy profile and signing seed. Codex has no such
-  setting, so a broken hook there still lets calls through.
 
 ### Changed
 
@@ -76,13 +131,16 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   `docker volume rm`, `docker system prune --volumes`, and the same commands of
   `docker-compose`, `podman` and `podman-compose`. The default profile denies
   them. A profile that grants `shell.operate` allows them and keeps the receipt.
+  For `podman` this includes `rm -f`, `system reset`, `machine rm`,
+  `machine reset` and `kube down --force`.
 - The same rule covers a command of these tools whose subcommand or option is
-  computed at run time, such as `gh api $URL` or `docker compose $FILES up`.
+  computed at run time, such as `gh api $URL`, `podman rm "$NAME"` or `docker compose $FILES up`.
   Reads, help and dry runs pass. See `docs/reference/workstation-governance.md`.
 - The conformance checklist requires two more checks.
   `delegation.narrowing_only` was optional; it now names the managed policy tests
   and is required. `delegation.session_tools` is new: a delegate cannot use a
   tool that its session was not granted.
+- The Java SDK uses Jackson 2.23.1, Gson 2.15.0 and protobuf-java 4.37.1.
 
 ### Fixed
 
@@ -101,9 +159,14 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   moved, and `setup status` reports it. Setup used to add a second hook, and
   remove left the first one. A hook that starts a program of another name,
   such as your own wrapper around HELM, is left alone.
+- `setup remove` names a HELM hook of the same data folder that stays in the
+  other scope, with the command that removes it. It said `removed` and left the
+  hook of the project when it had looked at the user's settings only.
 - For Claude Code, setup without `--data-dir` keeps the data folder of the
   install. An MCP server that `connect` wrote, or that you gave a policy, an
   environment or another setting, is left alone.
+- The documentation gives Claude Desktop a settings entry that works. The release
+  file `helm-ai-kernel.mcpb` holds only a Linux program and does not start there.
 - `POST /api/v1/evidence/verify` says that a bundle holds too many signed objects
   to check. It gave a count of invalid receipts that it had not checked.
 - `verify --require-tee` names a receipt that it cannot read, and no longer adds
@@ -115,12 +178,9 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
   wait only for the acts already under way, and stops and fences have database
   connections of their own. Each gateway process opens at most 44 connections
   to PostgreSQL. Update every instance: the fix holds once no older one is left.
-- A stop also holds back an authority plan or a work reassignment that was
-  claimed and is not applied yet. Up to and including v0.14.0 it went through: a
-  plan (since v0.11.0) after a stop of its tenant, its requester or its workload,
-  a reassignment (since v0.11.2) after a stop of its requester or its workload.
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
-  `terraform`, `git` and `kubectl`.
+  `terraform`, `git` and `kubectl`, nor `aws lambda invoke` after
+  `--cli-binary-format`.
 - The conformance guide's command for the gate tests works. It asked for the
   `conformance` build tag, and `core/pkg/governance` did not compile with it.
 - `export`, `receipts export`, `evidence seal` and `evidence attach-host-chain`
@@ -166,15 +226,25 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - `mcp --help` lists the subcommands.
 - `verify receipt` and `workstation verify-decision` print no colour codes into a pipe or a file, or when `NO_COLOR` is set.
 - `dev` starts in a directory that `init` prepared, and its help no longer promises a hot reload.
+- `helm-ai-kernel verify --online` asks for a proof ledger when none is named and
+  exits 2. It used to call an address that does not exist and then report a sound
+  pack as failed. Name a ledger with `--ledger-url` or `HELM_LEDGER_URL`; the
+  offline checks need none.
 - `connect`, `login` and `control-plane pair` say what to do when the default control plane has no address.
 - `skills search` outside a checkout of the source repository says that it needs one.
 - `scan` and `verify-scan` say how to build `helm-risk-scan`, which is not in a release yet, and the start screen no longer suggests it.
 - Setup and removal of the Hermes hook keep the comments and the key order of `~/.hermes/config.yaml`. A file with more than one YAML document is refused and stays as it is.
 - The Quickstart gets a signed `ALLOW`, `DENY` and `ESCALATE` receipt from the installed CLI and verifies each one offline. `make first-use` does the same.
 - The documentation no longer names `mcp quarantine`, which does not exist. The SDK pages say how to install the newest release from its registry.
+- Binaries name their commit with 12 characters, so that a release can be rebuilt
+  byte for byte.
+- `sdk/go` retracts v1.2.3, which was published by accident and holds no SDK code,
+  and v1.2.4, which was published only to carry the retraction.
 
 ### Removed
 
+- Demo, benchmark and proof scripts, sample payloads and `observability/` files
+  that nothing used.
 - The `conformance` build tag and the Go code behind it, which no program, script
   or test run used: `governance.LocalKMS`, `identity.SCIMServer` and
   `identity.ConditionalAccessEngine`. A default build exports none of them.

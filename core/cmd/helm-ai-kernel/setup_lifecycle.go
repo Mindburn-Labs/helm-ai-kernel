@@ -522,7 +522,48 @@ func runSetupRemoveCmd(args []string, stdout, stderr io.Writer) int {
 		summary.ClientState = "removed"
 	}
 	printSetupSummary(stdout, summary, opts.JSON)
+	printHooksOfOtherScopes(stderr, opts)
 	return 0
+}
+
+// printHooksOfOtherScopes names a HELM hook that a removal did not look at.
+// Claude Code blocks every matched call when the program of the hook is gone.
+func printHooksOfOtherScopes(w io.Writer, opts setupOptions) {
+	for _, scope := range setupInspectionScopes(opts.Target) {
+		if scope == opts.Scope {
+			continue
+		}
+		// Without --data-dir each scope has the folder that its own hook names.
+		dataDir := ""
+		if !opts.dataDirDefault {
+			dataDir = opts.DataDir
+		}
+		other, code := normalizeSetupOptions(setupOptions{Target: opts.Target, Scope: scope, DataDir: dataDir}, w)
+		if code != 0 {
+			continue
+		}
+		summary, err := buildSetupSummary(other)
+		if err != nil {
+			fmt.Fprintf(w, "setup remove: the %s scope was not checked: %v\n", scope, err)
+			continue
+		}
+		hooks, err := setupInstalledHookCommands(other, summary.HookConfigPath, summary.BinaryPath)
+		if err != nil {
+			fmt.Fprintf(w, "setup remove: the %s scope was not checked: %v\n", scope, err)
+			continue
+		}
+		if len(hooks) == 0 {
+			continue
+		}
+		command := "helm-ai-kernel setup remove " + opts.Target + " --scope " + scope
+		if scope == "project" {
+			command += " --workspace " + shellQuote(other.Workspace)
+		}
+		if dataDir != "" {
+			command += " --data-dir " + shellQuote(other.DataDir)
+		}
+		fmt.Fprintf(w, "A HELM hook is still installed in %s. To remove it, run `%s --yes`.\n", summary.HookConfigPath, command)
+	}
 }
 
 func setupStatusHealthy(summary setupSummary) bool {

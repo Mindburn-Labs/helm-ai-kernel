@@ -58,7 +58,7 @@ Local `mcp approve` rejects opaque local approval metadata. For text output use
 | Agent tries to... | HELM does this | Proof |
 | --- | --- | --- |
 | Run a destructive shell command¹ | `DENY` | signed receipt |
-| Use an unknown MCP tool | `ESCALATE` | quarantine record |
+| Use a tool of an MCP server you did not approve | `DENY` | signed receipt |
 | Read protected secrets from a shell command¹ | `DENY` | fail-closed receipt |
 | Run work that a policy allows | `ALLOW` | signed receipt² |
 | Export a review bundle | verify offline | EvidencePack |
@@ -121,7 +121,7 @@ unavailable, use a compatible native Go toolchain instead.
 ```bash
 git clone https://github.com/Mindburn-Labs/helm-ai-kernel.git
 cd helm-ai-kernel
-git checkout v0.14.0
+git checkout v0.14.1
 mise trust
 mise install
 mise exec -- make build
@@ -137,8 +137,8 @@ Kernel executable installs.
 
 | Release target | SDK pointers after publication |
 | --- | --- |
-| `v0.14.0` | `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.0` |
-| `v0.14.0` | `io.github.mindburnlabs:helm-sdk:0.14.0` |
+| `v0.14.1` | `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.14.1` |
+| `v0.14.1` | `io.github.mindburnlabs:helm-sdk:0.14.1` |
 
 Apache-2.0. See [LICENSE](LICENSE), [SECURITY.md](SECURITY.md), and
 [CONTRIBUTING.md](CONTRIBUTING.md).

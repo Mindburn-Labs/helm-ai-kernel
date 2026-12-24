@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -25,13 +24,6 @@ type onlineProofResponse struct {
 }
 
 func verifyOnlineProof(report *verifier.VerifyReport, ledgerURL string) (*onlineProofResponse, error) {
-	if ledgerURL == "" {
-		ledgerURL = os.Getenv("HELM_LEDGER_URL")
-	}
-	if ledgerURL == "" {
-		ledgerURL = "https://mindburn.org/api/proof/verify"
-	}
-
 	body, err := json.Marshal(map[string]any{
 		"envelope_id": report.EnvelopeID,
 		"sealed_at":   report.SealedAt,
@@ -50,16 +42,16 @@ func verifyOnlineProof(report *verifier.VerifyReport, ledgerURL string) (*online
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Post(ledgerURL, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("public proof API unavailable: %w", err)
+		return nil, fmt.Errorf("proof ledger unavailable: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		data, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, fmt.Errorf("public proof API returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return nil, fmt.Errorf("proof ledger returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
 	}
 	var proof onlineProofResponse
 	if err := json.NewDecoder(resp.Body).Decode(&proof); err != nil {
-		return nil, fmt.Errorf("invalid public proof response: %w", err)
+		return nil, fmt.Errorf("invalid proof ledger response: %w", err)
 	}
 	return &proof, nil
 }

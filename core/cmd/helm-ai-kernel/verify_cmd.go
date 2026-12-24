@@ -5,6 +5,7 @@ package main
 // claimed for this CLI verification path.
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"encoding/hex"
@@ -87,8 +88,8 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	cmd.StringVar(&bundle, "bundle", "", "Path to EvidencePack directory or archive")
 	cmd.BoolVar(&jsonOutput, "json", false, "Output results as JSON to stdout")
 	cmd.StringVar(&jsonOutFile, "json-out", "", "Write structured audit report to file (auditor mode)")
-	cmd.BoolVar(&online, "online", false, "Verify pack metadata against the public proof ledger after offline checks pass")
-	cmd.StringVar(&ledgerURL, "ledger-url", "", "Public proof verification URL")
+	cmd.BoolVar(&online, "online", false, "After the offline checks pass, compare the pack metadata with the proof ledger that --ledger-url names")
+	cmd.StringVar(&ledgerURL, "ledger-url", "", "Address of the proof ledger for --online (or set HELM_LEDGER_URL). There is no public one yet")
 	cmd.StringVar(&profile, "profile", "", "Evidence trust profile: dev-local, team, customer, high-assurance (default: active config or dev-local)")
 	cmd.BoolVar(&allowSelfAttested, "allow-self-attested", false,
 		"Accept a dev-local seal whose verification key is carried inside the pack. "+
@@ -132,6 +133,11 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if bundle == "" {
 		_, _ = fmt.Fprintln(stderr, "Error: evidence pack path is required")
+		return 2
+	}
+	ledgerURL = cmp.Or(ledgerURL, os.Getenv("HELM_LEDGER_URL"))
+	if online && ledgerURL == "" {
+		_, _ = fmt.Fprintln(stderr, "Error: --online needs a proof ledger, and there is no public one yet. Name yours with --ledger-url or HELM_LEDGER_URL, or leave out --online: the offline checks need no service")
 		return 2
 	}
 	// Every occurrence of the flag adds to the required set.
@@ -224,7 +230,7 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 		} else if !proof.Verified {
 			reason := proof.Error
 			if reason == "" {
-				reason = "public proof API did not verify this pack"
+				reason = "the proof ledger did not verify this pack"
 			}
 			report.Checks = append(report.Checks, verifier.CheckResult{
 				Name:   "online_proof",
@@ -236,7 +242,7 @@ func runVerifyCmd(args []string, stdout, stderr io.Writer) int {
 			report.Checks = append(report.Checks, verifier.CheckResult{
 				Name:   "online_proof",
 				Pass:   true,
-				Detail: "public proof API verified pack metadata",
+				Detail: "the proof ledger verified the pack metadata",
 			})
 			mergeOnlineProof(report, proof)
 		}

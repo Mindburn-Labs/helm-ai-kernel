@@ -292,6 +292,7 @@ func TestClassifyPassesHostedDataNearMisses(t *testing.T) {
 		"podman-compose --no-cleanup --dry-run down -v",
 		"aws lambda --cli-binary-format raw-in-base64-out invoke --function-name delete-user out.json",
 		"aws ec2 --debug describe-instances",
+		"aws --cli-binary-format raw-in-base64-out lambda invoke --function-name f out.json",
 		"docker compose --workdir . ps",
 		"docker compose --new-option x up -d",
 		`docker compose -f"$FILE" up -d`,

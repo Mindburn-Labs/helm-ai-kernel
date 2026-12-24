@@ -12,7 +12,8 @@ and can set a custom base URL. HELM stays local, forwards the request, then hold
 every tool call in the response for a Guardian decision: a denied call never
 reaches the client, and each decision gets a receipt. A stream that declares
 tools is refused, and a stream without tools passes through without a receipt
-(`controls.yaml` CTL-031).
+(`controls.yaml` CTL-031). Coding agents stream their tool calls, so they do not
+work through this proxy: use [the agent hook](agent-clients.md) for them.
 
 ## Start Locally
 

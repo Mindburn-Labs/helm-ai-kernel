@@ -12,7 +12,7 @@ python -m pip install .
 ```
 
 The newest release is on PyPI: `python -m pip install helm-sdk`. This source is
-version `0.14.0`.
+version `0.14.1`.
 
 ## Local Development
 

@@ -145,6 +145,12 @@ test-sdk-rust:
 test-sdk-java:
 	cd sdk/java && bash ../../scripts/ci/maven_retry.sh -q test
 
+# Adds the SHA-256 of every file that the Java build takes from Maven Central.
+# Use the Maven version of the CI runner: the build plugins depend on it.
+.PHONY: java-checksums
+java-checksums:
+	cd sdk/java && bash ../../scripts/ci/maven_retry.sh --record -q dependency:go-offline test package
+
 sdk-openapi-check:
 	bash scripts/sdk/openapi_check.sh
 

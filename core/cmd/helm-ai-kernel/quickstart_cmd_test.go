@@ -356,6 +356,19 @@ func TestVerifyCmdOnlineUsesLedgerURL(t *testing.T) {
 	}
 }
 
+// Without a ledger the command says so before it judges the pack: a missing
+// service must not read as a failed verification.
+func TestVerifyCmdOnlineAsksForALedger(t *testing.T) {
+	t.Setenv("HELM_LEDGER_URL", "")
+	bundle := createMinimalVerifiableBundle(t)
+	var stdout, stderr bytes.Buffer
+
+	code := runVerifyCmd([]string{"--allow-self-attested", bundle, "--online"}, &stdout, &stderr)
+	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "--ledger-url") {
+		t.Fatalf("exit code = %d stderr=%s stdout=%s", code, stderr.String(), stdout.String())
+	}
+}
+
 func TestVerifyCmdRejectsBundledConformancePublicKey(t *testing.T) {
 	bundle := createMinimalVerifiableBundle(t)
 	pub, priv, err := ed25519.GenerateKey(nil)

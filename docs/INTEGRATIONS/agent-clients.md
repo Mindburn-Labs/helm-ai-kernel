@@ -38,11 +38,23 @@ helm-ai-kernel setup deepseek --scope user --dry-run --json
 | Windsurf | `helm-ai-kernel setup --client windsurf --print-config` |
 | VS Code | `helm-ai-kernel setup --client vscode --print-config` |
 
-Claude Desktop uses a bundle:
+Claude Desktop starts an MCP server from its settings file. Open **Settings >
+Developer > Edit Config** and add HELM with full paths; `command -v
+helm-ai-kernel` prints the first one:
 
-```bash
-helm-ai-kernel mcp pack --client claude-desktop --out helm-ai-kernel.mcpb
+```json
+{
+  "mcpServers": {
+    "helm-ai-kernel": {
+      "command": "/opt/homebrew/bin/helm-ai-kernel",
+      "args": ["mcp", "serve", "--transport", "stdio", "--data-dir", "/Users/you/.helm-ai-kernel"]
+    }
+  }
+}
 ```
+
+Do not use the release file `helm-ai-kernel.mcpb` for this. It holds only a Linux
+program and does not start in Claude Desktop.
 
 ## What HELM Does
 

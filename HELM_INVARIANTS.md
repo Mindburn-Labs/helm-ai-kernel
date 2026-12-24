@@ -164,7 +164,7 @@ is `observed-only` or `unmanaged`, with the reason.
 | CTL-061 | TON Acton runs local, fork and testnet only, and never tenant code beside a key | enforced | — |
 | CTL-062 | Gateway sandbox effects stay in their tenant and hold no provider key | enforced | — |
 | CTL-067 | An authority plan's stage is a ceiling on what it grants | enforced | — |
-| CTL-068 | Authority comes from the owner's passkey | enforced | — |
+| CTL-068 | The gateway checks the owner's passkey itself | enforced | — |
 | CTL-063 | The evaluated action and its effect class come from the request tuple and the catalog | enforced | — |
 | CTL-064 | Receipt verifiers match member names exactly and do not check unversioned receipts | enforced | — |
 | CTL-065 | A Skill Pack is first party only by a digest compiled into the binary | enforced | — |

@@ -28,6 +28,13 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+### Changed
+
+- **A failed gateway tool call says what was observed.** The MCP endpoint
+  returned the typed `result` and its `observation` only for a call that
+  succeeded. A call observed as `failed` now carries both, when the gateway
+  recorded them. It is still an error with its `reason_code`.
+
 ## [0.14.1]
 
 This release repairs what v0.14.0 did not hold: what an export copies, what

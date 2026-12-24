@@ -28,6 +28,8 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.14.1]
+
 This release repairs what v0.14.0 did not hold: what an export copies, what
 `verify` reads, what a stop holds back, and what happens when the Claude Code
 hook fails. If you exported evidence, installed the Claude Code hook or run the
@@ -59,12 +61,34 @@ gateway, read the first four entries under Security: each needs a step from you.
   `setup repair` command that it prints. It keeps your policy profile and signing
   seed. Codex has no such setting, so a broken hook there still lets calls
   through.
-- A stop also holds back an authority plan or a work reassignment that was
-  claimed and is not applied yet. Up to and including v0.14.0 the gateway applied
-  it: a plan (since v0.11.0) after a stop of its tenant, its effect type, its
-  requester or its workload, a reassignment (since v0.11.2) after a stop of its
-  requester or its workload. **Update every gateway instance**, and check what was
-  applied after a stop that you gave.
+- If you use the gateway's provisioning plans or work reassignments, a stop did
+  not reliably hold back a change that a workload had already claimed. Up to and
+  including v0.14.0 the gateway still applied a plan (since v0.11.0) after a stop
+  of its tenant, its effect type, its requester or its workload, and a
+  reassignment (since v0.11.2) after a stop of its requester or its workload; a
+  revocation also after a stop of its effect type. Now the gateway reads the stops
+  again, in the tenant's stop order, when it applies the change. Severity: medium
+  (CVSS 3.1: 5.3). **Update every gateway instance.** Then run this query as the
+  owner of the schema, or once per tenant. It lists the changes to look at: those
+  read back after a stop, and those never read back. Revoke what a stopped change
+  granted.
+
+  ```sql
+  SELECT a.tenant_id, a.attempt_id, a.effect_type, a.target, a.state, p.consumed_at AS claimed, s.created_at AS stopped, s.scope_kind, s.scope_key, o.observed_at AS read_back
+  FROM authority_effect_attempts a
+  JOIN authority_permits p USING (tenant_id, attempt_id)
+  JOIN authority_stops s USING (tenant_id)
+  LEFT JOIN authority_observations o ON o.tenant_id = a.tenant_id AND o.attempt_id = a.attempt_id AND o.outcome = 'SUCCEEDED'
+  WHERE a.effect_type IN ('helm.authority.provision.v1', 'helm.authority.narrow.v1', 'helm.authority.work_reassignment.grant.v1', 'helm.authority.work_reassignment.revoke.v1')
+    AND s.created_at > p.consumed_at
+    AND (s.created_at < o.observed_at OR o.observed_at IS NULL AND a.state IN ('DISPATCHING', 'DISPATCHED', 'UNKNOWN'))
+    AND (s.lifted_at IS NULL OR o.observed_at IS NULL OR s.lifted_at > o.observed_at)
+    AND (s.scope_kind = 'tenant' AND a.effect_type = 'helm.authority.provision.v1'
+      OR s.scope_kind = 'effect_type' AND s.scope_key = a.effect_type AND a.effect_type <> 'helm.authority.work_reassignment.grant.v1'
+      OR s.scope_kind = 'principal' AND s.scope_key IN (a.requester_principal_id, a.requester_actor_id, p.claimed_by_principal_id, p.claimed_by_actor_id))
+  ORDER BY s.created_at;
+  ```
+
 - `helm-ai-kernel verify` reads every receipt file of a pack. v0.14.0 could pass a
   forged receipt in a file named `r.JSON`, `r.txt` or `r.jsonl`, or inside an
   attestation: verify again what you accepted with it. It reads
@@ -149,10 +173,6 @@ gateway, read the first four entries under Security: each needs a step from you.
   wait only for the acts already under way, and stops and fences have database
   connections of their own. Each gateway process opens at most 44 connections
   to PostgreSQL. Update every instance: the fix holds once no older one is left.
-- A stop also holds back an authority plan or a work reassignment that was
-  claimed and is not applied yet. Up to and including v0.14.0 it went through: a
-  plan (since v0.11.0) after a stop of its tenant, its requester or its workload,
-  a reassignment (since v0.11.2) after a stop of its requester or its workload.
 - The hook no longer denies `--version` and `--help` of `docker`, `aws`,
   `terraform`, `git` and `kubectl`, nor `aws lambda invoke` after
   `--cli-binary-format`.

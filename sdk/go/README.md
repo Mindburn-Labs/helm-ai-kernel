@@ -10,8 +10,8 @@ Typed Go client for the HELM kernel HTTP API.
 go get github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@latest
 ```
 
-Version truth is the repository `VERSION` file (`0.14.0` for this source target).
-Go module releases have a subdirectory tag of the form `sdk/go/v0.14.0`.
+Version truth is the repository `VERSION` file (`0.14.1` for this source target).
+Go module releases have a subdirectory tag of the form `sdk/go/v0.14.1`.
 
 ## Local Test
 

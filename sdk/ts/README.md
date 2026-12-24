@@ -10,7 +10,7 @@ Typed TypeScript client for the retained HELM kernel API.
 npm install @mindburn/helm-ai-kernel
 ```
 
-To build this source, version `0.14.0`, instead:
+To build this source, version `0.14.1`, instead:
 
 ```bash
 cd sdk/ts

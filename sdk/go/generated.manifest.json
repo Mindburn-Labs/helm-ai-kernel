@@ -2,13 +2,13 @@
   "files": [
     {
       "path": "client/types_gen.go",
-      "sha256": "84119ee940f4d7d14449177a908cb2b4d7ef46d2ede0eca15470e6a6061e5143"
+      "sha256": "21134df8f949b2f72f4c266841f6b228364662b96e1d63f29deda68f95214672"
     }
   ],
   "generator": "openapitools/openapi-generator-cli:v7.4.0@sha256:579832bed49ea6c275ce2fb5f2d515f5b03d2b6243f3c80fa8430e4f5a770e9a",
   "sdk": "go",
   "source": {
-    "sha256": "f16751c6177f08989e6625e743c1c7b816462226dca13c44689224e20eaa2caf",
+    "sha256": "8d64d453175322d3030e736715104b5d9422ed99ad249b3dd893ef3c2fd0ca62",
     "spec": "api/openapi/helm.openapi.yaml"
   }
 }

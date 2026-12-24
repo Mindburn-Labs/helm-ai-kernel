@@ -11,12 +11,13 @@
 # from it only when its SHA-256 is in sdk/java/.mvn/checksums/checksums.sha256,
 # which was recorded from Maven Central itself. The mirror fills a local
 # repository of its own, and the usual one takes the files over only after the
-# whole run passed. After a change of pom.xml, `make java-checksums` records the
-# list anew.
+# whole run passed. After a change of pom.xml, `make java-checksums` adds what the
+# list lacks. The build plugins depend on the version of Maven, so run it with the
+# version of the CI runner.
 #
 # Use it only for goals that upload nothing. Usage:
 #   maven_retry.sh <mvn arguments>            run, with retries
-#   maven_retry.sh --record <mvn arguments>   run once and record the list
+#   maven_retry.sh --record <mvn arguments>   run once and add to the list
 set -euo pipefail
 
 # With -q, a refusal while Maven looks up a plugin prefix prints only the last form.
@@ -37,10 +38,10 @@ trap 'rm -rf "$work"' EXIT
 
 if [[ "${1:-}" == --record ]]; then
   shift
-  : > "$list/checksums.sha256"
+  mv "$list/checksums.sha256" "$work/before"
   mvn --batch-mode "-Dmaven.repo.local=$work/recorded" "${checked[@]}" \
     -Daether.artifactResolver.postProcessor.trustedChecksums.record=true "$@"
-  LC_ALL=C sort -k2 -o "$list/checksums.sha256" "$list/checksums.sha256"
+  LC_ALL=C sort -u -k2 -o "$list/checksums.sha256" "$work/before" "$list/checksums.sha256"
   exit 0
 fi
 

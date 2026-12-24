@@ -1017,8 +1017,10 @@ writes the stop row with its issuer.
   its place alone: a stop, a recovery fence and its checkpoint, a plan of
   `helm.authority.narrow.v1` and the revocation of reassigned work. Each waits
   for the transactions already under way and no longer; later acts wait behind
-  it and then see it. A repeated stop, a caller who may not stop and a used
-  token are answered before the queue.
+  it and then see it. A provisioning plan and a new assignment of work share a
+  place when they are applied, and refuse once a stop that covers them has
+  answered. A repeated stop, a caller who may not stop and a used token are
+  answered before the queue.
 - **How long.** A transaction never holds a provider call. The gateway ends it
   after two minutes, and PostgreSQL ends one in the queue whose client has been
   silent for two minutes. One whose caller gives up leaves the queue at once.
@@ -1026,11 +1028,10 @@ writes the stop row with its issuer.
   and 8 for stops and fences. One tenant holds at most 16 of the first and one
   of the second, so the others are served while the transactions of one or
   two tenants wait. A third waiting tenant can take the rest.
-- **Not in the queue** are a provisioning plan, a lift, the registration of
-  principals, a new assignment of work and the activation of a policy
-  generation. Under load they still wait for the rows they change. While
-  instances of an older version run beside new ones, a stop waits for the older
-  ones as it did before.
+- **Not in the queue** are a lift, the registration of principals and the
+  activation of a policy generation. Under load they still wait for the rows they
+  change. While instances of an older version run beside new ones, a stop waits
+  for the older ones as it did before.
 - **The Console's emergency stop (HELM-799)** is a tenant `Stop`.
 
 **Lift.** `Lift` takes a single-use `helm.gateway.stop` token bound to the

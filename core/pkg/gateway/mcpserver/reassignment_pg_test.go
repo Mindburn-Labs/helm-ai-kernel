@@ -21,6 +21,7 @@ import (
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/reassignment"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
@@ -467,6 +468,97 @@ func TestPostgresEmptyDrainGrantsNoRetainedHistory(t *testing.T) {
 	if failed || fresh["attempt_id"] == nil || e.count(tenantA, `SELECT count(*) FROM authority_reassignment_members`) != 0 {
 		t.Fatalf("the recipient's current new admission failed or gained history: %v", fresh)
 	}
+}
+
+// A stop of whoever asked for a grant, after its claim, holds the grant back.
+func TestPostgresAStoppedRequesterGrantsNothing(t *testing.T) {
+	e := newEnv(t)
+	raw, _ := signedGrantManifest(t, []string{}, time.Now().UTC().Truncate(time.Second), "worker", "", "")
+	effect := seedReassignmentApproval(t, e, raw)
+	_, err := e.owner.Exec(`INSERT INTO authority_stops (tenant_id, stop_id, scope_kind, scope_key, reason, issued_by)
+		VALUES ($1, gen_random_uuid(), 'principal', 'svc:compiler', 'incident', 'human-b')`, tenantA)
+	must(t, err)
+	installer, err := reassignment.New(e.runtime)
+	must(t, err)
+	digest := sha256.Sum256(raw)
+	if got := installer.Dispatch(t.Context(), nil, effect, digest[:]); got.Status != adapters.DispatchNotSent || got.Reason != contracts.ReasonEmergencyStopFenced {
+		t.Fatalf("a grant whose requester is stopped = %+v", got)
+	}
+}
+
+// A stop that is on its way when the grant is to be installed has its turn first,
+// whatever isolation the database gives by default.
+func TestPostgresAGrantWaitsForAStopOnItsWay(t *testing.T) {
+	for _, isolation := range []string{"read committed", "repeatable read"} {
+		t.Run(isolation, func(t *testing.T) {
+			e := newEnv(t)
+			raw, _ := signedGrantManifest(t, []string{}, time.Now().UTC().Truncate(time.Second), "worker", "", "")
+			effect := seedReassignmentApproval(t, e, raw)
+			e.runtime.SetMaxOpenConns(1)
+			_, err := e.runtime.Exec(`SELECT set_config('default_transaction_isolation', $1, false)`, isolation)
+			must(t, err)
+			installer, err := reassignment.New(e.runtime)
+			must(t, err)
+			stop, err := e.owner.BeginTx(t.Context(), nil)
+			must(t, err)
+			defer func() { _ = stop.Rollback() }()
+			must(t, mandates.TakePlace(t.Context(), stop, tenantA))
+			var pid int
+			must(t, stop.QueryRow(`INSERT INTO authority_stops (tenant_id, stop_id, scope_kind, scope_key, reason, issued_by)
+				VALUES ($1, gen_random_uuid(), 'principal', 'svc:compiler', 'incident', 'human-b') RETURNING pg_backend_pid()`, tenantA).Scan(&pid))
+			answered := make(chan adapters.DispatchResult, 1)
+			digest := sha256.Sum256(raw)
+			go func() { answered <- installer.Dispatch(context.WithoutCancel(t.Context()), nil, effect, digest[:]) }()
+			for waits := false; !waits; time.Sleep(10 * time.Millisecond) {
+				must(t, e.owner.QueryRow(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waits))
+				if len(answered) > 0 {
+					t.Fatalf("the grant did not wait: %+v", <-answered)
+				}
+			}
+			must(t, stop.Commit())
+			if got := <-answered; got.Status != adapters.DispatchNotSent || got.Reason != contracts.ReasonEmergencyStopFenced {
+				t.Fatalf("a grant after the stop = %+v", got)
+			}
+		})
+	}
+}
+
+// What was applied before a stop is reported as applied when it is sent again,
+// and a revocation is held back by a stop of its requester, not of the tenant.
+func TestPostgresAStopLeavesAnAppliedReassignment(t *testing.T) {
+	e := newEnv(t)
+	installer, err := reassignment.New(e.runtime)
+	must(t, err)
+	stop := func(kind, key string) {
+		t.Helper()
+		_, err := e.owner.Exec(`INSERT INTO authority_stops (tenant_id, stop_id, scope_kind, scope_key, reason, issued_by)
+			VALUES ($1, gen_random_uuid(), $2, $3, 'incident', 'human-b')`, tenantA, kind, key)
+		must(t, err)
+	}
+	want := func(what string, effect adapters.Effect, status adapters.DispatchStatus) {
+		t.Helper()
+		digest := sha256.Sum256(effect.Arguments)
+		if got := installer.Dispatch(t.Context(), nil, effect, digest[:]); got.Status != status {
+			t.Fatalf("%s = %+v", what, got)
+		}
+	}
+	raw, manifest := signedGrantManifest(t, []string{}, time.Now().UTC().Truncate(time.Second), "worker", "", "")
+	grant := seedReassignmentApproval(t, e, raw)
+	revocation, err := json.Marshal(map[string]any{"schema": effectargs.AuthorityWorkReassignmentRevoke, "org_ref": "org:one",
+		"grant_id": manifest["reassignment_id"], "generation": 1, "reason": "incident"})
+	must(t, err)
+	revoke := adapters.Effect{EffectType: effectargs.AuthorityWorkReassignmentRevoke, Target: "org:one", Arguments: revocation,
+		Invocation: &adapters.Invocation{TenantID: tenantA, WorkspaceID: workspace, AttemptID: grant.Invocation.AttemptID, RequesterPrincipalID: "svc:compiler"}}
+	want("a grant", grant, adapters.DispatchSent)
+	stop("tenant", tenantA)
+	want("the same grant after a stop", grant, adapters.DispatchSent)
+	stop("principal", "svc:compiler")
+	want("a revocation whose requester is stopped", revoke, adapters.DispatchNotSent)
+	_, err = e.owner.Exec("DELETE FROM authority_stops WHERE scope_kind = 'principal'")
+	must(t, err)
+	want("a revocation while the tenant is stopped", revoke, adapters.DispatchSent)
+	stop("principal", "svc:compiler")
+	want("the same revocation after a stop", revoke, adapters.DispatchSent)
 }
 
 func TestPostgresRecoveryNamesTheExactRevokedGrantNotAnAttempt(t *testing.T) {

@@ -168,6 +168,10 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 - `mcp --help` lists the subcommands.
 - `verify receipt` and `workstation verify-decision` print no colour codes into a pipe or a file, or when `NO_COLOR` is set.
 - `dev` starts in a directory that `init` prepared, and its help no longer promises a hot reload.
+- `helm-ai-kernel verify --online` asks for a proof ledger when none is named and
+  exits 2. It used to call an address that does not exist and then report a sound
+  pack as failed. Name a ledger with `--ledger-url` or `HELM_LEDGER_URL`; the
+  offline checks need none.
 - `connect`, `login` and `control-plane pair` say what to do when the default control plane has no address.
 - `skills search` outside a checkout of the source repository says that it needs one.
 - `scan` and `verify-scan` say how to build `helm-risk-scan`, which is not in a release yet, and the start screen no longer suggests it.

@@ -27,7 +27,7 @@ func runLoginCmd(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&email, "email", "", "Account email address")
 	fs.StringVar(&password, "password", "", "Deprecated unsafe argv password input; use --password-stdin")
 	fs.BoolVar(&passwordStdin, "password-stdin", false, "Read account password from stdin")
-	fs.StringVar(&apiURL, "api-url", "", "Console API base URL (default: https://console.helm.mindburn.org)")
+	fs.StringVar(&apiURL, "api-url", "", "URL of your HELM control plane (or set HELM_CONTROL_PLANE_URL)")
 
 	if err := fs.Parse(args); err != nil {
 		return 2

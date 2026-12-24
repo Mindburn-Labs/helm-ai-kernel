@@ -61,7 +61,7 @@ type setupSummary struct {
 	HookMatcherOutdated       bool     `json:"hook_matcher_outdated,omitempty"`
 	HookMatcherMissingTools   []string `json:"hook_matcher_missing_tools,omitempty"`
 	HookMatcherUpgradeCommand string   `json:"hook_matcher_upgrade_command,omitempty"`
-	// HookFailsOpen is set when an installed Claude Code hook lacks
+	// HookFailsOpen is set when an installed Claude Code or Codex hook lacks
 	// "onFailure": "block", so a hook that fails lets the action through.
 	HookFailsOpen bool `json:"hook_fails_open,omitempty"`
 	// Warnings are what setup could not do for the user, such as a shared
@@ -193,9 +193,9 @@ func setupPlannedActions(opts setupOptions) []string {
 func setupHookInstallAction(target, path string) string {
 	switch target {
 	case "hermes":
-		return "configure the fail-closed Hermes pre_tool_call hook in " + path
+		return "configure the Hermes pre_tool_call hook in " + path
 	case "deepseek":
-		return "configure the fail-closed DeepSeek PreToolUse hook in " + path
+		return "configure the DeepSeek PreToolUse hook in " + path
 	default:
 		return "configure the HELM PreToolUse hook in " + path
 	}

@@ -28,6 +28,24 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+### Security
+
+- **A missing or broken HELM program no longer lets the action through in Codex
+  and DeepSeek.** Both run the action when a hook fails with anything but exit
+  code 2. The command that setup writes for them now ends with `|| exit 2`, so a
+  program that is missing, crashes or is killed blocks. For Codex, setup also
+  writes `"onFailure": "block"`, which 0.173.0 and later read and which also
+  covers a timeout; older versions still run the action when the hook freezes or
+  when `zsh` says nothing about a kill. This does not cover Codex on Windows.
+  In every client, a hook that has not answered after 20 seconds now refuses the
+  call. DeepSeek still runs the action if the hook is frozen until its timeout.
+  The DeepSeek docs called the hook fail-closed, and setup wrote a `fail_closed`
+  field that DeepSeek does not read. Both are gone.
+  **Update an existing install:** run `helm-ai-kernel setup status codex` or
+  `helm-ai-kernel setup status deepseek`, with the `--scope` you installed with,
+  then the `setup repair` command that it prints. In Codex, open `/hooks`
+  afterwards and approve the changed HELM hook: Codex skips it until you do.
+
 ### Changed
 
 - **A failed gateway tool call says what was observed.** The MCP endpoint

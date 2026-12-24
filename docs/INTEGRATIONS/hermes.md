@@ -67,7 +67,13 @@ Setup writes `hooks.pre_tool_call` with:
 It does not write `mcp_servers`. The Hermes MCP path is unverified; the
 smallest hop is this shell hook.
 
-`fail_closed: true` is required. Hermes shell hooks default fail-open.
+`fail_closed: true` is required, because by default Hermes runs the tool when a
+shell hook fails. With it, Hermes blocks the tool when the program is missing,
+crashes, is killed, times out or answers with output it cannot read. The hook
+also gives up by itself after 20 seconds and refuses the call. This was read in
+the source of the Hermes hook runner, not tried in a live session. Hermes starts
+the program without a shell, so the command has no `|| exit 2`.
+
 Without the hook entry, Hermes never calls Kernel and the tool runs. A
 DENY path cannot be skipped by omitting the hook and still claiming the
 gate is active.

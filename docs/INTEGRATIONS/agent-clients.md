@@ -18,8 +18,23 @@ helm-ai-kernel setup --json
 | --- | --- |
 | Claude Code | `helm-ai-kernel setup claude-code --yes` |
 | Codex | `helm-ai-kernel setup codex --yes` |
-| Hermes | `helm-ai-kernel setup hermes --scope user --yes` (fail-closed shell hook only; not MCP) |
+| Hermes | `helm-ai-kernel setup hermes --scope user --yes` (shell hook only; not MCP) |
 | DeepSeek | `helm-ai-kernel setup deepseek --scope user --yes` (Kernel hook + stock DSH `dsh-hooks-claude-code` `configPath`; not a HELM-native runtime) |
+
+What happens to an action when the HELM program itself fails differs by client:
+
+| Client | Missing, crashed or killed | Hangs until the client's timeout |
+| --- | --- | --- |
+| Claude Code 2.1.295 and later | Blocked | Blocked |
+| Codex 0.173.0 and later, macOS and Linux | Blocked | Blocked |
+| Codex before 0.173.0, macOS and Linux | Blocked, except a killed program under `zsh` | Runs |
+| Codex on Windows | Runs | Runs |
+| Hermes | Blocked | Blocked |
+| DeepSeek with its `bash` executor | Blocked | Runs |
+
+Only the Claude Code row was tried in a live session. The others were read in
+the client's source. The hook gives up after 20 seconds and refuses the call, so
+only a frozen process reaches the timeout. Details are on each client's page.
 
 Preview writes first:
 

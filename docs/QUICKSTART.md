@@ -271,7 +271,7 @@ For Codex:
 helm-ai-kernel setup codex --yes
 ```
 
-For Hermes (writes a fail-closed `pre_tool_call` hook in
+For Hermes (writes a `pre_tool_call` hook in
 `~/.hermes/config.yaml`; this does not mean Hermes already sees DENY in
 the wild, and it does not write MCP):
 
@@ -279,7 +279,7 @@ the wild, and it does not write MCP):
 helm-ai-kernel setup hermes --scope user --yes
 ```
 
-For DeepSeek (writes a fail-closed Kernel `PreToolUse` hook in
+For DeepSeek (writes a Kernel `PreToolUse` hook in
 `~/.dsh/hooks.json` and points the stock DSH `dsh-hooks-claude-code`
 bridge `configPath` at that file; this is an adapter hop, not a
 HELM-native agent runtime, and it does not mean
@@ -288,6 +288,10 @@ HELM-native agent runtime, and it does not mean
 ```bash
 helm-ai-kernel setup deepseek --scope user --yes
 ```
+
+Whether an action is blocked when the HELM program itself is missing, crashes or
+hangs depends on the client. See
+[the table by client](INTEGRATIONS/agent-clients.md#direct-setup).
 
 Preview writes first:
 

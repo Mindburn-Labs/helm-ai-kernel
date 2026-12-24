@@ -60,10 +60,35 @@ recognizes or cannot evaluate statically. It is defense in depth, not an
 enforced boundary. See
 [the coverage label](../reference/workstation-governance.md#coverage-label-observed-only).
 
-Codex runs the action when the hook fails, times out or answers with malformed
-output, and [has no setting that blocks it](https://developers.openai.com/codex/hooks).
-A missing or broken `helm-ai-kernel` therefore lets calls through. Run
-`helm-ai-kernel setup status codex` after you move or update the binary.
+### When the hook itself fails
+
+By default Codex runs the action when a hook crashes, times out or cannot start.
+Setup guards against that in two ways:
+
+- It writes `"onFailure": "block"` into the HELM hook. Codex 0.173.0 and later
+  then block the action when the hook is missing, crashes, is killed, times out
+  or answers with malformed output. Older versions ignore the field.
+- It ends the hook command with `|| exit 2`, which turns every failure of the
+  program into the exit code that blocks. In older versions this covers a
+  missing or crashed program. A killed one is covered only if your shell reports
+  the kill on stderr, because Codex does not block on exit code 2 without a
+  reason. `bash` reports it; `zsh`, the default on macOS, does not.
+
+A hook that has not answered after 20 seconds refuses the call itself, before
+the 30-second timeout. A frozen process cannot do that. Codex 0.173.0 and later
+block at the timeout; older versions run the action.
+
+What Codex does here was read in its source (0.180.0), and the command was run
+in `sh`, `bash` and `zsh`. It was not tried in a live Codex session.
+
+On Windows neither guard is written. Codex runs hooks there with PowerShell or
+`cmd.exe`, which cannot read the command as setup quotes it, so the hook does
+not start and calls go through unchecked.
+
+An install made by v0.14.1 or earlier has neither guard. `setup status codex`
+reports it and prints the `setup repair` command. Codex skips a user or project
+hook that changed until you approve it again, so open `/hooks` in Codex after
+the repair and approve the HELM hook. Until then it checks nothing.
 
 ## Verify A Denial
 

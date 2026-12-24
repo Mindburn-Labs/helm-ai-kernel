@@ -705,9 +705,9 @@ func setupRemoveActions(summary setupSummary) []string {
 	if summary.HookInstalled {
 		switch summary.Target {
 		case "hermes":
-			actions = append(actions, "remove the fail-closed Hermes pre_tool_call hook from "+summary.HookConfigPath)
+			actions = append(actions, "remove the Hermes pre_tool_call hook from "+summary.HookConfigPath)
 		case "deepseek":
-			actions = append(actions, "remove the fail-closed DeepSeek PreToolUse hook from "+summary.HookConfigPath)
+			actions = append(actions, "remove the DeepSeek PreToolUse hook from "+summary.HookConfigPath)
 		default:
 			actions = append(actions, "remove the HELM PreToolUse hook from "+summary.HookConfigPath)
 		}

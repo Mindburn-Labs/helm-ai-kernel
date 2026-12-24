@@ -1105,8 +1105,11 @@ func TestStableBinaryPathSurvivesAHomebrewUpgrade(t *testing.T) {
 	}
 }
 
-func TestSetupWritesOnFailureOnlyForClaudeCode(t *testing.T) {
-	for target, want := range map[string]any{"claude-code": "block", "codex": nil} {
+func TestSetupAsksTheClientToBlockWhenTheHookFails(t *testing.T) {
+	if setupHookOnFailure("codex", "windows") || setupHookOnFailure("deepseek", "linux") {
+		t.Fatal("onFailure is written for a client that cannot use it")
+	}
+	for target, want := range map[string]any{"claude-code": "block", "codex": "block"} {
 		m := newMatcherTestSetup(t, target)
 		if err := installSetupHook(m.opts, m.summary.BinaryPath); err != nil {
 			t.Fatal(err)

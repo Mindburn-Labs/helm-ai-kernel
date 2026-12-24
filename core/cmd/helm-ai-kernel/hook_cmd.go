@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -48,13 +49,39 @@ func runHookCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "pre-tool":
-		return runHookPreToolCmd(args[1:], hookStdin, stdout, stderr)
+		return runHookBeforeDeadline(args[1:], hookStdin, stdout, stderr)
 	case "help", "--help", "-h":
 		printHookUsage(stdout)
 		return 0
 	default:
 		fmt.Fprintf(stderr, "hook: unknown subcommand %q\n", args[0])
 		printHookUsage(stderr)
+		return 2
+	}
+}
+
+// hookDeadline bounds the whole hook, whatever it waits for: standard input, a
+// lock or a disk. It leaves time under the 30 s timeout setup installs, because
+// a client may run a call whose hook outlives its timeout.
+var hookDeadline = 20 * time.Second
+
+// runHookBeforeDeadline answers for the hook, or refuses the call when the hook
+// has not answered in time. The answer is held back until it is complete, so a
+// late one cannot mix with the refusal.
+func runHookBeforeDeadline(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var out, errOut bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- runHookPreToolCmd(args, stdin, &out, &errOut) }()
+	select {
+	case code := <-done:
+		_, _ = errOut.WriteTo(stderr)
+		if _, err := out.WriteTo(stdout); err != nil {
+			fmt.Fprintf(stderr, "hook pre-tool: write the answer: %v\n", err)
+			return 2
+		}
+		return code
+	case <-time.After(hookDeadline):
+		fmt.Fprintf(stderr, "HELM blocked this action: its hook did not answer within %s.\n", hookDeadline)
 		return 2
 	}
 }

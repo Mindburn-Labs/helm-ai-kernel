@@ -106,7 +106,8 @@ By default Claude Code runs the action when a hook crashes, times out or cannot
 start. Setup writes `"onFailure": "block"` into the HELM hook, so Claude Code
 2.1.295 and later block the action instead. Older versions ignore the field:
 there a missing or broken `helm-ai-kernel` lets every call through, so update
-Claude Code.
+Claude Code. A hook that has not answered after 20 seconds refuses the call
+itself, before the 30-second timeout.
 
 An install made by v0.14.0 or earlier lacks the field. `setup status claude-code`
 reports it as `hook_fails_open`, prints the `setup repair` command and exits

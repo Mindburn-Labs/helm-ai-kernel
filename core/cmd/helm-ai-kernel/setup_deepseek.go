@@ -93,7 +93,8 @@ func upsertDeepSeekHookConfig(path, matcher, command, allowedRoot string) error 
 			hookObj["type"] = "command"
 			hookObj["command"] = command
 			hookObj["timeout"] = deepseekHookTimeoutSeconds
-			hookObj["fail_closed"] = true
+			// Earlier releases wrote this field. No DSH release reads it.
+			delete(hookObj, "fail_closed")
 			obj["matcher"] = matcher
 			updated = true
 		}
@@ -103,10 +104,9 @@ func upsertDeepSeekHookConfig(path, matcher, command, allowedRoot string) error 
 			"matcher": matcher,
 			"hooks": []any{
 				map[string]any{
-					"type":        "command",
-					"command":     command,
-					"timeout":     deepseekHookTimeoutSeconds,
-					"fail_closed": true,
+					"type":    "command",
+					"command": command,
+					"timeout": deepseekHookTimeoutSeconds,
 				},
 			},
 		})
@@ -147,14 +147,10 @@ func deepseekHookInstalled(path, command string) bool {
 			if hookCommandConfigKey(hookCommandFromAny(h)) != key {
 				continue
 			}
-			return deepseekFailClosed(hookObj) && deepseekTimeoutOK(hookObj)
+			return deepseekTimeoutOK(hookObj)
 		}
 	}
 	return false
-}
-
-func deepseekFailClosed(entry map[string]any) bool {
-	return yamlBool(entry["fail_closed"]) || yamlBool(entry["failClosed"])
 }
 
 func deepseekTimeoutOK(entry map[string]any) bool {

@@ -91,7 +91,7 @@ type setupOptions struct {
 func init() {
 	Register(Subcommand{
 		Name:  "setup",
-		Usage: "Install local Claude Code or Codex MCP/hook integration, or a Hermes or DeepSeek fail-closed shell hook",
+		Usage: "Install local Claude Code or Codex MCP/hook integration, or a Hermes or DeepSeek shell hook",
 		RunFn: runSetupCmd,
 	})
 }
@@ -131,8 +131,8 @@ func runSetupGuidedChooser(input *bufio.Reader, stdout, stderr io.Writer, caps u
 	fmt.Fprintln(stderr, "HELM setup configures one client for this project (project scope is the default).")
 	fmt.Fprintln(stderr, "  1) Claude Code (recommended, default)")
 	fmt.Fprintln(stderr, "  2) Codex")
-	fmt.Fprintln(stderr, "  3) Hermes — fail-closed shell pre_tool_call (user scope)")
-	fmt.Fprintln(stderr, "  4) DeepSeek — fail-closed Kernel hook + stock DSH bridge (user scope)")
+	fmt.Fprintln(stderr, "  3) Hermes — shell pre_tool_call (user scope)")
+	fmt.Fprintln(stderr, "  4) DeepSeek — Kernel hook + stock DSH bridge (user scope)")
 	fmt.Fprintln(stderr, "  q) Quit without changes")
 	fmt.Fprint(stderr, "Choose [1]: ")
 
@@ -418,8 +418,8 @@ func printSetupInstallUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: helm-ai-kernel setup <claude-code|codex|hermes|deepseek> [options]")
 	fmt.Fprintln(w, "Install a scoped HELM integration for one local coding agent.")
 	fmt.Fprintln(w, "Claude Code and Codex write an MCP server plus a PreToolUse hook.")
-	fmt.Fprintln(w, "Hermes writes a fail-closed pre_tool_call shell hook only.")
-	fmt.Fprintln(w, "DeepSeek writes a fail-closed Kernel hook file plus a stock DSH hook-bridge configPath.")
+	fmt.Fprintln(w, "Hermes writes a pre_tool_call shell hook only.")
+	fmt.Fprintln(w, "DeepSeek writes a Kernel hook file plus a stock DSH hook-bridge configPath.")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --scope user|project                          Install scope (default project)")

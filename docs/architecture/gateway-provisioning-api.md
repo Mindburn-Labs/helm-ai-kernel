@@ -31,8 +31,8 @@ Admission (`EffectGatewayService.Propose`) reads a tenant's authority rows:
 principals, effect types, mandates and limits. Until now nothing shipped wrote
 them, so a tenant on a real gateway could not exist. Authority is written the
 way every other consequential change is: as an effect that passes admission, a
-distinct human's approval, a single-use dispatch claim and a read-back. There is
-no second, administrative path that widens authority.
+distinct human's approval, a single-use dispatch claim and a read-back. The
+gateway's API has no second, administrative path that widens authority.
 
 - **`helm.authority.provision.v1`** applies one organization's whole authority
   plan: its effect types, its principals, its mandates (a tree, delegated from
@@ -175,7 +175,9 @@ mandates fit the lower stage.
 
 ### Humans and passkeys
 
-The owner's passkey is the root of authority (helm-tracker#334):
+With `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` on (it is off by default), a
+tenant's authority starts at the owner's passkey (helm-tracker#334). It does not
+hold against whoever controls the gateway or its database account:
 
 - **Genesis.** `EnsurePrincipals` on a tenant it creates enrols the owner's
   passkey: exactly one human in the request, carrying exactly one

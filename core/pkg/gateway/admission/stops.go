@@ -69,14 +69,14 @@ func (s *Service) Stop(ctx context.Context, caller Caller, token Token, in StopI
 		return Stop{}, false, err
 	}
 	digest := stopDigest(caller, in)
-	var stopID string
+	var stop Stop
 	var existing bool
 	// A concurrent Stop under the same key that commits first makes this
 	// insert a unique violation; the retry then finds its stop and answers
 	// with it, as any replay does.
 	var err error
 	for try := 0; try < 2; try++ {
-		stopID, existing, err = s.stopTx(ctx, caller, token, in, digest)
+		stop, existing, err = s.stopTx(ctx, caller, token, in, digest)
 		if !errors.Is(err, errStopRaced) {
 			break
 		}
@@ -84,40 +84,50 @@ func (s *Service) Stop(ctx context.Context, caller Caller, token Token, in StopI
 	if err != nil {
 		return Stop{}, false, err
 	}
-	stop, err := s.getStop(ctx, caller.TenantID, stopID)
-	return stop, existing, err
+	return stop, existing, nil
 }
 
 var errStopRaced = errors.New("a concurrent stop took the idempotency key")
 
-func (s *Service) stopTx(ctx context.Context, caller Caller, token Token, in StopInput, digest []byte) (string, bool, error) {
+func (s *Service) stopTx(ctx context.Context, caller Caller, token Token, in StopInput, digest []byte) (Stop, bool, error) {
+	var stop Stop
 	var stopID string
 	var existing bool
-	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
-		// replayed reports whether the key already names a stop: this one
-		// (existing), or another request (a conflict).
-		replayed := func() (bool, error) {
-			var stored []byte
-			err := tx.QueryRowContext(ctx, `SELECT stop_id::text, request_digest FROM authority_stops
-				WHERE tenant_id = $1 AND idempotency_key = $2`, caller.TenantID, in.IdempotencyKey).Scan(&stopID, &stored)
-			switch {
-			case err == nil && bytes.Equal(stored, digest):
-				existing = true
-				return true, nil
-			case err == nil:
-				return true, refuse(CodeAlreadyExists, contracts.ReasonIdempotencyConflict, "the idempotency key was used with a different stop")
-			case !errors.Is(err, sql.ErrNoRows):
-				return true, err
-			}
-			return false, nil
+	// replayed reports whether the key already names a stop: this one, which it
+	// reads, or another request (a conflict).
+	replayed := func(tx *sql.Tx) (bool, error) {
+		var stored []byte
+		err := tx.QueryRowContext(ctx, `SELECT stop_id::text, request_digest FROM authority_stops
+			WHERE tenant_id = $1 AND idempotency_key = $2`, caller.TenantID, in.IdempotencyKey).Scan(&stopID, &stored)
+		switch {
+		case err == nil && bytes.Equal(stored, digest):
+			existing = true
+			stop, _, err = readStop(ctx, tx, caller.TenantID, stopID)
+			return true, err
+		case err == nil:
+			return true, refuse(CodeAlreadyExists, contracts.ReasonIdempotencyConflict, "the idempotency key was used with a different stop")
+		case !errors.Is(err, sql.ErrNoRows):
+			return true, err
 		}
-		if done, err := replayed(); done {
+		return false, nil
+	}
+	check := func(tx *sql.Tx) (bool, error) {
+		if done, err := replayed(tx); done {
+			return true, err
+		}
+		if err := requireActiveHuman(ctx, tx, caller, "an operator"); err != nil {
+			return false, err
+		}
+		return false, checkUnused(ctx, tx, caller.TenantID, token)
+	}
+	err := s.fencingTenant(ctx, caller.TenantID, check, func(tx *sql.Tx) error {
+		if done, err := replayed(tx); done {
 			return err
 		}
 		if err := consumeToken(ctx, tx, caller.TenantID, token); err != nil {
 			// The same request sent twice at once with the same token: the
 			// copy that lost the token race answers with the winner's stop.
-			if done, lookupErr := replayed(); done {
+			if done, lookupErr := replayed(tx); done {
 				return lookupErr
 			}
 			return err
@@ -149,9 +159,13 @@ func (s *Service) stopTx(ctx context.Context, caller Caller, token Token, in Sto
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
 			return errStopRaced
 		}
+		if err != nil {
+			return err
+		}
+		stop, _, err = readStop(ctx, tx, caller.TenantID, stopID)
 		return err
 	})
-	return stopID, existing, err
+	return stop, existing, err
 }
 
 func validateStop(caller Caller, in *StopInput) error {
@@ -202,16 +216,6 @@ func stopDigest(caller Caller, in StopInput) []byte {
 	field(&m, []byte(expires))
 	sum := sha256.Sum256(m.Bytes())
 	return sum[:]
-}
-
-func (s *Service) getStop(ctx context.Context, tenantID, stopID string) (Stop, error) {
-	var out Stop
-	err := s.inTenant(ctx, tenantID, func(tx *sql.Tx) error {
-		var err error
-		out, _, err = readStop(ctx, tx, tenantID, stopID)
-		return err
-	})
-	return out, err
 }
 
 // readStop reads the stop and its current active state from one transaction.

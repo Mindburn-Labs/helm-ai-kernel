@@ -48,7 +48,7 @@ func (s *Service) StopOutcome(ctx context.Context, caller Caller, stopID string)
 		CheckingAttemptIDs:         []string{},
 		HumanReviewAttemptIDs:      []string{},
 	}
-	err := s.inTenantWith(ctx, caller.TenantID, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) error {
+	err := s.readingTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		var err error
 		out.Stop, out.Active, err = readStop(ctx, tx, caller.TenantID, stopID)
 		if err != nil {

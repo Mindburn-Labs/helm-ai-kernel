@@ -81,7 +81,7 @@ func (s *Service) GetReceipts(ctx context.Context, caller Caller, attemptID stri
 		return nil, err
 	}
 	var out []SignedReceipt
-	err := s.inTenantWith(ctx, caller.TenantID, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) error {
+	err := s.readingTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		var visible bool
 		err := tx.QueryRowContext(ctx, `SELECT true FROM authority_effect_attempts
 			WHERE tenant_id = $1 AND attempt_id = $2 AND workspace_id = $3
@@ -133,7 +133,7 @@ func (s *Service) ExportReceiptChain(ctx context.Context, caller Caller, in Expo
 			"from_seq must be at least 1 and to_seq at least from_seq, for at most %d receipts", MaxExportReceipts)
 	}
 	out := ChainExport{ChainID: receiptChainID(caller.TenantID, caller.WorkspaceID)}
-	err := s.inTenantWith(ctx, caller.TenantID, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) error {
+	err := s.readingTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		var head int64
 		err := tx.QueryRowContext(ctx, `SELECT seq FROM authority_receipt_chains WHERE tenant_id = $1 AND chain_id = $2`,
 			caller.TenantID, out.ChainID).Scan(&head)

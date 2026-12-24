@@ -318,6 +318,29 @@ func ChainInTx(ctx context.Context, tx *sql.Tx, tenantID string, mandateID uuid.
 // mandate or effect_type.
 var ErrUnknownScope = errors.New("authority rows: unknown scope kind")
 
+// Every act of a tenant shares a place in its queue with other acts. What ends
+// or narrows them, such as a stop, takes a place alone: it starts when the
+// transactions before it are over, and those after it wait. The queue is an
+// advisory lock, because nobody joins one past a waiting stop; a row's shares
+// do. A place comes first in its transaction, before any row and any other
+// lock, so whoever waits for one holds nothing that the one before could need.
+// A transaction in the queue whose client falls silent for two minutes, as when
+// its machine is gone, is ended by the database, and its place with it.
+
+// SharePlace waits for the stops and narrowings of the tenant before it.
+func SharePlace(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT set_config('idle_in_transaction_session_timeout', '2min', true),
+		pg_advisory_xact_lock_shared(hashtextextended($1, 754141))`, tenantID)
+	return err
+}
+
+// TakePlace waits for every place of the tenant before it.
+func TakePlace(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT set_config('idle_in_transaction_session_timeout', '2min', true),
+		pg_advisory_xact_lock(hashtextextended($1, 754141))`, tenantID)
+	return err
+}
+
 // BumpControlRow bumps the version of a stop scope's control row in tx
 // (ADR-0001 §1: every narrowing transition updates its scope's control row,
 // which conflicts with admission's FOR SHARE). kind is tenant, principal,

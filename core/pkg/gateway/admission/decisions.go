@@ -570,7 +570,25 @@ func consumeToken(ctx context.Context, tx *sql.Tx, tenantID string, token Token)
 		return err
 	}
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
-		return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege, "the token was already used; decide and stop tokens are single-use")
+		return refuseUsedToken()
+	}
+	return nil
+}
+
+func refuseUsedToken() error {
+	return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege, "the token was already used; decide and stop tokens are single-use")
+}
+
+// checkUnused refuses a single-use token that is already recorded, before the
+// caller takes a place that others wait behind. consumeToken decides.
+func checkUnused(ctx context.Context, tx *sql.Tx, tenantID string, token Token) error {
+	var used bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_token_replay
+		WHERE tenant_id = $1 AND issuer = $2 AND jti = $3)`, tenantID, token.Issuer, token.ID).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return refuseUsedToken()
 	}
 	return nil
 }

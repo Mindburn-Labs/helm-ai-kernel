@@ -6059,6 +6059,11 @@ controls:
         - "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops"
         - "core/pkg/gateway/server.TestStopTokenBindings"
       bypass:
+        - "core/pkg/gateway/admission.TestPostgresAStopIsServedFirstUnderLoad"
+        - "core/pkg/gateway/admission.TestPostgresAStopHasItsOwnConnections"
+        - "core/pkg/gateway/admission.TestPostgresOnlyANewFenceWaitsInTheQueue"
+        - "core/pkg/gateway/admission.TestPostgresAnOperatorDisabledInTheQueueStopsNothing"
+        - "core/pkg/gateway/admission.TestPostgresWaitingTenantsHoldUpNoOther"
         - "core/pkg/gateway/admission.TestPostgresStopMidFlightDoesNotRetractADispatchedCall"
   - id: CTL-056
     title: "Gateway escalation timers and reconciliation jobs"

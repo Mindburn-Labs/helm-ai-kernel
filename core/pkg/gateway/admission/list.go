@@ -112,7 +112,7 @@ func (s *Service) List(ctx context.Context, caller Caller, in ListInput) (ListRe
 	// an updated_at past the position its page token continues from, and a
 	// client that keeps the last updated_at it saw would skip the attempts in
 	// between.
-	err = s.inTenantWith(ctx, caller.TenantID, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}, func(tx *sql.Tx) error {
+	err = s.readingTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		// The database's clock, at the transaction's start: the snapshot the
 		// page is read from is no earlier, so what began before this and ran
 		// no longer than MaxTransaction is in it.

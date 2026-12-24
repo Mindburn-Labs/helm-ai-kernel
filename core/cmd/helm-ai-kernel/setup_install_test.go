@@ -244,7 +244,7 @@ func TestSetupStatusSeparatesConfiguredFromNativeLoaded(t *testing.T) {
 				t.Fatal(err)
 			}
 			writeSetupMCPTestConfig(t, test.target, summary.ClientConfigPath, summary.BinaryPath, dataDir)
-			if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(test.target), setupHookCommand(opts, summary.BinaryPath), setupPrivateFileRoot(opts)); err != nil {
+			if err := upsertHookConfig(test.target, summary.HookConfigPath, setupHookMatcher(test.target), setupHookCommand(opts, summary.BinaryPath), setupPrivateFileRoot(opts)); err != nil {
 				t.Fatal(err)
 			}
 
@@ -281,7 +281,7 @@ func TestSetupStatusReportsConfiguredClientMissing(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeSetupMCPTestConfig(t, "codex", summary.ClientConfigPath, summary.BinaryPath, dataDir)
-	if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(opts.Target), setupHookCommand(opts, summary.BinaryPath), setupPrivateFileRoot(opts)); err != nil {
+	if err := upsertHookConfig(opts.Target, summary.HookConfigPath, setupHookMatcher(opts.Target), setupHookCommand(opts, summary.BinaryPath), setupPrivateFileRoot(opts)); err != nil {
 		t.Fatal(err)
 	}
 	home := filepath.Join(tmp, "home")

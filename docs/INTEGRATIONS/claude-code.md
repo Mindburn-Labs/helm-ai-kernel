@@ -23,7 +23,7 @@ helm-ai-kernel setup status claude-code
 Undo the local integration:
 
 ```bash
-helm-ai-kernel setup remove claude-code --yes
+helm-ai-kernel setup remove claude-code --scope project --yes
 ```
 
 ## Inspect Before Writing
@@ -41,7 +41,8 @@ The installed matcher routes `Bash`, `Edit`, `Write`, `MultiEdit`,
 `NotebookEdit`, `Read`, `Grep`, `Glob`, `WebFetch`, `ReadMcpResourceTool`,
 `ListMcpResourcesTool` and `mcp__*` calls to the hook. An install made by an
 earlier release keeps its narrower matcher until
-`helm-ai-kernel setup claude-code --yes` is run again; `setup status` reports
+`helm-ai-kernel setup repair claude-code --scope project --yes` is run
+(`--scope user` for a user install); `setup status` reports
 such a matcher as outdated (`hook_matcher_outdated`, with the tools no entry
 that holds the HELM hook routes in `hook_matcher_missing_tools`), prints the
 command that upgrades that install (`hook_matcher_upgrade_command`, with its
@@ -53,7 +54,7 @@ matcher is a regular expression that may match anywhere in the name. When the
 HELM hook shares a hook entry with another hook, setup leaves that entry's
 matcher alone and prints a warning that names the file and the matcher; for
 such an entry `setup status` prints that warning instead of an upgrade
-command, since running setup would not change it.
+command, since the repair would not change it.
 
 `Grep` and `Glob` globs are decided in the grammar that
 [workstation governance](../reference/workstation-governance.md) describes. A
@@ -98,6 +99,26 @@ client sends it, signs a receipt for each decision, and denies what it
 recognizes or cannot evaluate statically. It is defense in depth, not an
 enforced boundary. See
 [the coverage label](../reference/workstation-governance.md#coverage-label-observed-only).
+
+### When the hook itself fails
+
+By default Claude Code runs the action when a hook crashes, times out or cannot
+start. Setup writes `"onFailure": "block"` into the HELM hook, so Claude Code
+2.1.295 and later block the action instead. Older versions ignore the field:
+there a missing or broken `helm-ai-kernel` lets every call through, so update
+Claude Code.
+
+An install made by v0.14.0 or earlier lacks the field. `setup status claude-code`
+reports it as `hook_fails_open`, prints the `setup repair` command and exits
+non-zero. The repair also replaces a `"continue"` that you set on the HELM hook;
+it leaves your other hooks alone.
+
+If you move or delete `helm-ai-kernel`, Claude Code can no longer start the hook
+and blocks every matched call. Run `setup repair` from the new place, or
+`setup remove` before you delete it.
+
+To try it, move the binary away and ask the agent to run `ls`: Claude Code
+refuses the call and names `onFailure`.
 
 ## Deny Feedback Format
 

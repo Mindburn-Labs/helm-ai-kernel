@@ -153,8 +153,17 @@ func TestHookCommandKeyIgnoresSigningSeedFileArgument(t *testing.T) {
 	if hookCommandConfigKey(withDigest) == hookCommandConfigKey(withProfile) {
 		t.Fatal("policy profile digest was incorrectly stripped from status configuration")
 	}
-	if hookCommandKey(base) != base {
-		t.Fatalf("command without the flag must be unchanged, got %q", hookCommandKey(base))
+	if moved := strings.Replace(base, "/usr/local/bin", "/opt/o'\\''brien/bin", 1); hookCommandKey(moved) != hookCommandKey(base) {
+		t.Fatalf("the program's path changes hook identity: %q", hookCommandKey(moved))
+	}
+	for _, other := range []string{
+		strings.Replace(base, "/home/op/.helm", "/home/other/.helm", 1),
+		strings.Replace(base, "claude-code", "codex", 1),
+		"/usr/bin/true",
+	} {
+		if hookCommandKey(other) == hookCommandKey(base) {
+			t.Fatalf("a hook that is not this install's has its identity: %q", other)
+		}
 	}
 
 	// status/remove parity: a hook installed WITH the flag is found by a
@@ -170,8 +179,8 @@ func TestHookCommandKeyHandlesEscapedQuotesInSeedPath(t *testing.T) {
 	trickyPath := "/tmp/o'brien/seed.hex"
 	withSeed := base + " --signing-seed-file " + shellQuote(trickyPath)
 
-	if got := hookCommandKey(withSeed); got != base {
-		t.Fatalf("escaped-quote seed path not fully stripped:\n got %q\nwant %q", got, base)
+	if got, want := hookCommandKey(withSeed), hookCommandKey(base); got != want {
+		t.Fatalf("escaped-quote seed path not fully stripped:\n got %q\nwant %q", got, want)
 	}
 }
 
@@ -182,10 +191,10 @@ func TestUpsertHookConfigUpdatesSeedFileOnReinstall(t *testing.T) {
 	oldCmd := base + " --signing-seed-file '/keys/old.hex'"
 	newCmd := base + " --signing-seed-file '/keys/new.hex'"
 
-	if err := upsertHookConfig(path, "*", oldCmd, tmp); err != nil {
+	if err := upsertHookConfig("claude-code", path, "*", oldCmd, tmp); err != nil {
 		t.Fatalf("initial install: %v", err)
 	}
-	if err := upsertHookConfig(path, "*", newCmd, tmp); err != nil {
+	if err := upsertHookConfig("claude-code", path, "*", newCmd, tmp); err != nil {
 		t.Fatalf("reinstall with rotated seed: %v", err)
 	}
 
@@ -209,10 +218,10 @@ func TestUpsertHookConfigUpdatesPolicyProfileOnReinstall(t *testing.T) {
 	oldCmd := base + " --policy-profile '/policies/old.json' --policy-profile-sha256 sha256:old"
 	newCmd := base + " --policy-profile '/policies/new.json' --policy-profile-sha256 sha256:new"
 
-	if err := upsertHookConfig(path, "*", oldCmd, tmp); err != nil {
+	if err := upsertHookConfig("claude-code", path, "*", oldCmd, tmp); err != nil {
 		t.Fatalf("initial install: %v", err)
 	}
-	if err := upsertHookConfig(path, "*", newCmd, tmp); err != nil {
+	if err := upsertHookConfig("claude-code", path, "*", newCmd, tmp); err != nil {
 		t.Fatalf("reinstall with changed policy: %v", err)
 	}
 

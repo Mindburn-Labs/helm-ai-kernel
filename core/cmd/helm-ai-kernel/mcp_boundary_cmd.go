@@ -73,7 +73,7 @@ func runMCPWrap(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "  Server:       %s\n", serverID)
 	fmt.Fprintf(stdout, "  Policy epoch: %s\n", policyEpoch)
 	fmt.Fprintf(stdout, "  Quarantine:   newly discovered servers/tools require approval\n")
-	fmt.Fprintf(stdout, "  Call-time:    scope check + schema pin + signed allow/deny record\n")
+	fmt.Fprintf(stdout, "  This is configuration only: it starts no proxy, checks no call and signs no record.\n")
 	return 0
 }
 

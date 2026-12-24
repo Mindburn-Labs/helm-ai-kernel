@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -106,10 +107,22 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 	if code != 0 {
 		return code
 	}
+	bin, err := setupProgramPath()
+	if err != nil {
+		fmt.Fprintf(stderr, "setup: %v\n", err)
+		return 2
+	}
+	// Setup run again keeps the policy and the signing seed of the install.
+	if err := inheritInstalledHookSettings(&opts, setupHookConfigPath(opts), bin); err != nil {
+		fmt.Fprintf(stderr, "setup: %v\n", err)
+		return 2
+	}
+	opts.SigningSeedFile = cmp.Or(opts.SigningSeedFile, opts.installedSeedFile)
 	if err := populateSetupPolicyProfileDigest(&opts); err != nil {
 		fmt.Fprintf(stderr, "setup: policy profile: %v\n", err)
 		return 2
 	}
+	printKeptPolicy(stderr, opts, setupHookConfigPath(opts))
 	if opts.DryRun {
 		opts.Operation = "preview"
 	} else {
@@ -162,15 +175,18 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 		fmt.Fprintf(stderr, "setup: recovery marker: %v\n", err)
 		return 1
 	}
+	_, hadMCP := setupMCPEntry(opts, summary.ClientConfigPath)
 	steps, applyErr := applySetupSteps(opts, &summary)
 	if !opts.JSON {
 		renderSetupOutcome(stderr, caps, summary, steps, applyErr)
 	}
 	if applyErr != nil {
-		compensateFailedSetupApply(opts, steps)
+		if !hadMCP {
+			compensateFailedSetupApply(opts, steps)
+		}
 		return reportSetupRecovery(stderr, opts, applyErr)
 	}
-	summary.MCPInstalled = setupIncludesMCP(opts.Target)
+	summary.MCPInstalled = setupIncludesMCP(opts.Target) && !setupMCPIsForeign(opts, summary.ClientConfigPath)
 	summary.HookInstalled = true
 	summary.ClientDetected = true
 	summary.ClientState = "configured"

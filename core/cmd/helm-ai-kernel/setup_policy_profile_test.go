@@ -92,7 +92,7 @@ func TestSetupStatusRequiresExactCustomPolicyDigest(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(summary.HookConfigPath), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(opts.Target), setupHookCommand(opts, summary.BinaryPath), ""); err != nil {
+	if err := upsertHookConfig(opts.Target, summary.HookConfigPath, setupHookMatcher(opts.Target), setupHookCommand(opts, summary.BinaryPath), ""); err != nil {
 		t.Fatalf("write stale hook config: %v", err)
 	}
 
@@ -111,7 +111,7 @@ func TestSetupStatusRequiresExactCustomPolicyDigest(t *testing.T) {
 	assertHookInstalled(false)
 
 	opts.PolicyProfileSHA256 = approvedDigest
-	if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(opts.Target), setupHookCommand(opts, summary.BinaryPath), ""); err != nil {
+	if err := upsertHookConfig(opts.Target, summary.HookConfigPath, setupHookMatcher(opts.Target), setupHookCommand(opts, summary.BinaryPath), ""); err != nil {
 		t.Fatalf("reapprove hook config: %v", err)
 	}
 	assertHookInstalled(true)
@@ -147,7 +147,7 @@ func TestSetupStatusCustomPolicyDiscoveryFailsClosed(t *testing.T) {
 			if err := os.Remove(summary.HookConfigPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
-			if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(opts.Target), test.command, ""); err != nil {
+			if err := upsertHookConfig(opts.Target, summary.HookConfigPath, setupHookMatcher(opts.Target), test.command, ""); err != nil {
 				t.Fatal(err)
 			}
 			var stdout, stderr bytes.Buffer
@@ -213,7 +213,7 @@ func TestSetupRepairPreservesDiscoveredCustomPolicyProfile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(summary.HookConfigPath), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(installed.Target), setupHookCommand(installed, summary.BinaryPath), ""); err != nil {
+	if err := upsertHookConfig(installed.Target, summary.HookConfigPath, setupHookMatcher(installed.Target), setupHookCommand(installed, summary.BinaryPath), ""); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(summary.HookConfigPath)
@@ -257,7 +257,7 @@ func TestSetupRemoveDiscoversCustomPolicyProfile(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(summary.HookConfigPath), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := upsertHookConfig(summary.HookConfigPath, setupHookMatcher(installed.Target), setupHookCommand(installed, summary.BinaryPath), setupPrivateFileRoot(installed)); err != nil {
+	if err := upsertHookConfig(installed.Target, summary.HookConfigPath, setupHookMatcher(installed.Target), setupHookCommand(installed, summary.BinaryPath), setupPrivateFileRoot(installed)); err != nil {
 		t.Fatal(err)
 	}
 

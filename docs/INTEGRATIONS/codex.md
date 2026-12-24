@@ -29,7 +29,7 @@ helm-ai-kernel setup status codex
 Remove the integration:
 
 ```bash
-helm-ai-kernel setup remove codex --yes
+helm-ai-kernel setup remove codex --scope project --yes
 ```
 
 ## Inspect Before Writing
@@ -59,6 +59,11 @@ client sends it, signs a receipt for each decision, and denies what it
 recognizes or cannot evaluate statically. It is defense in depth, not an
 enforced boundary. See
 [the coverage label](../reference/workstation-governance.md#coverage-label-observed-only).
+
+Codex runs the action when the hook fails, times out or answers with malformed
+output, and [has no setting that blocks it](https://developers.openai.com/codex/hooks).
+A missing or broken `helm-ai-kernel` therefore lets calls through. Run
+`helm-ai-kernel setup status codex` after you move or update the binary.
 
 ## Verify A Denial
 

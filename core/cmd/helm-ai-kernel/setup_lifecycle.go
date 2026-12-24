@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -20,6 +21,10 @@ type setupRecoveryMarker struct {
 	Workspace       string `json:"workspace"`
 	SigningSeedFile string `json:"signing_seed_file,omitempty"`
 	PolicyProfile   string `json:"policy_profile,omitempty"`
+	// PolicyProfileSet records that the user chose the policy, also an empty
+	// one. Without it an empty PolicyProfile says nothing: v0.14.0 wrote it
+	// for a setup run again over an install with a custom policy.
+	PolicyProfileSet bool `json:"policy_profile_set,omitempty"`
 }
 
 func runSetupStatusCmd(args []string, stdout, stderr io.Writer) int {
@@ -50,6 +55,10 @@ func runSetupStatusCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if recoveryPending && marker.matches(opts) {
 		recoveryOpts := marker.options(opts)
+		if err := inheritInstalledHookSettings(&recoveryOpts, summary.HookConfigPath, summary.BinaryPath); err != nil {
+			fmt.Fprintf(stderr, "setup status: %v\n", err)
+			return 2
+		}
 		if err := populateSetupPolicyProfileDigest(&recoveryOpts); err != nil {
 			fmt.Fprintf(stderr, "setup status: policy profile: %v\n", err)
 			return 2
@@ -63,11 +72,9 @@ func runSetupStatusCmd(args []string, stdout, stderr io.Writer) int {
 		printSetupSummary(stdout, summary, opts.JSON)
 		return 1
 	}
-	if !opts.PolicyProfileSet {
-		if err := discoverSetupStatusPolicyProfile(&opts, summary.HookConfigPath, summary.BinaryPath); err != nil {
-			fmt.Fprintf(stderr, "setup status: policy profile: %v\n", err)
-			return 2
-		}
+	if err := inheritInstalledHookSettings(&opts, summary.HookConfigPath, summary.BinaryPath); err != nil {
+		fmt.Fprintf(stderr, "setup status: %v\n", err)
+		return 2
 	}
 	if err := populateSetupPolicyProfileDigest(&opts); err != nil {
 		fmt.Fprintf(stderr, "setup status: policy profile: %v\n", err)
@@ -159,6 +166,9 @@ func runSetupStatusFleetCmd(args []string, stdout, stderr io.Writer) int {
 	for _, client := range clients {
 		fmt.Fprintf(stdout, "  %-12s  scope=%-7s  lifecycle=%-10s  state=%s  loaded=%v  config=%s\n",
 			client.Target, client.Scope, client.Lifecycle, client.ClientState, client.NativeLoaded, client.ClientConfigPath)
+		for _, warning := range client.Warnings {
+			fmt.Fprintf(stdout, "    Warning: %s\n", warning)
+		}
 	}
 	return exit
 }
@@ -192,7 +202,8 @@ func parseSetupFleetArgs(name string, args []string, stderr io.Writer) (setupOpt
 		return opts, 2
 	}
 	opts.JSON = opts.JSON || formatFlag.IsJSON()
-	if opts.DataDir == "" {
+	opts.dataDirDefault = opts.DataDir == ""
+	if opts.dataDirDefault {
 		opts.DataDir = defaultSetupDataDir()
 	}
 	if opts.DataDir == "" {
@@ -236,6 +247,12 @@ func inspectSetupTarget(opts setupOptions, target string) (setupSummary, error) 
 	inspect := opts
 	inspect.Target = target
 	inspect.Operation = "status"
+	var dataDirErr error
+	if inspect.dataDirDefault {
+		var installed string
+		installed, dataDirErr = installedHookDataDir(inspect)
+		inspect.DataDir = cmp.Or(installed, inspect.DataDir)
+	}
 	normalized, code := normalizeSetupOptions(inspect, io.Discard)
 	if code != 0 {
 		return setupSummary{}, fmt.Errorf("normalize %s", target)
@@ -243,6 +260,21 @@ func inspectSetupTarget(opts setupOptions, target string) (setupSummary, error) 
 	summary, err := buildSetupSummary(normalized)
 	if err != nil {
 		return setupSummary{}, err
+	}
+	err = dataDirErr
+	if err == nil {
+		err = inheritInstalledHookSettings(&normalized, summary.HookConfigPath, summary.BinaryPath)
+	}
+	if err == nil {
+		err = populateSetupPolicyProfileDigest(&normalized)
+	}
+	if err != nil {
+		// An install whose settings cannot be read is still an install.
+		summary.ClientState = "degraded"
+		summary.Lifecycle = ""
+		summary.Warnings = append(summary.Warnings, summary.HookConfigPath+": "+err.Error())
+		assignSetupLifecycle(&summary)
+		return summary, nil
 	}
 	summary.MCPInstalled = setupMCPInstalled(normalized, summary.ClientConfigPath, summary.BinaryPath)
 	summary.HookInstalled = setupHookInstalled(normalized, summary.HookConfigPath, summary.BinaryPath)
@@ -367,16 +399,16 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "setup repair: %v\n", err)
 		return 2
 	}
-	if !opts.PolicyProfileSet {
-		if err := discoverSetupStatusPolicyProfile(&opts, summary.HookConfigPath, summary.BinaryPath); err != nil {
-			fmt.Fprintf(stderr, "setup repair: policy profile: %v\n", err)
-			return 2
-		}
+	if err := inheritInstalledHookSettings(&opts, summary.HookConfigPath, summary.BinaryPath); err != nil {
+		fmt.Fprintf(stderr, "setup repair: %v\n", err)
+		return 2
 	}
+	opts.SigningSeedFile = cmp.Or(opts.SigningSeedFile, opts.installedSeedFile)
 	if err := populateSetupPolicyProfileDigest(&opts); err != nil {
 		fmt.Fprintf(stderr, "setup repair: policy profile: %v\n", err)
 		return 2
 	}
+	printKeptPolicy(stderr, opts, summary.HookConfigPath)
 	if err := preflightSetup(opts, &summary); err != nil {
 		fmt.Fprintf(stderr, "setup repair: %v\n", err)
 		return 1
@@ -384,7 +416,10 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 	summary.MCPInstalled = setupMCPInstalled(opts, summary.ClientConfigPath, summary.BinaryPath)
 	summary.HookInstalled = setupHookInstalled(opts, summary.HookConfigPath, summary.BinaryPath)
 	summary.RecoveryRequired = recoveryPending
-	summary.PlannedActions = setupRepairActions(summary)
+	installed := summary
+	observeSetupHookMatcher(opts, &installed)
+	hookCurrent := summary.HookInstalled && !installed.HookFailsOpen && !installed.HookMatcherOutdated
+	summary.PlannedActions = setupRepairActions(summary, hookCurrent)
 	if opts.DryRun {
 		printSetupSummary(stdout, summary, opts.JSON)
 		return 0
@@ -403,9 +438,9 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "setup repair: install MCP server: %v\n", err)
 			return 1
 		}
-		summary.MCPInstalled = true
+		summary.MCPInstalled = !setupMCPIsForeign(opts, summary.ClientConfigPath)
 	}
-	if !summary.HookInstalled {
+	if !hookCurrent {
 		if err := setupInstallHook(opts, summary.BinaryPath); err != nil {
 			if recoveryPending {
 				return reportSetupRecovery(stderr, opts, fmt.Errorf("install pre-tool hook: %w", err))
@@ -422,6 +457,7 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 		summary.RecoveryRequired = false
 	}
 	observeSetupClientState(opts, &summary)
+	observeSetupHookMatcher(opts, &summary)
 	printSetupSummary(stdout, summary, opts.JSON)
 	return 0
 }
@@ -449,23 +485,15 @@ func runSetupRemoveCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "setup remove: %v\n", err)
 		return 2
 	}
-	if !opts.PolicyProfileSet {
-		if err := discoverSetupStatusPolicyProfile(&opts, summary.HookConfigPath, summary.BinaryPath); err != nil {
-			fmt.Fprintf(stderr, "setup remove: policy profile: %v\n", err)
-			return 2
-		}
-	}
-	if err := populateSetupPolicyProfileDigest(&opts); err != nil {
-		fmt.Fprintf(stderr, "setup remove: policy profile: %v\n", err)
-		return 2
-	}
-	summary, err = buildSetupSummary(opts)
+	// What is removed is this install's, whatever program path, policy or
+	// seed it names: a program that moved must not leave its hook behind.
+	summary.MCPInstalled = setupMCPFound(opts, summary.ClientConfigPath, summary.BinaryPath)
+	hooks, err := setupInstalledHookCommands(opts, summary.HookConfigPath, summary.BinaryPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "setup remove: %v\n", err)
 		return 2
 	}
-	summary.MCPInstalled = setupMCPInstalled(opts, summary.ClientConfigPath, summary.BinaryPath)
-	summary.HookInstalled = setupHookInstalled(opts, summary.HookConfigPath, summary.BinaryPath)
+	summary.HookInstalled = len(hooks) > 0
 	summary.PlannedActions = setupRemoveActions(summary)
 	summary.RetainedData = true
 	if !opts.DryRun {
@@ -498,7 +526,7 @@ func runSetupRemoveCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func setupStatusHealthy(summary setupSummary) bool {
-	if !summary.HookInstalled || !summary.ClientDetected || !summary.NativeLoaded || summary.CodexTrustPending || summary.HookMatcherOutdated {
+	if !summary.HookInstalled || !summary.ClientDetected || !summary.NativeLoaded || summary.CodexTrustPending || summary.HookMatcherOutdated || summary.HookFailsOpen {
 		return false
 	}
 	if setupIncludesMCP(summary.Target) && !summary.MCPInstalled {
@@ -507,7 +535,7 @@ func setupStatusHealthy(summary setupSummary) bool {
 	return true
 }
 
-func setupRepairActions(summary setupSummary) []string {
+func setupRepairActions(summary setupSummary, hookCurrent bool) []string {
 	actions := make([]string, 0, 3)
 	if summary.RecoveryRequired {
 		actions = append(actions, "resume the incomplete HELM setup")
@@ -515,7 +543,7 @@ func setupRepairActions(summary setupSummary) []string {
 	if !summary.MCPInstalled && setupIncludesMCP(summary.Target) {
 		actions = append(actions, "configure the HELM MCP server in "+summary.ClientConfigPath)
 	}
-	if !summary.HookInstalled {
+	if !hookCurrent {
 		actions = append(actions, setupHookInstallAction(summary.Target, summary.HookConfigPath))
 		if action := setupProfileInstallAction(summary.Target, summary.ClientConfigPath); action != "" {
 			actions = append(actions, action)
@@ -542,9 +570,9 @@ func (marker setupRecoveryMarker) options(opts setupOptions) setupOptions {
 	opts.SigningSeedFile = marker.SigningSeedFile
 	opts.PolicyProfile = marker.PolicyProfile
 	// The marker is the source of truth for a resumed setup, including an
-	// intentionally empty policy profile. Do not inspect a half-written hook
-	// and accidentally replace the original choice while recovering.
-	opts.PolicyProfileSet = true
+	// intentionally empty policy profile. What it leaves open comes from the
+	// installed hook, which setup replaces in one write.
+	opts.PolicyProfileSet = marker.PolicyProfileSet || marker.PolicyProfile != ""
 	return opts
 }
 
@@ -552,13 +580,20 @@ func applySetupRecoveryMarker(opts setupOptions, marker setupRecoveryMarker) (se
 	if !marker.matches(opts) {
 		return opts, errors.New("marker does not match this target, scope, and workspace")
 	}
-	if opts.SigningSeedFile != "" && opts.SigningSeedFile != marker.SigningSeedFile {
+	// A marker without a seed or a policy says nothing about them: the command
+	// that status prints then names those of the installed hook.
+	resumed := marker.options(opts)
+	if marker.SigningSeedFile == "" {
+		resumed.SigningSeedFile = opts.SigningSeedFile
+	} else if opts.SigningSeedFile != "" && opts.SigningSeedFile != marker.SigningSeedFile {
 		return opts, errors.New("--signing-seed-file differs from the interrupted setup")
 	}
-	if opts.PolicyProfile != "" && opts.PolicyProfile != marker.PolicyProfile {
+	if !resumed.PolicyProfileSet {
+		resumed.PolicyProfile, resumed.PolicyProfileSet = opts.PolicyProfile, opts.PolicyProfileSet
+	} else if opts.PolicyProfile != "" && opts.PolicyProfile != marker.PolicyProfile {
 		return opts, errors.New("--policy-profile differs from the interrupted setup")
 	}
-	return marker.options(opts), nil
+	return resumed, nil
 }
 
 func readSetupRecoveryMarker(opts setupOptions) (setupRecoveryMarker, bool, error) {
@@ -590,12 +625,13 @@ func beginSetupRecovery(opts setupOptions) error {
 		return fmt.Errorf("an earlier setup still needs recovery; run `%s`", setupRecoveryCommand(marker.options(opts)))
 	}
 	data, err := json.Marshal(setupRecoveryMarker{
-		Version:         1,
-		Target:          opts.Target,
-		Scope:           opts.Scope,
-		Workspace:       opts.Workspace,
-		SigningSeedFile: opts.SigningSeedFile,
-		PolicyProfile:   opts.PolicyProfile,
+		Version:          1,
+		Target:           opts.Target,
+		Scope:            opts.Scope,
+		Workspace:        opts.Workspace,
+		SigningSeedFile:  opts.SigningSeedFile,
+		PolicyProfile:    opts.PolicyProfile,
+		PolicyProfileSet: opts.PolicyProfileSet,
 	})
 	if err != nil {
 		return err

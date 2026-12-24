@@ -3,10 +3,12 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	resyntax "regexp/syntax"
+	"slices"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/workstation"
@@ -30,65 +32,143 @@ func populateSetupPolicyProfileDigest(opts *setupOptions) error {
 	return nil
 }
 
-// discoverSetupStatusPolicyProfile recovers a custom profile only from one
-// matching, statically parseable installed hook. The later status comparison
-// still uses the full current command, including the recomputed digest.
-func discoverSetupStatusPolicyProfile(opts *setupOptions, path, bin string) error {
-	expectedKey := hookCommandKey(setupHookCommand(*opts, bin))
-	var commands []string
-	if opts.Target == "hermes" {
-		commands = hermesInstalledHookCommands(path)
-	} else if opts.Target == "deepseek" {
-		commands = deepseekInstalledHookCommands(path)
-	} else {
-		root, err := readJSONObject(path)
+// inheritInstalledHookSettings keeps what the installed HELM hook names and
+// the caller did not: a custom policy profile and the path of a signing seed.
+// The later status comparison still uses the full current command, including
+// the recomputed digest. The seed path goes into its own field, because status
+// does not print it.
+func inheritInstalledHookSettings(opts *setupOptions, path, bin string) error {
+	needSeed := strings.TrimSpace(opts.SigningSeedFile) == ""
+	if opts.PolicyProfileSet && !needSeed {
+		return nil
+	}
+	commands, err := setupInstalledHookCommands(*opts, path, bin)
+	if err != nil {
+		return err
+	}
+	var profiles, seeds []string
+	for _, command := range commands {
+		profile, _, _, err := installedHookPolicyProfile(command)
 		if err != nil {
-			return fmt.Errorf("read hook config: %w", err)
+			return fmt.Errorf("read the policy profile and signing seed of the installed hook (`setup remove` with the same --scope clears it): %w", err)
+		}
+		words, err := staticSetupHookWords(command)
+		if err != nil {
+			return fmt.Errorf("read the policy profile and signing seed of the installed hook (`setup remove` with the same --scope clears it): %w", err)
+		}
+		seed := ""
+		if i := slices.Index(words, "--signing-seed-file"); i >= 0 && i+1 < len(words) {
+			seed = words[i+1]
+		}
+		profiles, seeds = append(profiles, profile), append(seeds, seed)
+	}
+	if !opts.PolicyProfileSet && len(profiles) > 0 {
+		if slices.ContainsFunc(profiles, func(p string) bool { return p != profiles[0] }) {
+			return errors.New("ambiguous matching installed hook commands: they name different policy profiles; name one with --policy-profile")
+		}
+		opts.PolicyProfile = profiles[0]
+	}
+	if needSeed && len(seeds) > 0 {
+		if slices.ContainsFunc(seeds, func(s string) bool { return s != seeds[0] }) {
+			return errors.New("ambiguous matching installed hook commands: they name different signing seeds; name one with --signing-seed-file")
+		}
+		opts.installedSeedFile = seeds[0]
+	}
+	return nil
+}
+
+// installedHookDataDir is the data folder that Claude Code's installed HELM
+// hook names, or "" when there is none to read. Setup run without --data-dir
+// would otherwise add a second hook for the default folder and leave the first
+// one as it was. A project's settings may come from a shared repository, so a
+// folder counts only when it is absolute, as setup writes it, and exists here.
+func installedHookDataDir(opts setupOptions) (string, error) {
+	if opts.Target != "claude-code" {
+		return "", nil
+	}
+	commands, err := setupHookCommands(opts, setupHookConfigPath(opts))
+	if err != nil {
+		// The command that reads the hook next reports why it cannot.
+		return "", nil
+	}
+	dir := ""
+	for _, command := range commands {
+		if !strings.HasPrefix(hookCommandArguments(command), "hook pre-tool --client claude-code ") {
+			continue
+		}
+		words, err := staticSetupHookWords(command)
+		if err != nil {
+			continue
+		}
+		i := slices.Index(words, "--data-dir")
+		if i < 0 || i+1 >= len(words) {
+			continue
+		}
+		named := words[i+1]
+		if info, err := os.Stat(named); !filepath.IsAbs(named) || err != nil || !info.IsDir() {
+			continue
+		}
+		if dir == "" {
+			dir = named
+		} else if named != dir {
+			return "", fmt.Errorf("the installed HELM hooks name different data folders, %q and %q; name one with --data-dir", dir, named)
+		}
+	}
+	return dir, nil
+}
+
+// printKeptPolicy says which policy setup keeps from the installed hook, because
+// the hook of a shared project may name one that the user has not seen.
+func printKeptPolicy(stderr io.Writer, opts setupOptions, path string) {
+	if opts.PolicyProfile != "" && !opts.PolicyProfileSet {
+		fmt.Fprintf(stderr, "setup: keeps the policy %s that the hook in %s names; setup with --policy-profile \"\" goes back to the built-in one\n", opts.PolicyProfile, path)
+	}
+}
+
+// setupInstalledHookCommands lists the commands of this install's HELM hook,
+// also those that start another copy of the program.
+func setupInstalledHookCommands(opts setupOptions, path, bin string) ([]string, error) {
+	commands, err := setupHookCommands(opts, path)
+	key := hookCommandKey(setupHookCommand(opts, bin))
+	return slices.DeleteFunc(commands, func(command string) bool { return hookCommandKey(command) != key }), err
+}
+
+// setupHookCommands lists every pre-tool hook command of the client.
+func setupHookCommands(opts setupOptions, path string) ([]string, error) {
+	var commands []string
+	switch opts.Target {
+	case "hermes":
+		commands = hermesInstalledHookCommands(path)
+	case "deepseek":
+		commands = deepseekInstalledHookCommands(path)
+	default:
+		root, err := readJSONObject(path)
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read hook config: %w", err)
 		}
 		hooks, ok := root["hooks"].(map[string]any)
 		if !ok {
-			return nil
+			return nil, nil
 		}
 		for _, item := range arrayValue(hooks, "PreToolUse") {
-			obj, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			for _, hook := range arrayValue(obj, "hooks") {
-				if command := hookCommandFromAny(hook); command != "" {
-					commands = append(commands, command)
+			if obj, ok := item.(map[string]any); ok {
+				for _, hook := range arrayValue(obj, "hooks") {
+					commands = append(commands, hookCommandFromAny(hook))
 				}
 			}
 		}
 	}
-	var profilePath, matchedCommand string
-	matched := false
-	for _, command := range commands {
-		if hookCommandKey(command) != expectedKey {
-			continue
-		}
-		if matched {
-			// The same command in another entry names the same profile;
-			// only commands that differ leave the profile in doubt.
-			if command == matchedCommand {
-				continue
-			}
-			return fmt.Errorf("ambiguous matching installed hook commands")
-		}
-		matchedCommand = command
-		profile, _, custom, err := installedHookPolicyProfile(command)
-		if err != nil {
-			return fmt.Errorf("parse matching installed hook command: %w", err)
-		}
-		matched = true
-		if custom {
-			profilePath = profile
-		}
-	}
-	if profilePath != "" {
-		opts.PolicyProfile = profilePath
-	}
-	return nil
+	return commands, nil
+}
+
+// setupHookFound reports whether this install's HELM hook is there at all,
+// whatever program path, policy or seed it names.
+func setupHookFound(opts setupOptions, path, bin string) bool {
+	commands, err := setupInstalledHookCommands(opts, path, bin)
+	return err == nil && len(commands) > 0
 }
 
 func installedHookPolicyProfile(command string) (profile, digest string, custom bool, err error) {
@@ -201,7 +281,7 @@ func installSetupHook(opts setupOptions, bin string) error {
 		}
 		return upsertDeepSeekProfile(setupClientConfigPath(opts), hookPath, setupPrivateFileRoot(opts))
 	}
-	return upsertHookConfig(setupHookConfigPath(opts), setupHookMatcher(opts.Target), setupHookCommand(opts, bin), setupPrivateFileRoot(opts))
+	return upsertHookConfig(opts.Target, setupHookConfigPath(opts), setupHookMatcher(opts.Target), setupHookCommand(opts, bin), setupPrivateFileRoot(opts))
 }
 
 func removeSetupHook(opts setupOptions, bin string) error {
@@ -410,11 +490,13 @@ func setupMatcherRoutes(target, matcher, tool string) bool {
 	return err == nil && compiled.MatchString(tool)
 }
 
-// setupHookEntry is one hook entry that holds the HELM hook: its matcher and
-// whether it also holds other hooks.
+// setupHookEntry is one hook entry that holds the HELM hook: its matcher,
+// whether it also holds other hooks, and whether Claude Code lets the action
+// through when the HELM hook in it fails.
 type setupHookEntry struct {
-	matcher string
-	shared  bool
+	matcher   string
+	shared    bool
+	failsOpen bool
 }
 
 // setupInstalledHookEntries reads the client's hook configuration for the
@@ -456,12 +538,18 @@ func setupInstalledHookEntries(opts setupOptions, path, bin string) []setupHookE
 			continue
 		}
 		hookItems, _ := obj["hooks"].([]any)
+		matcher, _ := obj["matcher"].(string)
+		entry := setupHookEntry{matcher: matcher, shared: len(hookItems) > 1}
+		found := false
 		for _, h := range hookItems {
 			if hookCommandKey(hookCommandFromAny(h)) == key {
-				matcher, _ := obj["matcher"].(string)
-				entries = append(entries, setupHookEntry{matcher: matcher, shared: len(hookItems) > 1})
-				break
+				found = true
+				hookObj, _ := h.(map[string]any)
+				entry.failsOpen = entry.failsOpen || opts.Target == "claude-code" && hookObj["onFailure"] != "block"
 			}
+		}
+		if found {
+			entries = append(entries, entry)
 		}
 	}
 	return entries
@@ -472,6 +560,16 @@ func setupInstalledHookEntries(opts setupOptions, path, bin string) []setupHookE
 // leaves calls the hook would decide unseen, so the install is degraded.
 func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 	if !summary.HookInstalled {
+		if setupHookFound(opts, summary.HookConfigPath, summary.BinaryPath) {
+			summary.HookFailsOpen = slices.ContainsFunc(
+				setupInstalledHookEntries(opts, summary.HookConfigPath, summary.BinaryPath),
+				func(e setupHookEntry) bool { return e.failsOpen })
+			summary.ClientState = "degraded"
+			summary.Lifecycle = ""
+			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+				"%s: the installed HELM hook does not match this HELM program and its settings, for example because the program moved or the policy file changed. Run %s to bring it up to date.",
+				summary.HookConfigPath, setupRecoveryCommand(opts)))
+		}
 		return
 	}
 	entries := setupInstalledHookEntries(opts, summary.HookConfigPath, summary.BinaryPath)
@@ -484,6 +582,14 @@ func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 	summary.HookMatcherExpected = setupHookMatcher(opts.Target)
 	summary.HookMatcherMissingTools = setupHookMatchersMissing(opts.Target, matchers)
 	summary.HookMatcherOutdated = len(summary.HookMatcherMissingTools) > 0
+	if slices.ContainsFunc(entries, func(e setupHookEntry) bool { return e.failsOpen }) {
+		summary.HookFailsOpen = true
+		summary.ClientState = "degraded"
+		summary.Lifecycle = ""
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+			"%s: Claude Code runs the action when the HELM hook crashes, times out or cannot start. Run %s, and Claude Code 2.1.295 or later blocks it instead.",
+			summary.HookConfigPath, setupRecoveryCommand(opts)))
+	}
 	if !summary.HookMatcherOutdated {
 		return
 	}
@@ -494,7 +600,7 @@ func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 	// those the fix is an edit, which the warning names.
 	for _, entry := range entries {
 		if !entry.shared {
-			summary.HookMatcherUpgradeCommand = setupUpgradeCommand(opts)
+			summary.HookMatcherUpgradeCommand = setupRecoveryCommand(opts)
 			return
 		}
 	}
@@ -547,7 +653,11 @@ func setupHookCommand(opts setupOptions, bin string) string {
 	return command
 }
 
-func upsertHookConfig(path, matcher, command, allowedRoot string) error {
+// upsertHookConfig writes the HELM hook into the hooks file of Claude Code or
+// Codex. By default both clients carry out the action when a hook crashes,
+// times out or cannot start. Claude Code 2.1.295 and later block it instead
+// when the hook says so; older versions ignore the field, and Codex has none.
+func upsertHookConfig(target, path, matcher, command, allowedRoot string) error {
 	if _, err := privateFileWritePath(path, allowedRoot); err != nil {
 		return err
 	}
@@ -561,45 +671,62 @@ func upsertHookConfig(path, matcher, command, allowedRoot string) error {
 		// Same hook identity: rewrite the stored command in place so a
 		// re-install with a new --signing-seed-file updates the config
 		// instead of silently keeping the old seed path.
+		//
+		// Each entry keeps one HELM hook, and one entry holds it alone:
+		// two would sign two receipts for one call.
 		key := hookCommandKey(command)
+		kept := make([]any, 0, len(pre))
+		haveOwnEntry := false
 		for _, item := range pre {
-			obj, ok := item.(map[string]any)
-			if !ok {
-				continue
-			}
-			hookItems, ok := obj["hooks"].([]any)
-			if !ok {
-				continue
-			}
-			for _, h := range hookItems {
+			obj, _ := item.(map[string]any)
+			hookItems, _ := obj["hooks"].([]any)
+			var helmHook map[string]any
+			hookItems = slices.DeleteFunc(slices.Clone(hookItems), func(h any) bool {
 				hookObj, ok := h.(map[string]any)
-				if !ok {
+				if !ok || hookCommandKey(hookCommandFromAny(h)) != key {
+					return false
+				}
+				if helmHook != nil {
+					return true
+				}
+				helmHook = hookObj
+				return false
+			})
+			if helmHook == nil {
+				kept = append(kept, item)
+				continue
+			}
+			helmHook["command"] = command
+			if target == "claude-code" {
+				helmHook["onFailure"] = "block"
+			}
+			obj["hooks"] = hookItems
+			// An entry that holds only this hook takes the current matcher
+			// too, so a re-install routes the tools a newer release
+			// classifies. A shared entry is the user's own.
+			if len(hookItems) == 1 {
+				if haveOwnEntry {
 					continue
 				}
-				if hookCommandKey(hookCommandFromAny(h)) == key {
-					hookObj["command"] = command
-					// An entry that holds only this hook takes the current
-					// matcher too, so a re-install routes the tools a newer
-					// release classifies. A shared entry is the user's own.
-					if len(hookItems) == 1 {
-						obj["matcher"] = matcher
-					}
-				}
+				haveOwnEntry = true
+				obj["matcher"] = matcher
 			}
+			kept = append(kept, obj)
 		}
+		hooks["PreToolUse"] = kept
+		root["hooks"] = hooks
 		return writeJSONObject(path, root, allowedRoot)
 	}
-	entry := map[string]any{
-		"matcher": matcher,
-		"hooks": []any{
-			map[string]any{
-				"type":          "command",
-				"command":       command,
-				"timeout":       float64(30),
-				"statusMessage": "Checking HELM policy",
-			},
-		},
+	hook := map[string]any{
+		"type":          "command",
+		"command":       command,
+		"timeout":       float64(30),
+		"statusMessage": "Checking HELM policy",
 	}
+	if target == "claude-code" {
+		hook["onFailure"] = "block"
+	}
+	entry := map[string]any{"matcher": matcher, "hooks": []any{hook}}
 	hooks["PreToolUse"] = append(pre, entry)
 	root["hooks"] = hooks
 	return writeJSONObject(path, root, allowedRoot)
@@ -675,12 +802,32 @@ var hookManagedFileArgPattern = regexp.MustCompile(` --(?:signing-seed-file|poli
 // active.
 var hookSignerFileArgPattern = regexp.MustCompile(` --signing-seed-file (?:'[^']*'|\\'|[^\s'])+`)
 
+// hookProgramPattern matches the program at the start of a hook command that
+// calls `hook pre-tool`, and helmProgramName the names HELM is released under.
+var (
+	hookProgramPattern = regexp.MustCompile(`^((?:'[^']*'|\\'|[^\s'])+) hook pre-tool --client `)
+	helmProgramName    = regexp.MustCompile(`(?:^|[/\\])helm-ai-kernel(?:-(?:darwin|linux|windows)-[a-z0-9]+)?(?:\.exe|\.test)?$`)
+)
+
 // hookCommandKey reduces an installed hook command to its generic identity
-// for reinstall/remove. Managed arguments are deployment details, so `setup
-// remove` must match the hook whether or not (and with whichever path form)
-// they were passed on its own invocation.
+// for reinstall/remove: the client and the data directory. Managed arguments
+// are deployment details, so `setup remove` must match the hook whether or not
+// (and with whichever path form) they were passed on its own invocation. So is
+// the program's path: after the program moved, its old hook must be found and
+// rewritten, because Claude Code blocks every call when it cannot start it.
 func hookCommandKey(command string) string {
-	return hookManagedFileArgPattern.ReplaceAllString(command, "")
+	return hookManagedFileArgPattern.ReplaceAllString(hookCommandArguments(command), "")
+}
+
+// hookCommandArguments is a hook command without the path of the HELM program
+// it starts. A command that starts something else, such as the user's wrapper
+// around HELM, is returned whole: it is not HELM's to rewrite or remove.
+func hookCommandArguments(command string) string {
+	program := hookProgramPattern.FindStringSubmatch(command)
+	if program == nil || !helmProgramName.MatchString(strings.Trim(program[1], `'"`)) {
+		return command
+	}
+	return command[len(program[1])+1:]
 }
 
 // hookCommandConfigKey preserves the approved policy path and digest for
@@ -709,8 +856,12 @@ func hookCommandPresent(pre []any, command string) bool {
 	return false
 }
 
+// hookCommandConfigPresent reports whether the HELM hook is installed with the
+// configuration of command. Every hook of the same identity must have it: one
+// left by a program that moved blocks each call that Claude Code sends to it.
 func hookCommandConfigPresent(pre []any, command string) bool {
-	key := hookCommandConfigKey(command)
+	identity, config := hookCommandKey(command), hookCommandConfigKey(command)
+	present := false
 	for _, item := range pre {
 		obj, ok := item.(map[string]any)
 		if !ok {
@@ -721,12 +872,17 @@ func hookCommandConfigPresent(pre []any, command string) bool {
 			continue
 		}
 		for _, h := range hooks {
-			if hookCommandConfigKey(hookCommandFromAny(h)) == key {
-				return true
+			installed := hookCommandFromAny(h)
+			if hookCommandKey(installed) != identity {
+				continue
 			}
+			if hookCommandConfigKey(installed) != config {
+				return false
+			}
+			present = true
 		}
 	}
-	return false
+	return present
 }
 
 func hookCommandFromAny(v any) string {

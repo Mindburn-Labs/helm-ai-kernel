@@ -73,21 +73,27 @@ func upsertDeepSeekHookConfig(path, matcher, command, allowedRoot string) error 
 	pre := arrayValue(hooks, deepseekHookEvent)
 	key := hookCommandKey(command)
 	updated := false
+	kept := make([]any, 0, len(pre)+1)
 	for _, item := range pre {
 		obj, ok := item.(map[string]any)
 		if !ok {
+			kept = append(kept, item)
 			continue
 		}
 		hookItems, ok := obj["hooks"].([]any)
 		if !ok {
+			kept = append(kept, item)
 			continue
 		}
+		// One HELM hook stays: two would sign two receipts for one call.
+		keptHooks := make([]any, 0, len(hookItems))
 		for _, h := range hookItems {
 			hookObj, ok := h.(map[string]any)
-			if !ok {
+			if !ok || hookCommandKey(hookCommandFromAny(h)) != key {
+				keptHooks = append(keptHooks, h)
 				continue
 			}
-			if hookCommandKey(hookCommandFromAny(h)) != key {
+			if updated {
 				continue
 			}
 			hookObj["type"] = "command"
@@ -97,10 +103,15 @@ func upsertDeepSeekHookConfig(path, matcher, command, allowedRoot string) error 
 			delete(hookObj, "fail_closed")
 			obj["matcher"] = matcher
 			updated = true
+			keptHooks = append(keptHooks, h)
+		}
+		if len(keptHooks) > 0 || len(hookItems) == 0 {
+			obj["hooks"] = keptHooks
+			kept = append(kept, obj)
 		}
 	}
 	if !updated {
-		pre = append(pre, map[string]any{
+		kept = append(kept, map[string]any{
 			"matcher": matcher,
 			"hooks": []any{
 				map[string]any{
@@ -111,7 +122,7 @@ func upsertDeepSeekHookConfig(path, matcher, command, allowedRoot string) error 
 			},
 		})
 	}
-	hooks[deepseekHookEvent] = pre
+	hooks[deepseekHookEvent] = kept
 	root["hooks"] = hooks
 	return writeJSONObject(path, root, allowedRoot)
 }
@@ -120,6 +131,8 @@ func removeDeepSeekHookConfig(path, command, allowedRoot string) error {
 	return removeHookConfig(path, command, allowedRoot)
 }
 
+// deepseekHookInstalled reports whether the HELM hook is there exactly once,
+// with the configuration of command.
 func deepseekHookInstalled(path, command string) bool {
 	root, err := readJSONObject(path)
 	if err != nil {
@@ -129,7 +142,7 @@ func deepseekHookInstalled(path, command string) bool {
 	if !ok {
 		return false
 	}
-	key := hookCommandConfigKey(command)
+	identity, config, found := hookCommandKey(command), hookCommandConfigKey(command), 0
 	for _, item := range arrayValue(hooks, deepseekHookEvent) {
 		obj, ok := item.(map[string]any)
 		if !ok {
@@ -144,13 +157,17 @@ func deepseekHookInstalled(path, command string) bool {
 			if !ok {
 				continue
 			}
-			if hookCommandConfigKey(hookCommandFromAny(h)) != key {
+			installed := hookCommandFromAny(h)
+			if hookCommandKey(installed) != identity {
 				continue
 			}
-			return deepseekTimeoutOK(hookObj)
+			if hookCommandConfigKey(installed) != config || !deepseekTimeoutOK(hookObj) {
+				return false
+			}
+			found++
 		}
 	}
-	return false
+	return found == 1
 }
 
 func deepseekTimeoutOK(entry map[string]any) bool {

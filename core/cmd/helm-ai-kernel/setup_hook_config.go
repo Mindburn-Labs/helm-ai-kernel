@@ -648,8 +648,11 @@ func setupSharedHookEntryWarnings(opts setupOptions, path, bin string) []string 
 
 // hookBlockSuffix ends the hook command for clients that run it through a shell
 // and block on exit code 2 only. A program that is missing, crashes or is
-// killed then blocks too; exit 0 and a denial's own exit 2 stay as they are.
-const hookBlockSuffix = " || exit 2"
+// killed then blocks too; exit 0 stays as it is, and a denial's own exit 2
+// keeps its reason first. The message is there because Codex does not block on
+// exit code 2 without one, and zsh reports no kill. /bin/sh prints it, so that
+// the user's shell need only know "||".
+const hookBlockSuffix = ` || /bin/sh -c 'echo "The HELM hook did not allow this action." >&2; exit 2'`
 
 // setupHookBlockSuffix is the hookBlockSuffix of a client, or "":
 //   - DeepSeek runs the command with `bash -c`.

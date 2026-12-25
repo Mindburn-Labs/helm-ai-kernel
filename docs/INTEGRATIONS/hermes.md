@@ -72,7 +72,7 @@ shell hook fails. With it, Hermes blocks the tool when the program is missing,
 crashes, is killed, times out or answers with output it cannot read. The hook
 also gives up by itself after 20 seconds and refuses the call. This was read in
 the source of the Hermes hook runner, not tried in a live session. Hermes starts
-the program without a shell, so the command has no `|| exit 2`.
+the program without a shell, so its command does not end like that of Codex and DeepSeek.
 
 Without the hook entry, Hermes never calls Kernel and the tool runs. A
 DENY path cannot be skipped by omitting the hook and still claiming the

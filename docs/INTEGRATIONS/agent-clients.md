@@ -27,14 +27,15 @@ What happens to an action when the HELM program itself fails differs by client:
 | --- | --- | --- |
 | Claude Code 2.1.295 and later | Blocked | Blocked |
 | Codex 0.173.0 and later, macOS and Linux | Blocked | Blocked |
-| Codex before 0.173.0, macOS and Linux | Blocked, except a killed program under `zsh` | Runs |
+| Codex before 0.173.0, macOS and Linux | Blocked | Runs |
 | Codex on Windows | Runs | Runs |
 | Hermes | Blocked | Blocked |
 | DeepSeek with its `bash` executor | Blocked | Runs |
 
 Only the Claude Code row was tried in a live session. The others were read in
 the client's source. The hook gives up after 20 seconds and refuses the call, so
-only a frozen process reaches the timeout. Details are on each client's page.
+only a frozen process reaches the timeout. Codex skips the hook, whatever its state, until
+you approve it in `/hooks`. Details are on each client's page.
 
 Preview writes first:
 

@@ -256,7 +256,10 @@ func setupOutcomeFields(summary setupSummary) []ui.KeyValue {
 
 func setupNextAction(summary setupSummary) string {
 	if summary.CodexTrustPending {
-		return "trust this workspace in Codex, then restart it — governance is not active until then"
+		return "trust this workspace in Codex, restart it, open /hooks and approve the HELM hook. Until then Codex skips the hook and HELM checks nothing."
+	}
+	if summary.Target == "codex" {
+		return "restart Codex, open /hooks and approve the HELM hook. Until then Codex skips the hook and HELM checks nothing."
 	}
 	if summary.Target == "hermes" {
 		return "accept the Hermes first-use hook allowlist (--accept-hooks, HERMES_ACCEPT_HOOKS, or hooks_auto_accept), then restart Hermes. Non-TTY sessions never register the hook without that consent. This does not mean DENY is visible in the Hermes UI."
@@ -266,6 +269,10 @@ func setupNextAction(summary setupSummary) string {
 	}
 	return "restart " + summary.Target + " to activate governance"
 }
+
+// codexHookApprovalWarning goes with every installed Codex hook: Codex keeps the
+// approval as a hash of its own, which HELM does not read.
+const codexHookApprovalWarning = "Codex skips a new or changed hook until you approve it in /hooks. HELM cannot see whether you have approved this one. `codex exec` skips it without asking."
 
 func printSetupPlan(w io.Writer, summary setupSummary) {
 	actions := summary.PlannedActions

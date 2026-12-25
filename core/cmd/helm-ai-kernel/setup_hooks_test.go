@@ -91,7 +91,7 @@ func TestSetupMigratesLegacyHookWithoutDuplicationAndProvisionsSigningKey(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(string(raw), legacy); got != 1 {
+	if got := strings.Count(string(raw), "hook pre-tool --client codex"); got != 1 {
 		t.Fatalf("legacy hook command count = %d, want 1: %s", got, raw)
 	}
 	if info, err := os.Stat(workstationSigningSeedPath(dataDir)); err != nil || info.Mode().Perm() != 0o600 {
@@ -111,7 +111,7 @@ func TestSetupMigratesLegacyHookWithoutDuplicationAndProvisionsSigningKey(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), legacy) {
+	if strings.Contains(string(raw), "hook pre-tool --client codex") {
 		t.Fatalf("legacy hook remains after remove: %s", raw)
 	}
 }

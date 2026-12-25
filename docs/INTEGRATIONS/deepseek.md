@@ -66,8 +66,8 @@ Setup writes two files:
 
 1. `hooks.json` `hooks.PreToolUse` with:
    - matcher `^(bash|write|edit|read|grep|glob|webfetch|mcp_.*)$` (DeepSeek lowercase tool names)
-   - command `helm-ai-kernel hook pre-tool --client deepseek`
-   - `fail_closed: true`
+   - command `helm-ai-kernel hook pre-tool --client deepseek ...`, with an
+     ending that turns every failure of the program into exit code 2
    - `timeout: 30`
 2. `cordis.patch.yml` pointing the stock
    `@deepseek-ai/dsh-hooks-claude-code` bridge `configPath` at that
@@ -79,7 +79,6 @@ Setup writes two files:
 It does not write MCP. Kernel is the hop. If a hop would require a
 HELM-native agent runtime, stop instead of inventing one.
 
-`fail_closed: true` is required for Kernel to treat the hook as installed.
 Without the hook entry, or without a profile `configPath` that points at
 that file, Kernel never sees the tool call and the tool runs.
 
@@ -100,6 +99,30 @@ client sends it, signs a receipt for each decision, and denies what it
 recognizes or cannot evaluate statically. It is defense in depth, not an
 enforced boundary. See
 [the coverage label](../reference/workstation-governance.md#coverage-label-observed-only).
+
+### When the hook itself fails
+
+DSH blocks on exit code 2 only and runs the action on any other failure. It has
+no setting that changes this: earlier HELM releases wrote `fail_closed: true`,
+which DSH does not read.
+
+| The HELM program | What happens |
+| --- | --- |
+| is missing, crashes or is killed | Blocked. The command ends with <code>&#124;&#124; /bin/sh -c 'echo "The HELM hook did not allow this action." >&2; exit 2'</code>. |
+| does not answer | Blocked. It gives up after 20 seconds and exits 2, before the 30-second timeout. |
+| is frozen until the timeout | **The action runs.** DSH stops the hook and gets no exit code. |
+| is killed together with its shell, or `bash` is missing | **The action runs.** DSH gets no exit code. |
+
+The command needs `bash`, which the stock `dsh-bash-local` executor uses on
+every system. With a PowerShell executor the command does not start and the
+action runs.
+
+This was read in the DSH packages (`dsh-hook-protocol` 0.0.1-rc.1, 0.3.0-rc.5
+and 0.4.0-alpha.1), and the command was run in `bash`. It was not tried in a
+live DSH session.
+
+An install made by v0.14.1 or earlier lacks this ending. `setup status deepseek`
+reports it and prints the `setup repair` command.
 
 ## Verify a Hook Decision
 

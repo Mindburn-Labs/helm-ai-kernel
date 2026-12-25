@@ -131,7 +131,7 @@ func TestSetupStatusCustomPolicyDiscoveryFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := setupHookCommand(opts, summary.BinaryPath)
+	base := cutHookBlockSuffix(setupHookCommand(opts, summary.BinaryPath))
 	validProfile := base + " --policy-profile " + shellQuote(profile) + " --policy-profile-sha256 sha256:approved"
 
 	for _, test := range []struct {

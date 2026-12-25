@@ -129,8 +129,8 @@ func TestSetupStatusRejectsStaleMCPDataDir(t *testing.T) {
 			stderr.Reset()
 			code = Run(args, &stdout, &stderr)
 			wantCode := 0
-			if test.target == "codex" && test.scope == "project" {
-				wantCode = 1 // Project-local Codex loading cannot yet be verified natively.
+			if test.target == "codex" {
+				wantCode = 1 // Whether the user approved the hook in Codex cannot be seen.
 			}
 			if code != wantCode {
 				t.Fatalf("exact status exit = %d, want %d; stderr=%s stdout=%s", code, wantCode, stderr.String(), stdout.String())

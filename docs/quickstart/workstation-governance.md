@@ -14,8 +14,11 @@ uses adapter helpers from `helm-agent-integrations`; those demos are not the
 Hermes or DeepSeek ship.
 
 - [OpenClaw](/integrations/openclaw) normalizes skill calls before dispatch.
-- [Hermes](/integrations/hermes) installs a fail-closed `pre_tool_call` shell hook only.
-- [DeepSeek](/integrations/deepseek) installs a fail-closed Kernel hook file plus a stock DSH hook-bridge `configPath`.
+- [Hermes](/integrations/hermes) installs a `pre_tool_call` shell hook only.
+- [DeepSeek](/integrations/deepseek) installs a Kernel hook file plus a stock DSH hook-bridge `configPath`.
+
+Whether an action is blocked when the HELM program itself is missing, crashes or
+hangs depends on the client: see [the table by client](/integrations/agent-clients).
 
 ## Install A Local Hook
 

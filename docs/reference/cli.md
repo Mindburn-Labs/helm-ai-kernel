@@ -56,10 +56,12 @@ path and never claims the editor loaded HELM. Windsurf is print-config-only.
 Setup JSON reports `client_state` and a projected `lifecycle`
 (`absent` / `planned` / `pending` / `configured` / `active` / `degraded` /
 `repairable`). Only `native_loaded` is an active claim; Cursor/Windsurf/VS Code
-never report `native_loaded`.
+never report `native_loaded`. Neither does Codex: it skips the HELM hook until
+you approve it in `/hooks`, and HELM cannot see the approval, so
+`setup status codex` says that and exits non-zero.
 
 Setup writes local client configuration and draft policy artifacts. It does not
-approve tools. Hermes setup writes a fail-closed `pre_tool_call` shell hook
+approve tools. Hermes setup writes a `pre_tool_call` shell hook
 only; it does not write MCP. DeepSeek setup writes a Kernel hook file and
 points the stock DSH `dsh-hooks-claude-code` bridge `configPath` at it; it
 does not add a HELM-native agent runtime and does not claim

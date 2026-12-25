@@ -52,8 +52,8 @@ func TestSetupDeepSeekWritesFailClosedUserConfig(t *testing.T) {
 	if !strings.Contains(string(raw), "hook pre-tool --client deepseek") {
 		t.Fatalf("DeepSeek hook missing command:\n%s", raw)
 	}
-	if !strings.Contains(string(raw), `"fail_closed": true`) && !strings.Contains(string(raw), `"fail_closed":true`) {
-		t.Fatalf("DeepSeek hook missing fail_closed: true:\n%s", raw)
+	if strings.Contains(string(raw), "fail_closed") {
+		t.Fatalf("DeepSeek reads no fail_closed, so setup must not write it:\n%s", raw)
 	}
 	if !strings.Contains(string(raw), `"timeout": 30`) && !strings.Contains(string(raw), `"timeout":30`) {
 		t.Fatalf("DeepSeek hook missing timeout: 30:\n%s", raw)
@@ -241,7 +241,7 @@ func TestSetupDeepSeekMissingConfigPathIsNotInstalled(t *testing.T) {
 	command := setupHookCommand(setupOptions{Target: "deepseek", DataDir: dataDir}, bin)
 	hookPath := filepath.Join(home, ".dsh", "hooks.json")
 	profilePath := filepath.Join(home, ".dsh", "cordis.patch.yml")
-	if err := writeDeepSeekHookFixture(hookPath, command, true, true); err != nil {
+	if err := writeDeepSeekHookFixture(hookPath, command, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(profilePath, []byte("- dsh-hooks-claude-code: {}\n"), 0o600); err != nil {
@@ -256,25 +256,6 @@ func TestSetupDeepSeekMissingConfigPathIsNotInstalled(t *testing.T) {
 	}
 }
 
-func TestSetupDeepSeekFailClosedFalseIsNotInstalled(t *testing.T) {
-	tmp := t.TempDir()
-	home := filepath.Join(tmp, "home")
-	if err := os.MkdirAll(filepath.Join(home, ".dsh"), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("HOME", home)
-	bin := filepath.Join(tmp, "helm-ai-kernel")
-	dataDir := filepath.Join(tmp, "helm")
-	command := setupHookCommand(setupOptions{Target: "deepseek", DataDir: dataDir}, bin)
-	hookPath := filepath.Join(home, ".dsh", "hooks.json")
-	if err := writeDeepSeekHookFixture(hookPath, command, false, true); err != nil {
-		t.Fatal(err)
-	}
-	if deepseekHookInstalled(hookPath, command) {
-		t.Fatal("fail_closed: false must not count as an installed fail-closed hook")
-	}
-}
-
 func TestSetupDeepSeekTimeoutRequiredForInstalled(t *testing.T) {
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
@@ -286,11 +267,11 @@ func TestSetupDeepSeekTimeoutRequiredForInstalled(t *testing.T) {
 	dataDir := filepath.Join(tmp, "helm")
 	command := setupHookCommand(setupOptions{Target: "deepseek", DataDir: dataDir}, bin)
 	hookPath := filepath.Join(home, ".dsh", "hooks.json")
-	if err := writeDeepSeekHookFixture(hookPath, command, true, false); err != nil {
+	if err := writeDeepSeekHookFixture(hookPath, command, false); err != nil {
 		t.Fatal(err)
 	}
 	if deepseekHookInstalled(hookPath, command) {
-		t.Fatal("fail_closed without timeout: 30 must not count as installed")
+		t.Fatal("a hook without timeout: 30 must not count as installed")
 	}
 }
 
@@ -313,7 +294,7 @@ func TestSetupDeepSeekRepairRestoresTimeoutAndConfigPath(t *testing.T) {
 	command := setupHookCommand(setupOptions{Target: "deepseek", DataDir: dataDir}, summary.BinaryPath)
 	hookPath := summary.HookConfigPath
 	profilePath := summary.ClientConfigPath
-	if err := writeDeepSeekHookFixture(hookPath, command, true, false); err != nil {
+	if err := writeDeepSeekHookFixture(hookPath, command, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(profilePath, []byte("- dsh-hooks-claude-code: {}\n"), 0o600); err != nil {
@@ -338,7 +319,7 @@ func TestSetupDeepSeekRepairRestoresTimeoutAndConfigPath(t *testing.T) {
 		t.Fatalf("repair must not write MCP:\n%s", raw)
 	}
 	if !deepseekHookInstalled(hookPath, command) {
-		t.Fatalf("repair did not restore fail-closed timeout hook:\n%s", raw)
+		t.Fatalf("repair did not restore the hook and its timeout:\n%s", raw)
 	}
 	profileRaw, err := os.ReadFile(profilePath)
 	if err != nil {
@@ -439,11 +420,10 @@ func TestSetupDeepSeekProfileIsStockBridgeNotHelmPlugin(t *testing.T) {
 	}
 }
 
-func writeDeepSeekHookFixture(path, command string, failClosed, withTimeout bool) error {
+func writeDeepSeekHookFixture(path, command string, withTimeout bool) error {
 	hook := map[string]any{
-		"type":        "command",
-		"command":     command,
-		"fail_closed": failClosed,
+		"type":    "command",
+		"command": command,
 	}
 	if withTimeout {
 		hook["timeout"] = deepseekHookTimeoutSeconds

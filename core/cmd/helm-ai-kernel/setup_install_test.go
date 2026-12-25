@@ -226,7 +226,6 @@ func TestSetupStatusSeparatesConfiguredFromNativeLoaded(t *testing.T) {
 		scope  string
 	}{
 		{name: "claude_project", target: "claude-code", scope: "project"},
-		{name: "codex_user", target: "codex", scope: "user"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			tmp := t.TempDir()

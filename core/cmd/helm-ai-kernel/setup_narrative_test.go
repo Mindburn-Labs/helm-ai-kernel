@@ -11,8 +11,8 @@ import (
 
 // TestSetupNarrativeShowsResolvedStepsAndCompletion pins pack 2: a successful
 // non-JSON install renders a resolved timeline (every step PASS) and a
-// completion card whose next action is "restart … to activate governance", not
-// the old `mcp=true hook=true` line and not a repair prescription.
+// completion card whose next action is to approve the hook in Codex, not the
+// old `mcp=true hook=true` line and not a repair prescription.
 func TestSetupNarrativeShowsResolvedStepsAndCompletion(t *testing.T) {
 	tmp := t.TempDir()
 	workspace := filepath.Join(tmp, "workspace")
@@ -35,7 +35,7 @@ func TestSetupNarrativeShowsResolvedStepsAndCompletion(t *testing.T) {
 	if strings.Contains(chrome, "mcp=true hook=true") {
 		t.Fatalf("still emits the raw boolean status line:\n%s", chrome)
 	}
-	if !strings.Contains(chrome, "Setup complete") || !strings.Contains(chrome, "activate governance") {
+	if !strings.Contains(chrome, "Setup complete") || !strings.Contains(chrome, "open /hooks and approve the HELM hook") {
 		t.Fatalf("no completion card with an activation next-step:\n%s", chrome)
 	}
 	if strings.Contains(chrome, "setup repair codex") {

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -59,7 +60,39 @@ func runHookCmd(args []string, stdout, stderr io.Writer) int {
 	}
 }
 
+// hookDeadline bounds the whole hook, whatever it waits for: standard input, a
+// lock or a disk. It leaves time under the 30 s timeout setup installs, because
+// a client may run a call whose hook outlives its timeout.
+// hookReceiptGrace is how much longer a refusal waits for a receipt that is
+// being written, so that it can be taken back.
+var (
+	hookDeadline     = 20 * time.Second
+	hookReceiptGrace = 5 * time.Second
+)
+
+// runHookPreToolCmd answers for the hook, or refuses the call when the hook
+// has not answered in time. The answer is held back until it is complete, so a
+// late one cannot mix with the refusal.
 func runHookPreToolCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var out, errOut bytes.Buffer
+	done, receipts := make(chan int, 1), new(hookReceipts)
+	go func() { done <- answerPreToolCall(args, stdin, &out, &errOut, receipts) }()
+	select {
+	case code := <-done:
+		_, _ = errOut.WriteTo(stderr)
+		if _, err := out.WriteTo(stdout); err != nil {
+			fmt.Fprintf(stderr, "hook pre-tool: emit denial: %v\n", err)
+			return 2
+		}
+		return code
+	case <-time.After(hookDeadline):
+		receipts.refuse()
+		fmt.Fprintf(stderr, "HELM blocked this action: its hook did not answer within %s.\n", hookDeadline)
+		return 2
+	}
+}
+
+func answerPreToolCall(args []string, stdin io.Reader, stdout, stderr io.Writer, receipts *hookReceipts) int {
 	opts := hookOptions{DataDir: defaultSetupDataDir()}
 	fs := flag.NewFlagSet("hook pre-tool", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -102,7 +135,7 @@ func runHookPreToolCmd(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		recordHookDoomLoopOutcome(opts, payload, hookClassification{}, false, stderr)
 		return 0
 	}
-	return decideHookCall(opts, payload, classifications, stdout, stderr)
+	return decideHookCall(opts, payload, classifications, receipts, stdout, stderr)
 }
 
 // hookClassificationDeadline bounds how long the hook classifies one call,

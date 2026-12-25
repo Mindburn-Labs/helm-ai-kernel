@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/actioninbox"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
@@ -27,7 +29,7 @@ import (
 // ALLOW receipt stands for a call that never ran. Every receipt of the call
 // carries, in its signed bytes, the call's identifier, how many receipts the
 // call wrote, the call's verdict and a digest of the tool input.
-func decideHookCall(opts hookOptions, payload preToolPayload, classifications []hookClassification, stdout, stderr io.Writer) int {
+func decideHookCall(opts hookOptions, payload preToolPayload, classifications []hookClassification, store *hookReceipts, stdout, stderr io.Writer) int {
 	decider, err := newHookDecider(opts)
 	if err != nil {
 		return failHookDecision(opts, payload, classifications[0], err, stdout, stderr)
@@ -70,7 +72,10 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 	}
 	written := make([]string, 0, len(receipts))
 	for k, receipt := range receipts {
-		receiptPath, err := hookWriteReceipt("", filepath.Join(opts.DataDir, "receipts", "hooks"), receipt)
+		receiptPath, err := store.write(filepath.Join(opts.DataDir, "receipts", "hooks"), receipt)
+		if errors.Is(err, errHookRefused) {
+			return 2 // The hook has answered, and nobody reads this.
+		}
 		if err != nil {
 			// The call is refused. An ALLOW receipt already written for it
 			// would stand for a call that never ran, so it is removed, as far
@@ -109,6 +114,79 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 	// every classification has produced a signed, persisted receipt.
 	recordHookDoomLoopOutcome(opts, payload, hookClassification{}, false, stderr)
 	return 0
+}
+
+var errHookRefused = errors.New("the call was refused at the hook's deadline")
+
+// hookReceipts writes the receipts of one call. When the hook refuses the call
+// at its deadline, no ALLOW receipt of the call stays: those on disk are
+// removed, and a later one is not written.
+type hookReceipts struct {
+	writing sync.Mutex // held while a receipt is written, however slow the disk is
+	mu      sync.Mutex // guards the fields below
+	refused bool
+	allowed []string
+}
+
+func (r *hookReceipts) write(dir string, receipt *contracts.WorkstationPolicyDecisionReceipt) (string, error) {
+	r.writing.Lock()
+	defer r.writing.Unlock()
+	if receipt.Verdict == contracts.WorkstationVerdictDeny {
+		return hookWriteReceipt("", dir, receipt)
+	}
+	// The receipt gets its name last: if the process ends while the disk is
+	// slow, what is left is not a receipt.
+	path := filepath.Join(dir, receipt.DecisionID+".json")
+	pending := path + ".pending"
+	_, err := hookWriteReceipt(pending, "", receipt)
+	if err == nil {
+		err = r.keep(pending, path)
+	}
+	if err != nil {
+		_ = os.Remove(pending)
+		return "", err
+	}
+	return path, nil
+}
+
+// keep names a written ALLOW receipt, unless the call was refused meanwhile.
+func (r *hookReceipts) keep(pending, path string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refused {
+		return errHookRefused
+	}
+	if err := os.Rename(pending, path); err != nil {
+		return err
+	}
+	r.allowed = append(r.allowed, path)
+	return nil
+}
+
+// refuse takes back the ALLOW receipts of the call at once. Then it lets a
+// receipt that is being written clean up after itself. The whole takes no longer
+// than hookReceiptGrace.
+func (r *hookReceipts) refuse() {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.takeBack()
+		r.writing.Lock()
+		defer r.writing.Unlock()
+	}()
+	select {
+	case <-done:
+	case <-time.After(hookReceiptGrace):
+	}
+}
+
+func (r *hookReceipts) takeBack() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refused = true
+	for _, path := range r.allowed {
+		_ = os.Remove(path)
+	}
 }
 
 // failHookDecision refuses a call whose decision could not be made: the

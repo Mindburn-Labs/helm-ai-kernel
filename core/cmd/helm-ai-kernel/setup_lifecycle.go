@@ -705,9 +705,9 @@ func setupRemoveActions(summary setupSummary) []string {
 	if summary.HookInstalled {
 		switch summary.Target {
 		case "hermes":
-			actions = append(actions, "remove the fail-closed Hermes pre_tool_call hook from "+summary.HookConfigPath)
+			actions = append(actions, "remove the Hermes pre_tool_call hook from "+summary.HookConfigPath)
 		case "deepseek":
-			actions = append(actions, "remove the fail-closed DeepSeek PreToolUse hook from "+summary.HookConfigPath)
+			actions = append(actions, "remove the DeepSeek PreToolUse hook from "+summary.HookConfigPath)
 		default:
 			actions = append(actions, "remove the HELM PreToolUse hook from "+summary.HookConfigPath)
 		}
@@ -729,6 +729,9 @@ func observeSetupClientState(opts setupOptions, summary *setupSummary) {
 		summary.ClientState = "degraded"
 		return
 	}
+	if opts.Target == "codex" {
+		summary.Warnings = append(summary.Warnings, codexHookApprovalWarning)
+	}
 	if opts.Target == "codex" && opts.Scope == "project" && codexProjectTrustPending(opts.Workspace) {
 		summary.CodexTrustPending = true
 		summary.ClientState = "trust_pending"
@@ -739,10 +742,10 @@ func observeSetupClientState(opts setupOptions, summary *setupSummary) {
 		return
 	}
 	summary.ClientDetected = true
-	// Codex's native `mcp get` command reads the user-level registry, so it
-	// cannot prove that a project-local config is loaded. Keep this state
-	// deliberately conservative instead of borrowing a global success signal.
-	if opts.Target == "codex" && opts.Scope == "project" {
+	// Codex's native `mcp get` command reads the user-level registry. It proves
+	// neither that a project-local config is loaded nor, in any scope, that the
+	// user approved the hook, without which Codex skips it.
+	if opts.Target == "codex" {
 		summary.ClientState = "configured_unverified"
 		return
 	}

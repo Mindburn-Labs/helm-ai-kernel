@@ -108,10 +108,14 @@ surface for the `helm-ai-kernel` project.
 
 Pinned first-party setup actions should stay on Node 24-capable majors
 (`checkout` v5, `setup-go` v6, `setup-python` v6, `setup-node` v6, and
-`setup-java` v5). Go setup steps use `cache-dependency-path: "**/go.sum"` so
-monorepo jobs do not look for a nonexistent root `go.sum`. Release jobs that can
-write or sign, and the reproducibility check, use `cache: false` instead: they
-compile from an empty build cache.
+`setup-java` v6). `setup-java` steps set `verify-signature: true`: a Java that
+the action downloads must carry a valid signature, or the job fails. A Java that
+is already in the runner image is used as it is, and the log then says
+`from tool-cache`; `force-download: true` would replace it with a verified one.
+Go setup steps use `cache-dependency-path: "**/go.sum"` so monorepo jobs do not
+look for a nonexistent root `go.sum`. Release jobs that can write or sign, and
+the reproducibility check, use `cache: false` instead: they compile from an
+empty build cache.
 
 Tag-triggered release jobs treat the repository `VERSION` file as release
 truth. The first release job fails when `GITHUB_REF_NAME` is not exactly

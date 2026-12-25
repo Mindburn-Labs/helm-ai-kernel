@@ -108,7 +108,9 @@ surface for the `helm-ai-kernel` project.
 
 Pinned first-party setup actions should stay on Node 24-capable majors
 (`checkout` v5, `setup-go` v6, `setup-python` v6, `setup-node` v6, and
-`setup-java` v5). Go setup steps use `cache-dependency-path: "**/go.sum"` so
+`setup-java` v6). `setup-java` steps set `verify-signature: true` together with
+`force-download: true`: the action checks the signature of a Java it downloads,
+and would otherwise use the runner's preinstalled copy unchecked. Go setup steps use `cache-dependency-path: "**/go.sum"` so
 monorepo jobs do not look for a nonexistent root `go.sum`. Release jobs that can
 write or sign, and the reproducibility check, use `cache: false` instead: they
 compile from an empty build cache.

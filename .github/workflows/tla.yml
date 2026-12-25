@@ -23,6 +23,8 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          # Only a downloaded Java is verified; the runner's own copy is not.
+          force-download: true
           verify-signature: true
       - name: Download TLC
         id: tlc

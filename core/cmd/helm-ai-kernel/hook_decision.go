@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/actioninbox"
@@ -123,14 +122,15 @@ var errHookRefused = errors.New("the call was refused at the hook's deadline")
 // at its deadline, no ALLOW receipt of the call stays: those on disk are
 // removed, and a later one is not written.
 type hookReceipts struct {
-	refused atomic.Bool
-	mu      sync.Mutex // held while a receipt is written
+	writing sync.Mutex // held while a receipt is written, however slow the disk is
+	mu      sync.Mutex // guards the fields below
+	refused bool
 	allowed []string
 }
 
 func (r *hookReceipts) write(dir string, receipt *contracts.WorkstationPolicyDecisionReceipt) (string, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.writing.Lock()
+	defer r.writing.Unlock()
 	if receipt.Verdict == contracts.WorkstationVerdictDeny {
 		return hookWriteReceipt("", dir, receipt)
 	}
@@ -139,36 +139,53 @@ func (r *hookReceipts) write(dir string, receipt *contracts.WorkstationPolicyDec
 	path := filepath.Join(dir, receipt.DecisionID+".json")
 	pending := path + ".pending"
 	_, err := hookWriteReceipt(pending, "", receipt)
-	if err == nil && r.refused.Load() {
-		err = errHookRefused
-	}
 	if err == nil {
-		err = os.Rename(pending, path)
+		err = r.keep(pending, path)
 	}
 	if err != nil {
 		_ = os.Remove(pending)
 		return "", err
 	}
-	r.allowed = append(r.allowed, path)
 	return path, nil
 }
 
-// refuse takes back the ALLOW receipts of the call. It waits for a receipt that
-// is being written, but no longer than hookReceiptGrace.
+// keep names a written ALLOW receipt, unless the call was refused meanwhile.
+func (r *hookReceipts) keep(pending, path string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.refused {
+		return errHookRefused
+	}
+	if err := os.Rename(pending, path); err != nil {
+		return err
+	}
+	r.allowed = append(r.allowed, path)
+	return nil
+}
+
+// refuse takes back the ALLOW receipts of the call at once. Then it lets a
+// receipt that is being written clean up after itself. The whole takes no longer
+// than hookReceiptGrace.
 func (r *hookReceipts) refuse() {
-	r.refused.Store(true)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		for _, path := range r.allowed {
-			_ = os.Remove(path)
-		}
+		r.takeBack()
+		r.writing.Lock()
+		defer r.writing.Unlock()
 	}()
 	select {
 	case <-done:
 	case <-time.After(hookReceiptGrace):
+	}
+}
+
+func (r *hookReceipts) takeBack() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refused = true
+	for _, path := range r.allowed {
+		_ = os.Remove(path)
 	}
 }
 

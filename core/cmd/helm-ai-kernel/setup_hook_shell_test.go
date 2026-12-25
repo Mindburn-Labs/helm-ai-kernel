@@ -296,6 +296,10 @@ func TestHookRefusedAtItsDeadlineLeavesNoAllowReceipt(t *testing.T) {
 			if code := runHookPreToolCmd(env.args, strings.NewReader(payload), &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "did not answer") {
 				t.Fatalf("exit %d stderr=%s, want the refusal at the deadline", code, stderr.String())
 			}
+			// The process ends with the answer, so nothing after it can be counted on.
+			if left, _ := filepath.Glob(filepath.Join(env.dataDir, "receipts", "hooks", "*.json")); len(left) != 0 {
+				t.Errorf("receipts of a refused call when the hook answers: %q", left)
+			}
 			if tc.late {
 				close(release)
 			}

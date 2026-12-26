@@ -1313,7 +1313,8 @@ func (x *ListRecoveryAttemptsResponse) GetNextAfterAttemptId() string {
 type ProposeRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Tenant-scoped idempotency key, 1 to 255 bytes. The SDKs always send one;
-	// without it a retry is a new attempt.
+	// without it a retry is a new attempt. It must not begin with "work:": the
+	// gateway makes those keys itself.
 	IdempotencyKey string `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// Optional. The gateway resolves the mandate from the token's sub and the
 	// effect type (HELM-750). Set this only to choose among several mandates
@@ -1555,7 +1556,7 @@ type ApproveRequest struct {
 	// Deprecated for helm.authority.* widenings: the issuer that signs it is
 	// the Control Plane's, not the approver's. With
 	// HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, the gateway does not accept it
-	// for them, and owner_assertion is required instead.
+	// for any approval, and owner_assertion is required instead.
 	StepUpProof string `protobuf:"bytes,4,opt,name=step_up_proof,json=stepUpProof,proto3" json:"step_up_proof,omitempty"`
 	// The approver's own WebAuthn assertion (helm-tracker#334), which the
 	// gateway verifies itself in the approval's transaction against the passkey
@@ -2913,8 +2914,8 @@ type LiftRequest struct {
 	IdempotencyKey string `protobuf:"bytes,1,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	// The stop to lift.
 	StopId string `protobuf:"bytes,2,opt,name=stop_id,json=stopId,proto3" json:"stop_id,omitempty"`
-	// The mandate that allows the principal to propose helm.authority.lift.
-	// A selector, as in ProposeRequest.
+	// The mandate that allows an operator to propose helm.authority.lift.
+	// A selector, as in ProposeRequest. A service sets none.
 	MandateId     string `protobuf:"bytes,3,opt,name=mandate_id,json=mandateId,proto3" json:"mandate_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3026,6 +3027,98 @@ func (x *LiftResponse) GetExisting() bool {
 	return false
 }
 
+// EndEpisodeRequest names the episode whose session is over.
+type EndEpisodeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The episode_id of the helm_episode claim. It is never used again.
+	EpisodeId     string `protobuf:"bytes,1,opt,name=episode_id,json=episodeId,proto3" json:"episode_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndEpisodeRequest) Reset() {
+	*x = EndEpisodeRequest{}
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndEpisodeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndEpisodeRequest) ProtoMessage() {}
+
+func (x *EndEpisodeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndEpisodeRequest.ProtoReflect.Descriptor instead.
+func (*EndEpisodeRequest) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *EndEpisodeRequest) GetEpisodeId() string {
+	if x != nil {
+		return x.EpisodeId
+	}
+	return ""
+}
+
+// EndEpisodeResponse says when the episode ended.
+type EndEpisodeResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The gateway's own time of the first EndEpisode for this episode.
+	EndedAt       *timestamppb.Timestamp `protobuf:"bytes,1,opt,name=ended_at,json=endedAt,proto3" json:"ended_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EndEpisodeResponse) Reset() {
+	*x = EndEpisodeResponse{}
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EndEpisodeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EndEpisodeResponse) ProtoMessage() {}
+
+func (x *EndEpisodeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EndEpisodeResponse.ProtoReflect.Descriptor instead.
+func (*EndEpisodeResponse) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *EndEpisodeResponse) GetEndedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.EndedAt
+	}
+	return nil
+}
+
 // EffectDescriptor is the effect a principal proposes.
 type EffectDescriptor struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3044,7 +3137,7 @@ type EffectDescriptor struct {
 
 func (x *EffectDescriptor) Reset() {
 	*x = EffectDescriptor{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[35]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3056,7 +3149,7 @@ func (x *EffectDescriptor) String() string {
 func (*EffectDescriptor) ProtoMessage() {}
 
 func (x *EffectDescriptor) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[35]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3069,7 +3162,7 @@ func (x *EffectDescriptor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectDescriptor.ProtoReflect.Descriptor instead.
 func (*EffectDescriptor) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{35}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *EffectDescriptor) GetEffectType() string {
@@ -3107,7 +3200,7 @@ type ResourceAmount struct {
 
 func (x *ResourceAmount) Reset() {
 	*x = ResourceAmount{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[36]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3119,7 +3212,7 @@ func (x *ResourceAmount) String() string {
 func (*ResourceAmount) ProtoMessage() {}
 
 func (x *ResourceAmount) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[36]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3132,7 +3225,7 @@ func (x *ResourceAmount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResourceAmount.ProtoReflect.Descriptor instead.
 func (*ResourceAmount) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{36}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ResourceAmount) GetUnit() string {
@@ -3162,7 +3255,7 @@ type DistinctValue struct {
 
 func (x *DistinctValue) Reset() {
 	*x = DistinctValue{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[37]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3174,7 +3267,7 @@ func (x *DistinctValue) String() string {
 func (*DistinctValue) ProtoMessage() {}
 
 func (x *DistinctValue) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[37]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3187,7 +3280,7 @@ func (x *DistinctValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DistinctValue.ProtoReflect.Descriptor instead.
 func (*DistinctValue) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{37}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *DistinctValue) GetUnit() string {
@@ -3297,7 +3390,7 @@ type EffectAttempt struct {
 
 func (x *EffectAttempt) Reset() {
 	*x = EffectAttempt{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[38]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3309,7 +3402,7 @@ func (x *EffectAttempt) String() string {
 func (*EffectAttempt) ProtoMessage() {}
 
 func (x *EffectAttempt) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[38]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3322,7 +3415,7 @@ func (x *EffectAttempt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectAttempt.ProtoReflect.Descriptor instead.
 func (*EffectAttempt) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{38}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *EffectAttempt) GetAttemptId() string {
@@ -3586,7 +3679,7 @@ type ReceiptRef struct {
 
 func (x *ReceiptRef) Reset() {
 	*x = ReceiptRef{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[39]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3598,7 +3691,7 @@ func (x *ReceiptRef) String() string {
 func (*ReceiptRef) ProtoMessage() {}
 
 func (x *ReceiptRef) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[39]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3611,7 +3704,7 @@ func (x *ReceiptRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReceiptRef.ProtoReflect.Descriptor instead.
 func (*ReceiptRef) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{39}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ReceiptRef) GetChainId() string {
@@ -3665,7 +3758,7 @@ type SignedReceipt struct {
 
 func (x *SignedReceipt) Reset() {
 	*x = SignedReceipt{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[40]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3677,7 +3770,7 @@ func (x *SignedReceipt) String() string {
 func (*SignedReceipt) ProtoMessage() {}
 
 func (x *SignedReceipt) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[40]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3690,7 +3783,7 @@ func (x *SignedReceipt) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedReceipt.ProtoReflect.Descriptor instead.
 func (*SignedReceipt) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{40}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *SignedReceipt) GetRef() *ReceiptRef {
@@ -3739,7 +3832,7 @@ type GetAttemptReceiptsRequest struct {
 
 func (x *GetAttemptReceiptsRequest) Reset() {
 	*x = GetAttemptReceiptsRequest{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[41]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3751,7 +3844,7 @@ func (x *GetAttemptReceiptsRequest) String() string {
 func (*GetAttemptReceiptsRequest) ProtoMessage() {}
 
 func (x *GetAttemptReceiptsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[41]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3764,7 +3857,7 @@ func (x *GetAttemptReceiptsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAttemptReceiptsRequest.ProtoReflect.Descriptor instead.
 func (*GetAttemptReceiptsRequest) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{41}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetAttemptReceiptsRequest) GetAttemptId() string {
@@ -3788,7 +3881,7 @@ type GetAttemptReceiptsResponse struct {
 
 func (x *GetAttemptReceiptsResponse) Reset() {
 	*x = GetAttemptReceiptsResponse{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[42]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3800,7 +3893,7 @@ func (x *GetAttemptReceiptsResponse) String() string {
 func (*GetAttemptReceiptsResponse) ProtoMessage() {}
 
 func (x *GetAttemptReceiptsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[42]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3813,7 +3906,7 @@ func (x *GetAttemptReceiptsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAttemptReceiptsResponse.ProtoReflect.Descriptor instead.
 func (*GetAttemptReceiptsResponse) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{42}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *GetAttemptReceiptsResponse) GetAttemptId() string {
@@ -3847,7 +3940,7 @@ type ExportReceiptChainRequest struct {
 
 func (x *ExportReceiptChainRequest) Reset() {
 	*x = ExportReceiptChainRequest{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[43]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3859,7 +3952,7 @@ func (x *ExportReceiptChainRequest) String() string {
 func (*ExportReceiptChainRequest) ProtoMessage() {}
 
 func (x *ExportReceiptChainRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[43]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3872,7 +3965,7 @@ func (x *ExportReceiptChainRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportReceiptChainRequest.ProtoReflect.Descriptor instead.
 func (*ExportReceiptChainRequest) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{43}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ExportReceiptChainRequest) GetWorkspaceId() string {
@@ -3918,7 +4011,7 @@ type ExportReceiptChainResponse struct {
 
 func (x *ExportReceiptChainResponse) Reset() {
 	*x = ExportReceiptChainResponse{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[44]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3930,7 +4023,7 @@ func (x *ExportReceiptChainResponse) String() string {
 func (*ExportReceiptChainResponse) ProtoMessage() {}
 
 func (x *ExportReceiptChainResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[44]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3943,7 +4036,7 @@ func (x *ExportReceiptChainResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportReceiptChainResponse.ProtoReflect.Descriptor instead.
 func (*ExportReceiptChainResponse) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{44}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ExportReceiptChainResponse) GetChainId() string {
@@ -3992,7 +4085,7 @@ type EpisodeRef struct {
 
 func (x *EpisodeRef) Reset() {
 	*x = EpisodeRef{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[45]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4004,7 +4097,7 @@ func (x *EpisodeRef) String() string {
 func (*EpisodeRef) ProtoMessage() {}
 
 func (x *EpisodeRef) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[45]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4017,7 +4110,7 @@ func (x *EpisodeRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EpisodeRef.ProtoReflect.Descriptor instead.
 func (*EpisodeRef) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{45}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *EpisodeRef) GetEpisodeId() string {
@@ -4072,7 +4165,7 @@ type PendingApproval struct {
 
 func (x *PendingApproval) Reset() {
 	*x = PendingApproval{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[46]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4084,7 +4177,7 @@ func (x *PendingApproval) String() string {
 func (*PendingApproval) ProtoMessage() {}
 
 func (x *PendingApproval) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[46]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4097,7 +4190,7 @@ func (x *PendingApproval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PendingApproval.ProtoReflect.Descriptor instead.
 func (*PendingApproval) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{46}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *PendingApproval) GetApprovalDigest() []byte {
@@ -4149,7 +4242,7 @@ type Approval struct {
 
 func (x *Approval) Reset() {
 	*x = Approval{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[47]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4161,7 +4254,7 @@ func (x *Approval) String() string {
 func (*Approval) ProtoMessage() {}
 
 func (x *Approval) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[47]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4174,7 +4267,7 @@ func (x *Approval) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Approval.ProtoReflect.Descriptor instead.
 func (*Approval) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{47}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *Approval) GetApproverPrincipalId() string {
@@ -4253,7 +4346,7 @@ type Permit struct {
 
 func (x *Permit) Reset() {
 	*x = Permit{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[48]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4265,7 +4358,7 @@ func (x *Permit) String() string {
 func (*Permit) ProtoMessage() {}
 
 func (x *Permit) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[48]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4278,7 +4371,7 @@ func (x *Permit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Permit.ProtoReflect.Descriptor instead.
 func (*Permit) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{48}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *Permit) GetPermitId() string {
@@ -4346,7 +4439,7 @@ type AuthorityVersion struct {
 
 func (x *AuthorityVersion) Reset() {
 	*x = AuthorityVersion{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[49]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4358,7 +4451,7 @@ func (x *AuthorityVersion) String() string {
 func (*AuthorityVersion) ProtoMessage() {}
 
 func (x *AuthorityVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[49]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4371,7 +4464,7 @@ func (x *AuthorityVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthorityVersion.ProtoReflect.Descriptor instead.
 func (*AuthorityVersion) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{49}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *AuthorityVersion) GetKind() AuthorityRowKind {
@@ -4412,7 +4505,7 @@ type Exposure struct {
 
 func (x *Exposure) Reset() {
 	*x = Exposure{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[50]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4424,7 +4517,7 @@ func (x *Exposure) String() string {
 func (*Exposure) ProtoMessage() {}
 
 func (x *Exposure) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[50]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4437,7 +4530,7 @@ func (x *Exposure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Exposure.ProtoReflect.Descriptor instead.
 func (*Exposure) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{50}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *Exposure) GetLimitId() string {
@@ -4493,7 +4586,7 @@ type ModelCallSettlement struct {
 
 func (x *ModelCallSettlement) Reset() {
 	*x = ModelCallSettlement{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[51]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4505,7 +4598,7 @@ func (x *ModelCallSettlement) String() string {
 func (*ModelCallSettlement) ProtoMessage() {}
 
 func (x *ModelCallSettlement) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[51]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4518,7 +4611,7 @@ func (x *ModelCallSettlement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelCallSettlement.ProtoReflect.Descriptor instead.
 func (*ModelCallSettlement) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{51}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ModelCallSettlement) GetRoute() string {
@@ -4610,7 +4703,7 @@ type Observation struct {
 
 func (x *Observation) Reset() {
 	*x = Observation{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[52]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4622,7 +4715,7 @@ func (x *Observation) String() string {
 func (*Observation) ProtoMessage() {}
 
 func (x *Observation) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[52]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4635,7 +4728,7 @@ func (x *Observation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Observation.ProtoReflect.Descriptor instead.
 func (*Observation) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{52}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *Observation) GetSource() string {
@@ -4776,7 +4869,7 @@ type ArtifactResult struct {
 
 func (x *ArtifactResult) Reset() {
 	*x = ArtifactResult{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[53]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4788,7 +4881,7 @@ func (x *ArtifactResult) String() string {
 func (*ArtifactResult) ProtoMessage() {}
 
 func (x *ArtifactResult) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[53]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4801,7 +4894,7 @@ func (x *ArtifactResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArtifactResult.ProtoReflect.Descriptor instead.
 func (*ArtifactResult) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{53}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ArtifactResult) GetSchemaId() string {
@@ -4853,7 +4946,7 @@ type GitHubRepositoryResult struct {
 
 func (x *GitHubRepositoryResult) Reset() {
 	*x = GitHubRepositoryResult{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[54]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4865,7 +4958,7 @@ func (x *GitHubRepositoryResult) String() string {
 func (*GitHubRepositoryResult) ProtoMessage() {}
 
 func (x *GitHubRepositoryResult) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[54]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4878,7 +4971,7 @@ func (x *GitHubRepositoryResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubRepositoryResult.ProtoReflect.Descriptor instead.
 func (*GitHubRepositoryResult) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{54}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *GitHubRepositoryResult) GetDefaultBranch() string {
@@ -4948,7 +5041,7 @@ type GitHubPullRequestResult struct {
 
 func (x *GitHubPullRequestResult) Reset() {
 	*x = GitHubPullRequestResult{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[55]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4960,7 +5053,7 @@ func (x *GitHubPullRequestResult) String() string {
 func (*GitHubPullRequestResult) ProtoMessage() {}
 
 func (x *GitHubPullRequestResult) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[55]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4973,7 +5066,7 @@ func (x *GitHubPullRequestResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubPullRequestResult.ProtoReflect.Descriptor instead.
 func (*GitHubPullRequestResult) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{55}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *GitHubPullRequestResult) GetUrl() string {
@@ -5070,7 +5163,7 @@ type GitHubBranchResult struct {
 
 func (x *GitHubBranchResult) Reset() {
 	*x = GitHubBranchResult{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[56]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5082,7 +5175,7 @@ func (x *GitHubBranchResult) String() string {
 func (*GitHubBranchResult) ProtoMessage() {}
 
 func (x *GitHubBranchResult) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[56]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5095,7 +5188,7 @@ func (x *GitHubBranchResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GitHubBranchResult.ProtoReflect.Descriptor instead.
 func (*GitHubBranchResult) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{56}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *GitHubBranchResult) GetRef() string {
@@ -5152,7 +5245,7 @@ type Stop struct {
 
 func (x *Stop) Reset() {
 	*x = Stop{}
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[57]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5164,7 +5257,7 @@ func (x *Stop) String() string {
 func (*Stop) ProtoMessage() {}
 
 func (x *Stop) ProtoReflect() protoreflect.Message {
-	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[57]
+	mi := &file_helm_gateway_v1_gateway_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5177,7 +5270,7 @@ func (x *Stop) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Stop.ProtoReflect.Descriptor instead.
 func (*Stop) Descriptor() ([]byte, []int) {
-	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{57}
+	return file_helm_gateway_v1_gateway_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *Stop) GetStopId() string {
@@ -5401,7 +5494,12 @@ const file_helm_gateway_v1_gateway_proto_rawDesc = "" +
 	"mandate_id\x18\x03 \x01(\tR\tmandateId\"d\n" +
 	"\fLiftResponse\x128\n" +
 	"\aattempt\x18\x01 \x01(\v2\x1e.helm.gateway.v1.EffectAttemptR\aattempt\x12\x1a\n" +
-	"\bexisting\x18\x02 \x01(\bR\bexisting\"i\n" +
+	"\bexisting\x18\x02 \x01(\bR\bexisting\"2\n" +
+	"\x11EndEpisodeRequest\x12\x1d\n" +
+	"\n" +
+	"episode_id\x18\x01 \x01(\tR\tepisodeId\"K\n" +
+	"\x12EndEpisodeResponse\x125\n" +
+	"\bended_at\x18\x01 \x01(\v2\x1a.google.protobuf.TimestampR\aendedAt\"i\n" +
 	"\x10EffectDescriptor\x12\x1f\n" +
 	"\veffect_type\x18\x01 \x01(\tR\n" +
 	"effectType\x12\x16\n" +
@@ -5655,7 +5753,7 @@ const file_helm_gateway_v1_gateway_proto_rawDesc = "" +
 	"\x16STOP_SCOPE_KIND_TENANT\x10\x01\x12\x1d\n" +
 	"\x19STOP_SCOPE_KIND_PRINCIPAL\x10\x02\x12\x1b\n" +
 	"\x17STOP_SCOPE_KIND_MANDATE\x10\x03\x12\x1f\n" +
-	"\x1bSTOP_SCOPE_KIND_EFFECT_TYPE\x10\x042\xb3\r\n" +
+	"\x1bSTOP_SCOPE_KIND_EFFECT_TYPE\x10\x042\x8a\x0e\n" +
 	"\x14EffectGatewayService\x12L\n" +
 	"\aPropose\x12\x1f.helm.gateway.v1.ProposeRequest\x1a .helm.gateway.v1.ProposeResponse\x12L\n" +
 	"\aApprove\x12\x1f.helm.gateway.v1.ApproveRequest\x1a .helm.gateway.v1.ApproveResponse\x12I\n" +
@@ -5669,7 +5767,9 @@ const file_helm_gateway_v1_gateway_proto_rawDesc = "" +
 	"\fListAttempts\x12$.helm.gateway.v1.ListAttemptsRequest\x1a%.helm.gateway.v1.ListAttemptsResponse\"\x03\x90\x02\x01\x12C\n" +
 	"\x04Stop\x12\x1c.helm.gateway.v1.StopRequest\x1a\x1d.helm.gateway.v1.StopResponse\x12f\n" +
 	"\x0eGetStopOutcome\x12&.helm.gateway.v1.GetStopOutcomeRequest\x1a'.helm.gateway.v1.GetStopOutcomeResponse\"\x03\x90\x02\x01\x12C\n" +
-	"\x04Lift\x12\x1c.helm.gateway.v1.LiftRequest\x1a\x1d.helm.gateway.v1.LiftResponse\x12^\n" +
+	"\x04Lift\x12\x1c.helm.gateway.v1.LiftRequest\x1a\x1d.helm.gateway.v1.LiftResponse\x12U\n" +
+	"\n" +
+	"EndEpisode\x12\".helm.gateway.v1.EndEpisodeRequest\x1a#.helm.gateway.v1.EndEpisodeResponse\x12^\n" +
 	"\rFenceRecovery\x12%.helm.gateway.v1.FenceRecoveryRequest\x1a&.helm.gateway.v1.FenceRecoveryResponse\x12l\n" +
 	"\x10GetRecoveryFence\x12(.helm.gateway.v1.GetRecoveryFenceRequest\x1a).helm.gateway.v1.GetRecoveryFenceResponse\"\x03\x90\x02\x01\x12y\n" +
 	"\x16BindRecoveryCheckpoint\x12..helm.gateway.v1.BindRecoveryCheckpointRequest\x1a/.helm.gateway.v1.BindRecoveryCheckpointResponse\x12x\n" +
@@ -5690,7 +5790,7 @@ func file_helm_gateway_v1_gateway_proto_rawDescGZIP() []byte {
 }
 
 var file_helm_gateway_v1_gateway_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_helm_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 58)
+var file_helm_gateway_v1_gateway_proto_msgTypes = make([]protoimpl.MessageInfo, 60)
 var file_helm_gateway_v1_gateway_proto_goTypes = []any{
 	(EffectAttemptState)(0),                // 0: helm.gateway.v1.EffectAttemptState
 	(EffectOutcome)(0),                     // 1: helm.gateway.v1.EffectOutcome
@@ -5736,30 +5836,32 @@ var file_helm_gateway_v1_gateway_proto_goTypes = []any{
 	(*GetStopOutcomeResponse)(nil),         // 41: helm.gateway.v1.GetStopOutcomeResponse
 	(*LiftRequest)(nil),                    // 42: helm.gateway.v1.LiftRequest
 	(*LiftResponse)(nil),                   // 43: helm.gateway.v1.LiftResponse
-	(*EffectDescriptor)(nil),               // 44: helm.gateway.v1.EffectDescriptor
-	(*ResourceAmount)(nil),                 // 45: helm.gateway.v1.ResourceAmount
-	(*DistinctValue)(nil),                  // 46: helm.gateway.v1.DistinctValue
-	(*EffectAttempt)(nil),                  // 47: helm.gateway.v1.EffectAttempt
-	(*ReceiptRef)(nil),                     // 48: helm.gateway.v1.ReceiptRef
-	(*SignedReceipt)(nil),                  // 49: helm.gateway.v1.SignedReceipt
-	(*GetAttemptReceiptsRequest)(nil),      // 50: helm.gateway.v1.GetAttemptReceiptsRequest
-	(*GetAttemptReceiptsResponse)(nil),     // 51: helm.gateway.v1.GetAttemptReceiptsResponse
-	(*ExportReceiptChainRequest)(nil),      // 52: helm.gateway.v1.ExportReceiptChainRequest
-	(*ExportReceiptChainResponse)(nil),     // 53: helm.gateway.v1.ExportReceiptChainResponse
-	(*EpisodeRef)(nil),                     // 54: helm.gateway.v1.EpisodeRef
-	(*PendingApproval)(nil),                // 55: helm.gateway.v1.PendingApproval
-	(*Approval)(nil),                       // 56: helm.gateway.v1.Approval
-	(*Permit)(nil),                         // 57: helm.gateway.v1.Permit
-	(*AuthorityVersion)(nil),               // 58: helm.gateway.v1.AuthorityVersion
-	(*Exposure)(nil),                       // 59: helm.gateway.v1.Exposure
-	(*ModelCallSettlement)(nil),            // 60: helm.gateway.v1.ModelCallSettlement
-	(*Observation)(nil),                    // 61: helm.gateway.v1.Observation
-	(*ArtifactResult)(nil),                 // 62: helm.gateway.v1.ArtifactResult
-	(*GitHubRepositoryResult)(nil),         // 63: helm.gateway.v1.GitHubRepositoryResult
-	(*GitHubPullRequestResult)(nil),        // 64: helm.gateway.v1.GitHubPullRequestResult
-	(*GitHubBranchResult)(nil),             // 65: helm.gateway.v1.GitHubBranchResult
-	(*Stop)(nil),                           // 66: helm.gateway.v1.Stop
-	(*timestamppb.Timestamp)(nil),          // 67: google.protobuf.Timestamp
+	(*EndEpisodeRequest)(nil),              // 44: helm.gateway.v1.EndEpisodeRequest
+	(*EndEpisodeResponse)(nil),             // 45: helm.gateway.v1.EndEpisodeResponse
+	(*EffectDescriptor)(nil),               // 46: helm.gateway.v1.EffectDescriptor
+	(*ResourceAmount)(nil),                 // 47: helm.gateway.v1.ResourceAmount
+	(*DistinctValue)(nil),                  // 48: helm.gateway.v1.DistinctValue
+	(*EffectAttempt)(nil),                  // 49: helm.gateway.v1.EffectAttempt
+	(*ReceiptRef)(nil),                     // 50: helm.gateway.v1.ReceiptRef
+	(*SignedReceipt)(nil),                  // 51: helm.gateway.v1.SignedReceipt
+	(*GetAttemptReceiptsRequest)(nil),      // 52: helm.gateway.v1.GetAttemptReceiptsRequest
+	(*GetAttemptReceiptsResponse)(nil),     // 53: helm.gateway.v1.GetAttemptReceiptsResponse
+	(*ExportReceiptChainRequest)(nil),      // 54: helm.gateway.v1.ExportReceiptChainRequest
+	(*ExportReceiptChainResponse)(nil),     // 55: helm.gateway.v1.ExportReceiptChainResponse
+	(*EpisodeRef)(nil),                     // 56: helm.gateway.v1.EpisodeRef
+	(*PendingApproval)(nil),                // 57: helm.gateway.v1.PendingApproval
+	(*Approval)(nil),                       // 58: helm.gateway.v1.Approval
+	(*Permit)(nil),                         // 59: helm.gateway.v1.Permit
+	(*AuthorityVersion)(nil),               // 60: helm.gateway.v1.AuthorityVersion
+	(*Exposure)(nil),                       // 61: helm.gateway.v1.Exposure
+	(*ModelCallSettlement)(nil),            // 62: helm.gateway.v1.ModelCallSettlement
+	(*Observation)(nil),                    // 63: helm.gateway.v1.Observation
+	(*ArtifactResult)(nil),                 // 64: helm.gateway.v1.ArtifactResult
+	(*GitHubRepositoryResult)(nil),         // 65: helm.gateway.v1.GitHubRepositoryResult
+	(*GitHubPullRequestResult)(nil),        // 66: helm.gateway.v1.GitHubPullRequestResult
+	(*GitHubBranchResult)(nil),             // 67: helm.gateway.v1.GitHubBranchResult
+	(*Stop)(nil),                           // 68: helm.gateway.v1.Stop
+	(*timestamppb.Timestamp)(nil),          // 69: google.protobuf.Timestamp
 }
 var file_helm_gateway_v1_gateway_proto_depIdxs = []int32{
 	9,  // 0: helm.gateway.v1.RecoveryFence.binding:type_name -> helm.gateway.v1.RecoveryBinding
@@ -5770,106 +5872,109 @@ var file_helm_gateway_v1_gateway_proto_depIdxs = []int32{
 	9,  // 5: helm.gateway.v1.BindRecoveryCheckpointRequest.binding:type_name -> helm.gateway.v1.RecoveryBinding
 	10, // 6: helm.gateway.v1.BindRecoveryCheckpointResponse.fence:type_name -> helm.gateway.v1.RecoveryFence
 	9,  // 7: helm.gateway.v1.ListRecoveryAttemptsRequest.binding:type_name -> helm.gateway.v1.RecoveryBinding
-	44, // 8: helm.gateway.v1.ProposeRequest.effect:type_name -> helm.gateway.v1.EffectDescriptor
-	45, // 9: helm.gateway.v1.ProposeRequest.quote:type_name -> helm.gateway.v1.ResourceAmount
-	46, // 10: helm.gateway.v1.ProposeRequest.distinct_values:type_name -> helm.gateway.v1.DistinctValue
-	67, // 11: helm.gateway.v1.ProposeRequest.approval_expires_at:type_name -> google.protobuf.Timestamp
-	47, // 12: helm.gateway.v1.ProposeResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	46, // 8: helm.gateway.v1.ProposeRequest.effect:type_name -> helm.gateway.v1.EffectDescriptor
+	47, // 9: helm.gateway.v1.ProposeRequest.quote:type_name -> helm.gateway.v1.ResourceAmount
+	48, // 10: helm.gateway.v1.ProposeRequest.distinct_values:type_name -> helm.gateway.v1.DistinctValue
+	69, // 11: helm.gateway.v1.ProposeRequest.approval_expires_at:type_name -> google.protobuf.Timestamp
+	49, // 12: helm.gateway.v1.ProposeResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
 	22, // 13: helm.gateway.v1.ApproveRequest.owner_assertion:type_name -> helm.gateway.v1.OwnerAssertion
-	47, // 14: helm.gateway.v1.ApproveResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
-	47, // 15: helm.gateway.v1.RejectResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
-	47, // 16: helm.gateway.v1.CancelResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
-	47, // 17: helm.gateway.v1.DispatchResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
-	47, // 18: helm.gateway.v1.ObserveResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
-	47, // 19: helm.gateway.v1.GetAttemptResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	49, // 14: helm.gateway.v1.ApproveResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	49, // 15: helm.gateway.v1.RejectResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	49, // 16: helm.gateway.v1.CancelResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	49, // 17: helm.gateway.v1.DispatchResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	49, // 18: helm.gateway.v1.ObserveResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	49, // 19: helm.gateway.v1.GetAttemptResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
 	0,  // 20: helm.gateway.v1.ListAttemptsRequest.states:type_name -> helm.gateway.v1.EffectAttemptState
-	67, // 21: helm.gateway.v1.ListAttemptsRequest.updated_after:type_name -> google.protobuf.Timestamp
-	47, // 22: helm.gateway.v1.ListAttemptsResponse.attempts:type_name -> helm.gateway.v1.EffectAttempt
-	67, // 23: helm.gateway.v1.ListAttemptsResponse.settled_before:type_name -> google.protobuf.Timestamp
+	69, // 21: helm.gateway.v1.ListAttemptsRequest.updated_after:type_name -> google.protobuf.Timestamp
+	49, // 22: helm.gateway.v1.ListAttemptsResponse.attempts:type_name -> helm.gateway.v1.EffectAttempt
+	69, // 23: helm.gateway.v1.ListAttemptsResponse.settled_before:type_name -> google.protobuf.Timestamp
 	8,  // 24: helm.gateway.v1.StopRequest.scope_kind:type_name -> helm.gateway.v1.StopScopeKind
-	67, // 25: helm.gateway.v1.StopRequest.expires_at:type_name -> google.protobuf.Timestamp
-	66, // 26: helm.gateway.v1.StopResponse.stop:type_name -> helm.gateway.v1.Stop
-	66, // 27: helm.gateway.v1.GetStopOutcomeResponse.stop:type_name -> helm.gateway.v1.Stop
-	47, // 28: helm.gateway.v1.LiftResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
-	3,  // 29: helm.gateway.v1.EffectAttempt.risk_class:type_name -> helm.gateway.v1.RiskClass
-	45, // 30: helm.gateway.v1.EffectAttempt.quote:type_name -> helm.gateway.v1.ResourceAmount
-	0,  // 31: helm.gateway.v1.EffectAttempt.state:type_name -> helm.gateway.v1.EffectAttemptState
-	1,  // 32: helm.gateway.v1.EffectAttempt.outcome:type_name -> helm.gateway.v1.EffectOutcome
-	2,  // 33: helm.gateway.v1.EffectAttempt.outcome_basis:type_name -> helm.gateway.v1.OutcomeBasis
-	55, // 34: helm.gateway.v1.EffectAttempt.pending_approval:type_name -> helm.gateway.v1.PendingApproval
-	56, // 35: helm.gateway.v1.EffectAttempt.approval:type_name -> helm.gateway.v1.Approval
-	57, // 36: helm.gateway.v1.EffectAttempt.permit:type_name -> helm.gateway.v1.Permit
-	59, // 37: helm.gateway.v1.EffectAttempt.exposures:type_name -> helm.gateway.v1.Exposure
-	60, // 38: helm.gateway.v1.EffectAttempt.model_call:type_name -> helm.gateway.v1.ModelCallSettlement
-	61, // 39: helm.gateway.v1.EffectAttempt.latest_observation:type_name -> helm.gateway.v1.Observation
-	67, // 40: helm.gateway.v1.EffectAttempt.created_at:type_name -> google.protobuf.Timestamp
-	67, // 41: helm.gateway.v1.EffectAttempt.updated_at:type_name -> google.protobuf.Timestamp
-	54, // 42: helm.gateway.v1.EffectAttempt.episode:type_name -> helm.gateway.v1.EpisodeRef
-	48, // 43: helm.gateway.v1.EffectAttempt.receipts:type_name -> helm.gateway.v1.ReceiptRef
-	48, // 44: helm.gateway.v1.SignedReceipt.ref:type_name -> helm.gateway.v1.ReceiptRef
-	49, // 45: helm.gateway.v1.GetAttemptReceiptsResponse.receipts:type_name -> helm.gateway.v1.SignedReceipt
-	48, // 46: helm.gateway.v1.ExportReceiptChainResponse.receipts:type_name -> helm.gateway.v1.ReceiptRef
-	67, // 47: helm.gateway.v1.PendingApproval.expires_at:type_name -> google.protobuf.Timestamp
-	4,  // 48: helm.gateway.v1.Approval.decision:type_name -> helm.gateway.v1.ApprovalDecision
-	67, // 49: helm.gateway.v1.Approval.decided_at:type_name -> google.protobuf.Timestamp
-	58, // 50: helm.gateway.v1.Permit.authority_versions:type_name -> helm.gateway.v1.AuthorityVersion
-	67, // 51: helm.gateway.v1.Permit.expires_at:type_name -> google.protobuf.Timestamp
-	67, // 52: helm.gateway.v1.Permit.consumed_at:type_name -> google.protobuf.Timestamp
-	5,  // 53: helm.gateway.v1.AuthorityVersion.kind:type_name -> helm.gateway.v1.AuthorityRowKind
-	67, // 54: helm.gateway.v1.Exposure.bucket_start:type_name -> google.protobuf.Timestamp
-	6,  // 55: helm.gateway.v1.Exposure.kind:type_name -> helm.gateway.v1.ExposureKind
-	7,  // 56: helm.gateway.v1.ModelCallSettlement.state:type_name -> helm.gateway.v1.SettlementState
-	1,  // 57: helm.gateway.v1.Observation.outcome:type_name -> helm.gateway.v1.EffectOutcome
-	67, // 58: helm.gateway.v1.Observation.observed_at:type_name -> google.protobuf.Timestamp
-	64, // 59: helm.gateway.v1.Observation.github_pull_request:type_name -> helm.gateway.v1.GitHubPullRequestResult
-	65, // 60: helm.gateway.v1.Observation.github_branch:type_name -> helm.gateway.v1.GitHubBranchResult
-	63, // 61: helm.gateway.v1.Observation.github_repository:type_name -> helm.gateway.v1.GitHubRepositoryResult
-	62, // 62: helm.gateway.v1.Observation.artifact:type_name -> helm.gateway.v1.ArtifactResult
-	8,  // 63: helm.gateway.v1.Stop.scope_kind:type_name -> helm.gateway.v1.StopScopeKind
-	67, // 64: helm.gateway.v1.Stop.created_at:type_name -> google.protobuf.Timestamp
-	67, // 65: helm.gateway.v1.Stop.expires_at:type_name -> google.protobuf.Timestamp
-	67, // 66: helm.gateway.v1.Stop.lifted_at:type_name -> google.protobuf.Timestamp
-	19, // 67: helm.gateway.v1.EffectGatewayService.Propose:input_type -> helm.gateway.v1.ProposeRequest
-	21, // 68: helm.gateway.v1.EffectGatewayService.Approve:input_type -> helm.gateway.v1.ApproveRequest
-	24, // 69: helm.gateway.v1.EffectGatewayService.Reject:input_type -> helm.gateway.v1.RejectRequest
-	26, // 70: helm.gateway.v1.EffectGatewayService.Cancel:input_type -> helm.gateway.v1.CancelRequest
-	28, // 71: helm.gateway.v1.EffectGatewayService.Dispatch:input_type -> helm.gateway.v1.DispatchRequest
-	30, // 72: helm.gateway.v1.EffectGatewayService.Observe:input_type -> helm.gateway.v1.ObserveRequest
-	32, // 73: helm.gateway.v1.EffectGatewayService.GetAttempt:input_type -> helm.gateway.v1.GetAttemptRequest
-	34, // 74: helm.gateway.v1.EffectGatewayService.GetAttemptContent:input_type -> helm.gateway.v1.GetAttemptContentRequest
-	36, // 75: helm.gateway.v1.EffectGatewayService.ListAttempts:input_type -> helm.gateway.v1.ListAttemptsRequest
-	38, // 76: helm.gateway.v1.EffectGatewayService.Stop:input_type -> helm.gateway.v1.StopRequest
-	40, // 77: helm.gateway.v1.EffectGatewayService.GetStopOutcome:input_type -> helm.gateway.v1.GetStopOutcomeRequest
-	42, // 78: helm.gateway.v1.EffectGatewayService.Lift:input_type -> helm.gateway.v1.LiftRequest
-	11, // 79: helm.gateway.v1.EffectGatewayService.FenceRecovery:input_type -> helm.gateway.v1.FenceRecoveryRequest
-	13, // 80: helm.gateway.v1.EffectGatewayService.GetRecoveryFence:input_type -> helm.gateway.v1.GetRecoveryFenceRequest
-	15, // 81: helm.gateway.v1.EffectGatewayService.BindRecoveryCheckpoint:input_type -> helm.gateway.v1.BindRecoveryCheckpointRequest
-	17, // 82: helm.gateway.v1.EffectGatewayService.ListRecoveryAttempts:input_type -> helm.gateway.v1.ListRecoveryAttemptsRequest
-	50, // 83: helm.gateway.v1.EffectGatewayService.GetAttemptReceipts:input_type -> helm.gateway.v1.GetAttemptReceiptsRequest
-	52, // 84: helm.gateway.v1.EffectGatewayService.ExportReceiptChain:input_type -> helm.gateway.v1.ExportReceiptChainRequest
-	20, // 85: helm.gateway.v1.EffectGatewayService.Propose:output_type -> helm.gateway.v1.ProposeResponse
-	23, // 86: helm.gateway.v1.EffectGatewayService.Approve:output_type -> helm.gateway.v1.ApproveResponse
-	25, // 87: helm.gateway.v1.EffectGatewayService.Reject:output_type -> helm.gateway.v1.RejectResponse
-	27, // 88: helm.gateway.v1.EffectGatewayService.Cancel:output_type -> helm.gateway.v1.CancelResponse
-	29, // 89: helm.gateway.v1.EffectGatewayService.Dispatch:output_type -> helm.gateway.v1.DispatchResponse
-	31, // 90: helm.gateway.v1.EffectGatewayService.Observe:output_type -> helm.gateway.v1.ObserveResponse
-	33, // 91: helm.gateway.v1.EffectGatewayService.GetAttempt:output_type -> helm.gateway.v1.GetAttemptResponse
-	35, // 92: helm.gateway.v1.EffectGatewayService.GetAttemptContent:output_type -> helm.gateway.v1.GetAttemptContentResponse
-	37, // 93: helm.gateway.v1.EffectGatewayService.ListAttempts:output_type -> helm.gateway.v1.ListAttemptsResponse
-	39, // 94: helm.gateway.v1.EffectGatewayService.Stop:output_type -> helm.gateway.v1.StopResponse
-	41, // 95: helm.gateway.v1.EffectGatewayService.GetStopOutcome:output_type -> helm.gateway.v1.GetStopOutcomeResponse
-	43, // 96: helm.gateway.v1.EffectGatewayService.Lift:output_type -> helm.gateway.v1.LiftResponse
-	12, // 97: helm.gateway.v1.EffectGatewayService.FenceRecovery:output_type -> helm.gateway.v1.FenceRecoveryResponse
-	14, // 98: helm.gateway.v1.EffectGatewayService.GetRecoveryFence:output_type -> helm.gateway.v1.GetRecoveryFenceResponse
-	16, // 99: helm.gateway.v1.EffectGatewayService.BindRecoveryCheckpoint:output_type -> helm.gateway.v1.BindRecoveryCheckpointResponse
-	18, // 100: helm.gateway.v1.EffectGatewayService.ListRecoveryAttempts:output_type -> helm.gateway.v1.ListRecoveryAttemptsResponse
-	51, // 101: helm.gateway.v1.EffectGatewayService.GetAttemptReceipts:output_type -> helm.gateway.v1.GetAttemptReceiptsResponse
-	53, // 102: helm.gateway.v1.EffectGatewayService.ExportReceiptChain:output_type -> helm.gateway.v1.ExportReceiptChainResponse
-	85, // [85:103] is the sub-list for method output_type
-	67, // [67:85] is the sub-list for method input_type
-	67, // [67:67] is the sub-list for extension type_name
-	67, // [67:67] is the sub-list for extension extendee
-	0,  // [0:67] is the sub-list for field type_name
+	69, // 25: helm.gateway.v1.StopRequest.expires_at:type_name -> google.protobuf.Timestamp
+	68, // 26: helm.gateway.v1.StopResponse.stop:type_name -> helm.gateway.v1.Stop
+	68, // 27: helm.gateway.v1.GetStopOutcomeResponse.stop:type_name -> helm.gateway.v1.Stop
+	49, // 28: helm.gateway.v1.LiftResponse.attempt:type_name -> helm.gateway.v1.EffectAttempt
+	69, // 29: helm.gateway.v1.EndEpisodeResponse.ended_at:type_name -> google.protobuf.Timestamp
+	3,  // 30: helm.gateway.v1.EffectAttempt.risk_class:type_name -> helm.gateway.v1.RiskClass
+	47, // 31: helm.gateway.v1.EffectAttempt.quote:type_name -> helm.gateway.v1.ResourceAmount
+	0,  // 32: helm.gateway.v1.EffectAttempt.state:type_name -> helm.gateway.v1.EffectAttemptState
+	1,  // 33: helm.gateway.v1.EffectAttempt.outcome:type_name -> helm.gateway.v1.EffectOutcome
+	2,  // 34: helm.gateway.v1.EffectAttempt.outcome_basis:type_name -> helm.gateway.v1.OutcomeBasis
+	57, // 35: helm.gateway.v1.EffectAttempt.pending_approval:type_name -> helm.gateway.v1.PendingApproval
+	58, // 36: helm.gateway.v1.EffectAttempt.approval:type_name -> helm.gateway.v1.Approval
+	59, // 37: helm.gateway.v1.EffectAttempt.permit:type_name -> helm.gateway.v1.Permit
+	61, // 38: helm.gateway.v1.EffectAttempt.exposures:type_name -> helm.gateway.v1.Exposure
+	62, // 39: helm.gateway.v1.EffectAttempt.model_call:type_name -> helm.gateway.v1.ModelCallSettlement
+	63, // 40: helm.gateway.v1.EffectAttempt.latest_observation:type_name -> helm.gateway.v1.Observation
+	69, // 41: helm.gateway.v1.EffectAttempt.created_at:type_name -> google.protobuf.Timestamp
+	69, // 42: helm.gateway.v1.EffectAttempt.updated_at:type_name -> google.protobuf.Timestamp
+	56, // 43: helm.gateway.v1.EffectAttempt.episode:type_name -> helm.gateway.v1.EpisodeRef
+	50, // 44: helm.gateway.v1.EffectAttempt.receipts:type_name -> helm.gateway.v1.ReceiptRef
+	50, // 45: helm.gateway.v1.SignedReceipt.ref:type_name -> helm.gateway.v1.ReceiptRef
+	51, // 46: helm.gateway.v1.GetAttemptReceiptsResponse.receipts:type_name -> helm.gateway.v1.SignedReceipt
+	50, // 47: helm.gateway.v1.ExportReceiptChainResponse.receipts:type_name -> helm.gateway.v1.ReceiptRef
+	69, // 48: helm.gateway.v1.PendingApproval.expires_at:type_name -> google.protobuf.Timestamp
+	4,  // 49: helm.gateway.v1.Approval.decision:type_name -> helm.gateway.v1.ApprovalDecision
+	69, // 50: helm.gateway.v1.Approval.decided_at:type_name -> google.protobuf.Timestamp
+	60, // 51: helm.gateway.v1.Permit.authority_versions:type_name -> helm.gateway.v1.AuthorityVersion
+	69, // 52: helm.gateway.v1.Permit.expires_at:type_name -> google.protobuf.Timestamp
+	69, // 53: helm.gateway.v1.Permit.consumed_at:type_name -> google.protobuf.Timestamp
+	5,  // 54: helm.gateway.v1.AuthorityVersion.kind:type_name -> helm.gateway.v1.AuthorityRowKind
+	69, // 55: helm.gateway.v1.Exposure.bucket_start:type_name -> google.protobuf.Timestamp
+	6,  // 56: helm.gateway.v1.Exposure.kind:type_name -> helm.gateway.v1.ExposureKind
+	7,  // 57: helm.gateway.v1.ModelCallSettlement.state:type_name -> helm.gateway.v1.SettlementState
+	1,  // 58: helm.gateway.v1.Observation.outcome:type_name -> helm.gateway.v1.EffectOutcome
+	69, // 59: helm.gateway.v1.Observation.observed_at:type_name -> google.protobuf.Timestamp
+	66, // 60: helm.gateway.v1.Observation.github_pull_request:type_name -> helm.gateway.v1.GitHubPullRequestResult
+	67, // 61: helm.gateway.v1.Observation.github_branch:type_name -> helm.gateway.v1.GitHubBranchResult
+	65, // 62: helm.gateway.v1.Observation.github_repository:type_name -> helm.gateway.v1.GitHubRepositoryResult
+	64, // 63: helm.gateway.v1.Observation.artifact:type_name -> helm.gateway.v1.ArtifactResult
+	8,  // 64: helm.gateway.v1.Stop.scope_kind:type_name -> helm.gateway.v1.StopScopeKind
+	69, // 65: helm.gateway.v1.Stop.created_at:type_name -> google.protobuf.Timestamp
+	69, // 66: helm.gateway.v1.Stop.expires_at:type_name -> google.protobuf.Timestamp
+	69, // 67: helm.gateway.v1.Stop.lifted_at:type_name -> google.protobuf.Timestamp
+	19, // 68: helm.gateway.v1.EffectGatewayService.Propose:input_type -> helm.gateway.v1.ProposeRequest
+	21, // 69: helm.gateway.v1.EffectGatewayService.Approve:input_type -> helm.gateway.v1.ApproveRequest
+	24, // 70: helm.gateway.v1.EffectGatewayService.Reject:input_type -> helm.gateway.v1.RejectRequest
+	26, // 71: helm.gateway.v1.EffectGatewayService.Cancel:input_type -> helm.gateway.v1.CancelRequest
+	28, // 72: helm.gateway.v1.EffectGatewayService.Dispatch:input_type -> helm.gateway.v1.DispatchRequest
+	30, // 73: helm.gateway.v1.EffectGatewayService.Observe:input_type -> helm.gateway.v1.ObserveRequest
+	32, // 74: helm.gateway.v1.EffectGatewayService.GetAttempt:input_type -> helm.gateway.v1.GetAttemptRequest
+	34, // 75: helm.gateway.v1.EffectGatewayService.GetAttemptContent:input_type -> helm.gateway.v1.GetAttemptContentRequest
+	36, // 76: helm.gateway.v1.EffectGatewayService.ListAttempts:input_type -> helm.gateway.v1.ListAttemptsRequest
+	38, // 77: helm.gateway.v1.EffectGatewayService.Stop:input_type -> helm.gateway.v1.StopRequest
+	40, // 78: helm.gateway.v1.EffectGatewayService.GetStopOutcome:input_type -> helm.gateway.v1.GetStopOutcomeRequest
+	42, // 79: helm.gateway.v1.EffectGatewayService.Lift:input_type -> helm.gateway.v1.LiftRequest
+	44, // 80: helm.gateway.v1.EffectGatewayService.EndEpisode:input_type -> helm.gateway.v1.EndEpisodeRequest
+	11, // 81: helm.gateway.v1.EffectGatewayService.FenceRecovery:input_type -> helm.gateway.v1.FenceRecoveryRequest
+	13, // 82: helm.gateway.v1.EffectGatewayService.GetRecoveryFence:input_type -> helm.gateway.v1.GetRecoveryFenceRequest
+	15, // 83: helm.gateway.v1.EffectGatewayService.BindRecoveryCheckpoint:input_type -> helm.gateway.v1.BindRecoveryCheckpointRequest
+	17, // 84: helm.gateway.v1.EffectGatewayService.ListRecoveryAttempts:input_type -> helm.gateway.v1.ListRecoveryAttemptsRequest
+	52, // 85: helm.gateway.v1.EffectGatewayService.GetAttemptReceipts:input_type -> helm.gateway.v1.GetAttemptReceiptsRequest
+	54, // 86: helm.gateway.v1.EffectGatewayService.ExportReceiptChain:input_type -> helm.gateway.v1.ExportReceiptChainRequest
+	20, // 87: helm.gateway.v1.EffectGatewayService.Propose:output_type -> helm.gateway.v1.ProposeResponse
+	23, // 88: helm.gateway.v1.EffectGatewayService.Approve:output_type -> helm.gateway.v1.ApproveResponse
+	25, // 89: helm.gateway.v1.EffectGatewayService.Reject:output_type -> helm.gateway.v1.RejectResponse
+	27, // 90: helm.gateway.v1.EffectGatewayService.Cancel:output_type -> helm.gateway.v1.CancelResponse
+	29, // 91: helm.gateway.v1.EffectGatewayService.Dispatch:output_type -> helm.gateway.v1.DispatchResponse
+	31, // 92: helm.gateway.v1.EffectGatewayService.Observe:output_type -> helm.gateway.v1.ObserveResponse
+	33, // 93: helm.gateway.v1.EffectGatewayService.GetAttempt:output_type -> helm.gateway.v1.GetAttemptResponse
+	35, // 94: helm.gateway.v1.EffectGatewayService.GetAttemptContent:output_type -> helm.gateway.v1.GetAttemptContentResponse
+	37, // 95: helm.gateway.v1.EffectGatewayService.ListAttempts:output_type -> helm.gateway.v1.ListAttemptsResponse
+	39, // 96: helm.gateway.v1.EffectGatewayService.Stop:output_type -> helm.gateway.v1.StopResponse
+	41, // 97: helm.gateway.v1.EffectGatewayService.GetStopOutcome:output_type -> helm.gateway.v1.GetStopOutcomeResponse
+	43, // 98: helm.gateway.v1.EffectGatewayService.Lift:output_type -> helm.gateway.v1.LiftResponse
+	45, // 99: helm.gateway.v1.EffectGatewayService.EndEpisode:output_type -> helm.gateway.v1.EndEpisodeResponse
+	12, // 100: helm.gateway.v1.EffectGatewayService.FenceRecovery:output_type -> helm.gateway.v1.FenceRecoveryResponse
+	14, // 101: helm.gateway.v1.EffectGatewayService.GetRecoveryFence:output_type -> helm.gateway.v1.GetRecoveryFenceResponse
+	16, // 102: helm.gateway.v1.EffectGatewayService.BindRecoveryCheckpoint:output_type -> helm.gateway.v1.BindRecoveryCheckpointResponse
+	18, // 103: helm.gateway.v1.EffectGatewayService.ListRecoveryAttempts:output_type -> helm.gateway.v1.ListRecoveryAttemptsResponse
+	53, // 104: helm.gateway.v1.EffectGatewayService.GetAttemptReceipts:output_type -> helm.gateway.v1.GetAttemptReceiptsResponse
+	55, // 105: helm.gateway.v1.EffectGatewayService.ExportReceiptChain:output_type -> helm.gateway.v1.ExportReceiptChainResponse
+	87, // [87:106] is the sub-list for method output_type
+	68, // [68:87] is the sub-list for method input_type
+	68, // [68:68] is the sub-list for extension type_name
+	68, // [68:68] is the sub-list for extension extendee
+	0,  // [0:68] is the sub-list for field type_name
 }
 
 func init() { file_helm_gateway_v1_gateway_proto_init() }
@@ -5885,12 +5990,12 @@ func file_helm_gateway_v1_gateway_proto_init() {
 		(*ListAttemptsRequest_CommitmentId)(nil),
 		(*ListAttemptsRequest_CaseId)(nil),
 	}
-	file_helm_gateway_v1_gateway_proto_msgTypes[38].OneofWrappers = []any{
+	file_helm_gateway_v1_gateway_proto_msgTypes[40].OneofWrappers = []any{
 		(*EffectAttempt_CommitmentId)(nil),
 		(*EffectAttempt_CaseId)(nil),
 	}
-	file_helm_gateway_v1_gateway_proto_msgTypes[51].OneofWrappers = []any{}
-	file_helm_gateway_v1_gateway_proto_msgTypes[52].OneofWrappers = []any{
+	file_helm_gateway_v1_gateway_proto_msgTypes[53].OneofWrappers = []any{}
+	file_helm_gateway_v1_gateway_proto_msgTypes[54].OneofWrappers = []any{
 		(*Observation_GithubPullRequest)(nil),
 		(*Observation_GithubBranch)(nil),
 		(*Observation_GithubRepository)(nil),
@@ -5902,7 +6007,7 @@ func file_helm_gateway_v1_gateway_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_helm_gateway_v1_gateway_proto_rawDesc), len(file_helm_gateway_v1_gateway_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   58,
+			NumMessages:   60,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

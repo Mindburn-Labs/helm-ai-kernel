@@ -157,9 +157,10 @@ service EffectGatewayService {
   //     [reason_code: STEP_UP_REQUIRED]. An owner_assertion that is present is
   //     verified by the gateway whatever the effect, and one that does not
   //     verify is permission_denied [reason_code: OWNER_ASSERTION_REQUIRED].
-  //     With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a step_up_proof does not
-  //     satisfy step-up for a helm.authority.* widening: only the approver's
-  //     verified owner_assertion does [reason_code: OWNER_ASSERTION_REQUIRED].
+  //     With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, every approval, whatever
+  //     the effect's risk class, needs the approver's verified owner_assertion,
+  //     and a step_up_proof does not take its place
+  //     [reason_code: OWNER_ASSERTION_REQUIRED].
   //
   // An attempt that is no longer ESCALATED is returned unchanged with
   // existing true.
@@ -316,19 +317,35 @@ service EffectGatewayService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // Lift proposes lifting a stop. Lifting widens authority, so it is an
-  // effect attempt of type helm.authority.lift that needs approval by
-  // another principal, with step-up (§4.1 item 7, §10.1, ADR-0001 §1); its
-  // payload is contract 5. The response carries that attempt, normally
-  // ESCALATED. It follows Approve and Dispatch like any other attempt; the
-  // stop is lifted when the attempt is dispatched.
+  // Lift proposes lifting a stop, and with it every other stop that is active
+  // on the same scope. Lifting widens authority, so it is an effect attempt of
+  // type helm.authority.lift that needs approval by another principal, with
+  // step-up (§4.1 item 7, §10.1, ADR-0001 §1). The gateway writes its
+  // arguments: the scope and the stops. The response carries that attempt,
+  // normally ESCALATED. It follows Approve and Dispatch like any other
+  // attempt; the stops end when the attempt is dispatched, all of them or,
+  // when another is active by then, none. One lift names at most 1000 stops. Only
+  // the approver's own passkey approves it, whatever the gateway's setting.
   //
-  // Token scope: helm.gateway.stop. The token is single-use and bound to the
-  // stop by its authorization_details claim:
+  // Token scope: helm.gateway.propose, for a registered service of the tenant,
+  // with no mandate_id.
+  // Token scope: helm.gateway.stop, for an active human. The token is single-use
+  // and bound to the stop by its authorization_details claim:
   //   [{"type": "helm_stop_lift", "stop_id": "<stop_id>"}]
   // Approving the resulting attempt takes a decide token bound to that
   // attempt, as for any other.
   rpc Lift(LiftRequest) returns (LiftResponse);
+
+  // EndEpisode ends the authority of one episode's tokens in the token's
+  // workspace, for good. After it has answered, a token of that episode admits,
+  // dispatches and cancels nothing, from any client, though it has not expired. A call
+  // already sent runs to its end, and an attempt that waits for approval still
+  // waits. Call it when the session is torn down. Repeating it, or ending an
+  // episode that this gateway has not seen, succeeds.
+  //
+  // Token scope: helm.gateway.execute of the Control Plane's own workload, which
+  // is an active service of the tenant, without an episode.
+  rpc EndEpisode(EndEpisodeRequest) returns (EndEpisodeResponse);
 
   // Fence one native organization version, preserving original attempts and
   // permits. Requires single-use helm.gateway.stop bound to the exact request
@@ -469,7 +486,8 @@ message ListRecoveryAttemptsResponse {
 // ProposeRequest proposes one effect under one of the principal's mandates.
 message ProposeRequest {
   // Tenant-scoped idempotency key, 1 to 255 bytes. The SDKs always send one;
-  // without it a retry is a new attempt.
+  // without it a retry is a new attempt. It must not begin with "work:": the
+  // gateway makes those keys itself.
   string idempotency_key = 1;
   // Optional. The gateway resolves the mandate from the token's sub and the
   // effect type (HELM-750). Set this only to choose among several mandates
@@ -544,7 +562,7 @@ message ApproveRequest {
   // Deprecated for helm.authority.* widenings: the issuer that signs it is
   // the Control Plane's, not the approver's. With
   // HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, the gateway does not accept it
-  // for them, and owner_assertion is required instead.
+  // for any approval, and owner_assertion is required instead.
   string step_up_proof = 4;
   // The approver's own WebAuthn assertion (helm-tracker#334), which the
   // gateway verifies itself in the approval's transaction against the passkey
@@ -781,8 +799,8 @@ message LiftRequest {
   string idempotency_key = 1;
   // The stop to lift.
   string stop_id = 2;
-  // The mandate that allows the principal to propose helm.authority.lift.
-  // A selector, as in ProposeRequest.
+  // The mandate that allows an operator to propose helm.authority.lift.
+  // A selector, as in ProposeRequest. A service sets none.
   string mandate_id = 3;
 }
 
@@ -792,6 +810,18 @@ message LiftResponse {
   EffectAttempt attempt = 1;
   // True when the idempotency key already named this request.
   bool existing = 2;
+}
+
+// EndEpisodeRequest names the episode whose session is over.
+message EndEpisodeRequest {
+  // The episode_id of the helm_episode claim. It is never used again.
+  string episode_id = 1;
+}
+
+// EndEpisodeResponse says when the episode ended.
+message EndEpisodeResponse {
+  // The gateway's own time of the first EndEpisode for this episode.
+  google.protobuf.Timestamp ended_at = 1;
 }
 
 // EffectDescriptor is the effect a principal proposes.

@@ -41,8 +41,9 @@ func adminService(t *testing.T) protoreflect.ServiceDescriptor {
 // The RPCs are unary, each with its own request and response. Only the
 // reads may be marked NO_SIDE_EFFECTS, which lets Connect serve them over GET.
 func TestAuthorityAdminServiceHasItsRPCs(t *testing.T) {
-	want := []string{"EnsurePrincipals", "GetProvisioning", "GetProvisionBudget", "GetCurrentWorkReassignment", "ListEffectTypes"}
-	reads := map[string]bool{"GetProvisioning": true, "GetProvisionBudget": true, "GetCurrentWorkReassignment": true, "ListEffectTypes": true}
+	want := []string{"EnsurePrincipals", "GetProvisioning", "GetProvisionBudget", "GetCurrentWorkReassignment", "ListEffectTypes",
+		"CreateConnectLink", "ListConnections", "RevokeConnection"}
+	reads := map[string]bool{"GetProvisioning": true, "GetProvisionBudget": true, "GetCurrentWorkReassignment": true, "ListEffectTypes": true, "ListConnections": true}
 	methods := adminService(t).Methods()
 	var got []string
 	for i := 0; i < methods.Len(); i++ {
@@ -76,6 +77,9 @@ func TestAuthorityAdminServiceHasItsRPCs(t *testing.T) {
 		AuthorityAdminServiceGetProvisionBudgetProcedure:         "GetProvisionBudget",
 		AuthorityAdminServiceGetCurrentWorkReassignmentProcedure: "GetCurrentWorkReassignment",
 		AuthorityAdminServiceListEffectTypesProcedure:            "ListEffectTypes",
+		AuthorityAdminServiceCreateConnectLinkProcedure:          "CreateConnectLink",
+		AuthorityAdminServiceListConnectionsProcedure:            "ListConnections",
+		AuthorityAdminServiceRevokeConnectionProcedure:           "RevokeConnection",
 	}
 	if len(procedures) != len(want) {
 		t.Errorf("%d procedure constants checked, want %d", len(procedures), len(want))
@@ -143,7 +147,7 @@ func TestAdminMessagesHaveNoFloatingPoint(t *testing.T) {
 	}
 }
 
-// Each RPC names its one token scope: the provision scope for the write, the
+// Each RPC names its one token scope: the provision scope for the writes, the
 // read scope for the reads.
 func TestAuthorityAdminTokenScopes(t *testing.T) {
 	want := map[string][]string{
@@ -152,6 +156,9 @@ func TestAuthorityAdminTokenScopes(t *testing.T) {
 		"GetProvisionBudget":         {"helm.gateway.read"},
 		"GetCurrentWorkReassignment": {"helm.gateway.read"},
 		"ListEffectTypes":            {"helm.gateway.read"},
+		"CreateConnectLink":          {"helm.gateway.provision"},
+		"ListConnections":            {"helm.gateway.read"},
+		"RevokeConnection":           {"helm.gateway.provision"},
 	}
 	got, err := rpcScopes(readRepoFile(t, adminProtoRel))
 	if err != nil {

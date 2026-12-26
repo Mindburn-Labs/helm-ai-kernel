@@ -104,7 +104,9 @@ surface for the `helm-ai-kernel` project.
 - `version-drift.yml` runs the published registry drift check daily and opens or
   updates one issue when any public channel falls behind `VERSION`. A channel
   that could not be read after the bounded rate-limit retries is reported as
-  unknown: it does not open a drift issue and does not close an open one.
+  unknown: it does not open a drift issue and does not close an open one. The
+  run fails on drift and on unknown, so a green run means every channel was
+  read and matches. Only the job without a checkout may write issues.
 
 Pinned first-party setup actions should stay on Node 24-capable majors
 (`checkout` v5, `setup-go` v6, `setup-python` v6, `setup-node` v6, and

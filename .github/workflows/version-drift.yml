@@ -5,20 +5,26 @@ on:
     - cron: "17 7 * * *"
   workflow_dispatch:
 
-permissions:
-  contents: read
-  issues: write
+permissions: {}
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   published-drift:
+    permissions:
+      contents: read
+    outputs:
+      drift: ${{ steps.verdict.outputs.drift }}
+      unknown: ${{ steps.verdict.outputs.unknown }}
+      version: ${{ steps.verdict.outputs.version }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
       - id: drift
         name: Check published registry lockstep
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           VERSION="$(cat VERSION)"
           python3 scripts/release/check_version_drift.py \
@@ -40,6 +46,7 @@ jobs:
           verdict = status.get("status")
           if verdict not in {"pass", "fail", "unknown"}:
               raise SystemExit(f"unrecognised version-status verdict: {verdict!r}")
+          print(f"version={status['expected_version']}")
           print(f"drift={'true' if verdict == 'fail' else 'false'}")
           print(f"unknown={'true' if verdict == 'unknown' else 'false'}")
           PY
@@ -50,8 +57,28 @@ jobs:
           name: version-status
           path: version-status.json
           if-no-files-found: warn
+      - name: Mark unreadable evidence inconclusive, not passing
+        if: steps.verdict.outputs.unknown == 'true'
+        run: |
+          echo "::error::A blocking published channel could not be read; see version-status."
+          exit 1
+
+  reconcile-issue:
+    needs: published-drift
+    permissions:
+      actions: read
+      issues: write
+    runs-on: ubuntu-latest
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Read exact artifact from this run only
+        if: needs.published-drift.outputs.drift == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: version-status
       - name: Open or update drift issue
-        if: steps.verdict.outputs.drift == 'true'
+        if: needs.published-drift.outputs.drift == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -156,13 +183,19 @@ jobs:
               --label release-blocker
           fi
       - name: Close resolved drift issue
-        if: steps.verdict.outputs.drift == 'false' && steps.verdict.outputs.unknown == 'false'
+        if: needs.published-drift.outputs.drift == 'false' && needs.published-drift.outputs.unknown == 'false'
         env:
+          EXPECTED_VERSION: ${{ needs.published-drift.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           title="Version drift monitor: published channels out of lockstep"
           issue_number="$(gh issue list --state open --search "$title in:title" --json number --jq '.[0].number // empty')"
           if [ -n "$issue_number" ]; then
-            gh issue close "$issue_number" --comment "Published version drift is resolved for $(cat VERSION)."
+            gh issue close "$issue_number" --comment "Published version drift is resolved for ${EXPECTED_VERSION}."
           fi
+      - name: Mark verified drift as non-passing after reporting
+        if: needs.published-drift.outputs.drift == 'true'
+        run: |
+          echo "::error::Published version drift; see the linked issue and version-status."
+          exit 1

@@ -740,6 +740,26 @@ class ReleaseWorkflowContractTest(unittest.TestCase):
         self.assertEqual(users, ["release.yml"])
         self.assertNotIn("gh release download", self.job("slsa-provenance"))
 
+    def test_version_drift_monitor_never_passes_on_unread_evidence(self) -> None:
+        workflow = yaml.safe_load((WORKFLOWS / "version-drift.yml").read_text(encoding="utf-8"))
+        check, reconcile = (workflow["jobs"][name] for name in ("published-drift", "reconcile-issue"))
+        self.assertEqual(workflow["permissions"], {})
+        self.assertEqual(check["permissions"], {"contents": "read"})
+        self.assertEqual(reconcile["permissions"], {"actions": "read", "issues": "write"})
+        # The job that may write issues runs no repository code.
+        self.assertFalse(any("checkout@" in step.get("uses", "") for step in reconcile["steps"]))
+        checks = {step.get("name"): step for step in check["steps"]}
+        self.assertIn("GITHUB_TOKEN", checks["Check published registry lockstep"]["env"])
+        unread = checks["Mark unreadable evidence inconclusive, not passing"]
+        self.assertEqual(unread["if"], "steps.verdict.outputs.unknown == 'true'")
+        self.assertIn("exit 1", unread["run"])
+        steps = {step.get("name"): step for step in reconcile["steps"]}
+        self.assertEqual(
+            steps["Close resolved drift issue"]["if"],
+            "needs.published-drift.outputs.drift == 'false' && needs.published-drift.outputs.unknown == 'false'",
+        )
+        self.assertIn("exit 1", steps["Mark verified drift as non-passing after reporting"]["run"])
+
     def test_tag_release_is_main_only_and_catalog_is_presynced(self) -> None:
         preflight = self.job("release-preflight")
         ancestry = self.workflow_script(preflight, "Require tagged commit to be on origin/main")

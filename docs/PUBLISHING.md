@@ -205,11 +205,12 @@ cosign verify-blob \
 ```
 
 Verify a published container image when a container image has been published
-for the release:
+for the release. cosign 3 needs `--new-bundle-format=false` here; without it
+cosign 3.1.7 reports `no matching signatures exist`:
 
 ```bash
 HELM_TAG=vX.Y.Z  # the exact release tag
-cosign verify \
+cosign verify --new-bundle-format=false \
   --certificate-identity "https://github.com/Mindburn-Labs/helm-ai-kernel/.github/workflows/release.yml@refs/tags/${HELM_TAG}" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   "ghcr.io/mindburn-labs/helm-ai-kernel:${HELM_TAG}"

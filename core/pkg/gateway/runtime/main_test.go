@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/custody"
 	"io"
 	"math/big"
 	"net"
@@ -82,9 +83,18 @@ func TestServeRefusesToStartWithoutItsConfiguration(t *testing.T) {
 		"bad permit TTL":           {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0"}, with(identityEnv, map[string]string{"HELM_GATEWAY_PERMIT_TTL": "-1s"}), "HELM_GATEWAY_PERMIT_TTL"},
 		"client auth without a CA": {[]string{"serve"}, with(identityEnv, map[string]string{"HELM_TLS_CLIENT_AUTH": "require"}), "HELM_TLS"},
 		"partial GitHub App config": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0"},
-			with(identityEnv, map[string]string{"HELM_GATEWAY_GITHUB_APP_ID_FILE": "/var/run/secrets/helm-gateway-github/app-id"}), "HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE"},
+			with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": "postgres://x", "HELM_GATEWAY_GITHUB_APP_ID_FILE": "/var/run/secrets/helm-gateway-github/app-id"}), "HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE"},
+		"the installations file of an earlier release": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0"},
+			with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": "postgres://x", "HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE": "/etc/installations.json"}), "no longer read"},
 		"GitHub API over plain HTTP": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0"},
-			with(identityEnv, map[string]string{"HELM_GATEWAY_GITHUB_API_URL": "http://ghe.example"}), "HELM_GATEWAY_GITHUB_API_URL"},
+			with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": "postgres://x", "HELM_GATEWAY_GITHUB_API_URL": "http://ghe.example"}), "HELM_GATEWAY_GITHUB_API_URL"},
+		"a connect file without its key file": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0"},
+			with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": "postgres://x", "HELM_GATEWAY_CONNECT_FILE": "/etc/connect.json"}), "HELM_GATEWAY_KEY_FILE"},
+		"a key file that does not exist": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0", "--connect-listen", "127.0.0.1:0"},
+			with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": "postgres://x", "HELM_GATEWAY_CONNECT_FILE": "/etc/connect.json",
+				"HELM_GATEWAY_KEY_FILE": filepath.Join(t.TempDir(), "keys.json")}), "HELM_GATEWAY_KEY_FILE"},
+		"a connect listener with nothing to connect": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0", "--connect-listen", "127.0.0.1:0"},
+			with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": "postgres://x"}), "--connect-listen"},
 		"bad dispatch timeout": {[]string{"serve", "--dev-insecure-listen", "127.0.0.1:0"},
 			with(identityEnv, map[string]string{"HELM_GATEWAY_DISPATCH_TIMEOUT": "soon"}), "HELM_GATEWAY_DISPATCH_TIMEOUT"},
 		"unknown command":          {[]string{"dispatch"}, nil, "unknown command"},
@@ -103,6 +113,9 @@ func TestServeRefusesToStartWithoutItsConfiguration(t *testing.T) {
 func TestServeWiresTheGitHubAdapter(t *testing.T) {
 	cfg, err := admissionConfigFromEnv(env(nil))
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := effectsFromEnv(env(nil), &cfg, custody.NewConnections(nil, nil)); err != nil {
 		t.Fatal(err)
 	}
 	declared := map[string]bool{}
@@ -125,7 +138,7 @@ func TestGitHubWindowedPublisherIsExplicit(t *testing.T) {
 	const key = "HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER"
 	for _, raw := range []string{"", "false", "true", "unexpected"} {
 		var config admission.Config
-		err := effectsFromEnv(env(map[string]string{key: raw}), &config)
+		err := effectsFromEnv(env(map[string]string{key: raw}), &config, custody.NewConnections(nil, nil))
 		if (err != nil) != (raw == "unexpected") || config.BoundGitHubPublishReadback != (raw == "true") {
 			t.Errorf("%s=%q: bounded=%v, error=%v", key, raw, config.BoundGitHubPublishReadback, err)
 		}
@@ -318,37 +331,51 @@ func TestServeRequiresAClientCertificateWhenConfigured(t *testing.T) {
 	}
 }
 
-func TestPostgresGatewayMigrateAndReadiness(t *testing.T) {
+// gatewayDatabase is an empty schema of the test's own: how serve and the
+// operator's commands reach it, and a connection to it.
+func gatewayDatabase(t *testing.T) (values map[string]string, db *sql.DB) {
+	t.Helper()
 	base := os.Getenv("HELM_TEST_POSTGRES_URL")
 	if base == "" {
-		t.Skip("set HELM_TEST_POSTGRES_URL to run the gateway readiness proof")
+		t.Skip("set HELM_TEST_POSTGRES_URL to run the gateway command's database proofs")
 	}
 	schema := fmt.Sprintf("helm_gateway_cmd_%d", time.Now().UnixNano())
-	admin, err := sqlOpen(base)
+	parsed, err := url.Parse(base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer admin.Close()
-	if _, err := admin.Exec(`CREATE SCHEMA ` + schema); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _, _ = admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`) }()
-	parsed, _ := url.Parse(base)
 	q := parsed.Query()
 	q.Set("search_path", schema)
 	parsed.RawQuery = q.Encode()
-	values := with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": parsed.String()})
-
-	health := startServe(t, []string{"--dev-insecure-listen", freeAddress(t)}, values)
-	ready := func() (int, string) {
-		resp, err := http.Get("http://" + health + "/readyz")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		body, _ := io.ReadAll(resp.Body)
-		return resp.StatusCode, string(body)
+	if db, err = sqlOpen(parsed.String()); err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
+		_ = db.Close()
+	})
+	if _, err := db.Exec(`CREATE SCHEMA ` + schema); err != nil {
+		t.Fatal(err)
+	}
+	return with(identityEnv, map[string]string{"HELM_GATEWAY_DATABASE_URL": parsed.String()}), db
+}
+
+// readiness asks the gateway at health whether it is ready.
+func readiness(t *testing.T, health string) (int, string) {
+	t.Helper()
+	resp, err := http.Get("http://" + health + "/readyz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func TestPostgresGatewayMigrateAndReadiness(t *testing.T) {
+	values, admin := gatewayDatabase(t)
+	health := startServe(t, []string{"--dev-insecure-listen", freeAddress(t)}, values)
+	ready := func() (int, string) { return readiness(t, health) }
 	// Known bad: no schema yet.
 	if code, body := ready(); code != http.StatusServiceUnavailable || !strings.Contains(body, "migrate") {
 		t.Fatalf("readyz before migrate = %d %q", code, body)
@@ -364,16 +391,16 @@ func TestPostgresGatewayMigrateAndReadiness(t *testing.T) {
 	if code, body := ready(); code != http.StatusOK {
 		t.Fatalf("readyz after migrate = %d %q", code, body)
 	}
-	if _, err := admin.Exec(`INSERT INTO ` + schema + `.gateway_activity_schema_migrations (version, name) VALUES (999, 'future')`); err != nil {
+	if _, err := admin.Exec(`INSERT INTO gateway_activity_schema_migrations (version, name) VALUES (999, 'future')`); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := ready(); code != http.StatusServiceUnavailable {
 		t.Fatal("readyz is ready on an activity trail schema newer than the binary")
 	}
-	if _, err := admin.Exec(`DELETE FROM ` + schema + `.gateway_activity_schema_migrations WHERE version=999`); err != nil {
+	if _, err := admin.Exec(`DELETE FROM gateway_activity_schema_migrations WHERE version=999`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := admin.Exec(`INSERT INTO ` + schema + `.gateway_schema_migrations (version, name) VALUES (999, 'future')`); err != nil {
+	if _, err := admin.Exec(`INSERT INTO gateway_schema_migrations (version, name) VALUES (999, 'future')`); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := ready(); code != http.StatusServiceUnavailable {

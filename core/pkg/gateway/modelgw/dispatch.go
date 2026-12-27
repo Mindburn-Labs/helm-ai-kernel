@@ -20,8 +20,11 @@ import (
 // dispatch sends a claimed call to its provider and answers the client from
 // the response, then settles the call. It settles exactly once, whatever
 // happens: a claimed permit is spent, so the ledger must learn what became of
-// the call (a settlement that cannot be written leaves the attempt DISPATCHING
-// inside its fence, where reconciliation makes it UNKNOWN and the hold stays).
+// the call. The client waits for one try. A settlement that the database did
+// not take is written again beside the request until the call's fence; one that
+// still cannot be written, or whose process ends before, leaves the attempt
+// DISPATCHING, and after its fence reconciliation makes it UNKNOWN and the hold
+// stays.
 func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.ResponseController, api string, p *pending,
 	claim *admission.ModelCallClaim, start time.Time) {
 	predispatch := time.Since(start)
@@ -34,29 +37,7 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.Resp
 			return
 		}
 		settled = true
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), ledgerTimeout)
-		defer cancel()
-		attempt, err := h.g.Ledger.SettleModelCall(ctx, claim, out)
-		if err != nil {
-			h.log().ErrorContext(ctx, "settling a model call failed; the attempt stays with its hold for reconciliation",
-				"attempt_id", claim.AttemptID, "error", err)
-			return
-		}
-		fields := []any{"listener", h.l.Name, "api", api, "route", claim.Route, "attempt_id", claim.AttemptID, "state", attempt.State,
-			"held_micros", claim.HeldMicros, "predispatch_ms", predispatch.Milliseconds(), "total_ms", time.Since(start).Milliseconds()}
-		if m := attempt.ModelCall; m != nil {
-			fields = append(fields, "settlement", m.State, "billable_micros", m.BillableMicros)
-			if m.ConfirmedMicros != nil {
-				fields = append(fields, "confirmed_micros", *m.ConfirmedMicros)
-				if *m.ConfirmedMicros > m.HeldMicros {
-					// Recorded as the provider reported it, never clipped and never billed past the hold.
-					h.log().WarnContext(ctx, "a model call consumed more than its reservation; the overage is recorded as reported",
-						"attempt_id", claim.AttemptID, "route", claim.Route, "held_micros", m.HeldMicros, "confirmed_micros", *m.ConfirmedMicros,
-						"overage_micros", *m.ConfirmedMicros-m.HeldMicros)
-				}
-			}
-		}
-		h.log().InfoContext(ctx, "model call", fields...)
+		h.settleCall(r.Context(), api, claim, out, predispatch, start)
 	}
 	// A panic below, or a path that forgets to settle, is a cut call.
 	defer func() {
@@ -89,15 +70,14 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.Resp
 	}
 	resp, err := h.client().Do(req)
 	if err != nil {
-		// Before the whole request left, the provider cannot have acted on it.
-		result := admission.ModelCallCut
+		result, e := admission.ModelCallCut, lost(claim.AttemptID, "provider_answer_lost", "the request reached the provider, but no answer came back")
 		if !state.written.Load() {
-			result = admission.ModelCallNotSent
+			// Before the whole request left, the provider cannot have acted on it.
+			result, e = admission.ModelCallNotSent, refuse(http.StatusBadGateway, kindAPI, "provider_unavailable", "the provider could not be reached")
+			e.AttemptID = claim.AttemptID
 		}
 		h.log().WarnContext(r.Context(), "provider call failed", "provider", provider.ID, "attempt_id", claim.AttemptID, "sent", state.written.Load(), "error", scrub(err))
 		settle(admission.ModelCallOutcome{Result: result, Reason: contracts.ReasonProviderError})
-		e := refuse(http.StatusBadGateway, kindAPI, "provider_unavailable", "the provider could not be reached")
-		e.AttemptID = claim.AttemptID
 		writeAPIError(w, api, e)
 		return
 	}
@@ -124,9 +104,7 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.Resp
 		settle(out)
 		if abort {
 			if !rr.streamStarted {
-				e := refuse(http.StatusBadGateway, kindAPI, "upstream_unverified", errUpstreamAttribution.Error())
-				e.AttemptID = claim.AttemptID
-				writeAPIError(w, api, e)
+				writeAPIError(w, api, lost(claim.AttemptID, "upstream_unverified", errUpstreamAttribution.Error()))
 				return
 			}
 			// The stream broke after the client was answered part of the way:
@@ -141,16 +119,64 @@ func (h *handler) dispatch(w http.ResponseWriter, r *http.Request, rc *http.Resp
 	settle(out)
 	if !rr.completed && !rr.clientGone {
 		// Nothing has been written yet: say the response did not arrive whole.
-		e := refuse(http.StatusBadGateway, kindAPI, "provider_response_failed", "the provider's response did not arrive whole")
+		e := lost(claim.AttemptID, "provider_response_failed", "the provider's response did not arrive whole")
 		if rr.upstreamInvalid {
-			e = refuse(http.StatusBadGateway, kindAPI, "upstream_unverified", errUpstreamAttribution.Error())
+			e = lost(claim.AttemptID, "upstream_unverified", errUpstreamAttribution.Error())
 		}
 		if rr.tooLarge {
-			e = refuse(http.StatusBadGateway, kindAPI, "provider_response_too_large", "the provider's response is more than the gateway buffers")
+			e = lost(claim.AttemptID, "provider_response_too_large", "the provider's response is more than the gateway buffers")
 		}
-		e.AttemptID = claim.AttemptID
 		writeAPIError(w, api, e)
 	}
+}
+
+// settleCall writes what became of a claimed call. The client waits for one try.
+func (h *handler) settleCall(ctx context.Context, api string, claim *admission.ModelCallClaim, out admission.ModelCallOutcome, predispatch time.Duration, start time.Time) {
+	ctx = context.WithoutCancel(ctx)
+	write := func() error {
+		try, cancel := context.WithTimeout(ctx, ledgerTimeout)
+		defer cancel()
+		attempt, err := h.g.Ledger.SettleModelCall(try, claim, out)
+		if err == nil {
+			h.logSettled(ctx, api, claim, attempt, predispatch, time.Since(start))
+		}
+		return err
+	}
+	err := write()
+	if err == nil {
+		return
+	}
+	h.log().ErrorContext(ctx, "settling a model call failed", "attempt_id", claim.AttemptID, "error", err)
+	if _, refused := errors.AsType[*admission.Error](err); refused {
+		return // the ledger answered: this is no settlement of the call
+	}
+	// The client has its whole answer only when this handler returns, so the
+	// database is waited for beside it.
+	go func() {
+		if err := admission.WriteUntil(claim.Fence, write); err != nil {
+			h.log().ErrorContext(ctx, "a model call is not settled; the attempt stays with its hold for reconciliation",
+				"attempt_id", claim.AttemptID, "error", err)
+		}
+	}()
+}
+
+// logSettled writes the line of one settled call.
+func (h *handler) logSettled(ctx context.Context, api string, claim *admission.ModelCallClaim, attempt admission.Attempt, predispatch, total time.Duration) {
+	fields := []any{"listener", h.l.Name, "api", api, "route", claim.Route, "attempt_id", claim.AttemptID, "state", attempt.State,
+		"held_micros", claim.HeldMicros, "predispatch_ms", predispatch.Milliseconds(), "total_ms", total.Milliseconds()}
+	if m := attempt.ModelCall; m != nil {
+		fields = append(fields, "settlement", m.State, "billable_micros", m.BillableMicros)
+		if m.ConfirmedMicros != nil {
+			fields = append(fields, "confirmed_micros", *m.ConfirmedMicros)
+			if *m.ConfirmedMicros > m.HeldMicros {
+				// Recorded as the provider reported it, never clipped and never billed past the hold.
+				h.log().WarnContext(ctx, "a model call consumed more than its reservation; the overage is recorded as reported",
+					"attempt_id", claim.AttemptID, "route", claim.Route, "held_micros", m.HeldMicros, "confirmed_micros", *m.ConfirmedMicros,
+					"overage_micros", *m.ConfirmedMicros-m.HeldMicros)
+			}
+		}
+	}
+	h.log().InfoContext(ctx, "model call", fields...)
 }
 
 // relayProviderError answers a provider's non-2xx response. Nothing was
@@ -191,6 +217,8 @@ type relayResult struct {
 	// providerError: the response is an error the provider reported in-band.
 	providerError bool
 	usage         *reported
+	// model is the model the response said it came from.
+	model string
 	// cut: the response did not complete; clientGone and idle say why.
 	clientGone bool
 	// tooLarge: the provider's response was more than the gateway buffers.
@@ -324,7 +352,7 @@ func (h *handler) relayStream(w http.ResponseWriter, rc *http.ResponseController
 			break
 		}
 	}
-	rr.usage, rr.providerError = tracker.usage(), tracker.providerError
+	rr.usage, rr.model, rr.providerError = tracker.usage(), tracker.model, tracker.providerError
 	return rr
 }
 
@@ -353,7 +381,7 @@ func (h *handler) relayBody(w http.ResponseWriter, resp *http.Response, ctx cont
 		rr.servingProvider = actual
 	}
 	rr.completed = true
-	rr.usage = parseBodyUsage(p.call.API, body)
+	rr.model, rr.usage = parseBody(p.call.API, body)
 	head()
 	w.Header().Set("Content-Length", fmt.Sprint(len(body)))
 	w.WriteHeader(resp.StatusCode)
@@ -372,7 +400,7 @@ func (h *handler) outcome(p *pending, rr *relayResult) (out admission.ModelCallO
 	case !rr.completed:
 		return admission.ModelCallOutcome{Result: admission.ModelCallCut, Reason: contracts.ReasonProviderError}, !rr.clientGone
 	}
-	out = admission.ModelCallOutcome{Result: admission.ModelCallEstimated, EvidenceDigest: digest}
+	out = admission.ModelCallOutcome{Result: admission.ModelCallEstimated, EvidenceDigest: digest, Model: rr.model}
 	if rr.servingProvider != "" {
 		out.ServingProvider = &admission.ModelServingProvider{Slug: p.route.OpenRouterUpstream.Slug, Name: rr.servingProvider}
 	}

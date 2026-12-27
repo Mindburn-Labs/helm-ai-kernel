@@ -112,12 +112,13 @@ func inspect(cfg *Config, api string, body []byte) (*call, *apiError) {
 	}
 	if pin := route.OpenRouterUpstream; pin != nil {
 		// The closed request field list already rejected caller-supplied provider
-		// and fallback controls. Send the configured model even for a route alias.
+		// and fallback controls.
 		set = append(set, field{Key: "provider", Raw: pin.requestPreference()})
-		if model != route.Model {
-			editModel, _ := json.Marshal(route.Model)
-			set = append(set, field{Key: "model", Raw: editModel})
-		}
+	}
+	if model != route.Model {
+		// The caller named the route. The provider knows only its own model id.
+		editModel, _ := json.Marshal(route.Model)
+		set = append(set, field{Key: "model", Raw: editModel})
 	}
 	for _, f := range set {
 		if edit == nil {

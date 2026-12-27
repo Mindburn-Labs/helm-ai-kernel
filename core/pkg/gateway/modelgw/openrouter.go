@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/modelbound"
@@ -137,10 +138,11 @@ func (pin OpenRouterUpstream) matchesObservation(ob *admission.Observation) bool
 	if ob == nil {
 		return false
 	}
+	source, _, _ := strings.Cut(ob.Source, "?") // without the reported model
 	served := admission.ModelServingProvider(pin)
-	if ob.Source == served.ObservationSource() {
+	if source == served.ObservationSource() {
 		return true
 	}
 	served.Name = pin.Slug
-	return ob.Source == served.ObservationSource()
+	return source == served.ObservationSource()
 }

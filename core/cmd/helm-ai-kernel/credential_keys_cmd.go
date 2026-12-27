@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,12 +12,15 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kms"
 )
 
-const credentialKeysUsage = `Usage: helm-ai-kernel credential-keys <status|rotate|revoke VERSION> [--data-dir DIR]
+//nolint:gosec // G101: a help text; it holds no credential.
+const credentialKeysUsage = `Usage: helm-ai-kernel credential-keys <init|status|rotate|revoke VERSION> [--data-dir DIR]
 
 Manages the keystore that seals stored provider credentials
 (<data-dir>/keys/credentials.keystore.json). The server loads it at start, so
 a change takes effect on the server's next start.
 
+  init            create the keystore; refuses one that exists. A server that
+                  only loads it, such as helm-model-gateway, needs this first
   status          show the active version and the usable and revoked versions
   rotate          add a new key and make it active; older versions still decrypt
   revoke VERSION  delete a retired version for good
@@ -65,19 +69,23 @@ func runCredentialKeysCmd(args []string, stdout, stderr io.Writer) int {
 	if action == "revoke" {
 		wantArgs = 1
 	}
-	if action != "status" && action != "rotate" && action != "revoke" || len(positional) != wantArgs {
+	if action != "init" && action != "status" && action != "rotate" && action != "revoke" || len(positional) != wantArgs {
 		fmt.Fprint(stderr, credentialKeysUsage)
 		return 2
 	}
 
-	// Never create a keystore here: an empty one would only hide a wrong
-	// --data-dir. The server creates it on first start.
 	path := kmsKeystorePath(*dataDir)
-	if _, err := os.Stat(path); err != nil {
-		fmt.Fprintf(stderr, "credential-keys: no keystore at %s: %v\n", path, err)
-		return 1
+	// Only init creates a keystore: a new one anywhere else would hide a wrong
+	// --data-dir.
+	open := kms.LoadLocalKMS
+	if action == "init" {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			fmt.Fprintf(stderr, "credential-keys: init: %s exists or cannot be checked; it is left as it is\n", path)
+			return 1
+		}
+		open = kms.NewLocalKMS
 	}
-	k, err := kms.NewLocalKMS(path)
+	k, err := open(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "credential-keys: %v\n", err)
 		return 1

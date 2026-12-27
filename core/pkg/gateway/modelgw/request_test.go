@@ -329,3 +329,19 @@ func TestRebuildKeepsOrderAndValuesAndEscapesKeys(t *testing.T) {
 		t.Fatalf("rebuilt = %s", out)
 	}
 }
+
+// A caller may name the route; the provider knows only its own model id.
+func TestARouteNameIsSentAsTheProvidersModel(t *testing.T) {
+	raw := strings.Replace(routesJSON("https://a.test", "https://o.test/v1", "https://r.test/v1", t.TempDir()), `"id": "openai/gpt-6-sol"`, `"id": "helm/second"`, 1)
+	cfg, err := ParseConfig([]byte(raw))
+	must(t, err)
+	for _, name := range []string{"helm/second", "gpt-6-sol"} {
+		c, refusal := inspect(cfg, effectargs.APIOpenAIResponses, []byte(`{"model":"`+name+`","input":"x"}`))
+		if refusal != nil {
+			t.Fatal(refusal.Message)
+		}
+		if body := string(c.Body); c.Route.ID != "helm/second" || strings.Count(body, `"model"`) != 1 || !strings.Contains(body, `"model":"gpt-6-sol"`) {
+			t.Errorf("%s: route %s, sent %s", name, c.Route.ID, body)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 package kms
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,5 +218,32 @@ func TestLocalKMS_ImportKey(t *testing.T) {
 	// Bad key size
 	if err := k.ImportKey([]byte("short"), 99); err == nil {
 		t.Error("ImportKey should reject short key")
+	}
+}
+
+// A process that only loads never makes a keystore: a missing file is an error
+// and stays missing.
+func TestLoadLocalKMSNeverCreates(t *testing.T) {
+	path := tempKeystore(t)
+	if _, err := LoadLocalKMS(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v, want not-exist", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a keystore appeared: %v", err)
+	}
+	created, err := NewLocalKMS(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := created.Encrypt("secret", testBinding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := LoadLocalKMS(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := loaded.Decrypt(sealed, testBinding); err != nil || got != "secret" {
+		t.Fatalf("loaded keystore: %q, %v", got, err)
 	}
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/provision"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/custody"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
 	gatewayv1 "github.com/Mindburn-Labs/helm-ai-kernel/sdk/go/gen/helm/gateway/v1"
@@ -58,6 +59,11 @@ type AdminServer struct {
 	OwnerAssertionRequired bool
 	// OwnerOrigins is the gateway operator's exact browser origin allowlist.
 	OwnerOrigins []string
+	// TenantLimits are the operator's limits on what a whole tenant spends. A
+	// tenant gets them, and their changes, whenever principals are registered.
+	TenantLimits []authorityrows.LimitSpec
+	// Connections is the custody of the accounts owners connect.
+	Connections *custody.Connections
 }
 
 // Handler returns the mount path and the HTTP handler of the service, with the
@@ -73,7 +79,8 @@ var errHumanRegistrar = errors.New("a principal the tenant registers as a human 
 
 // EnsurePrincipals makes the token's tenant and the listed principals exist in
 // one transaction (token scope helm.gateway.provision). It changes nothing
-// that exists, and is idempotent by its nature. Humans come from the tenant's
+// that exists but the operator's own limits on the tenant, which follow the
+// gateway's setting, and is idempotent by its nature. Humans come from the tenant's
 // owner (genesis.go): the owner's passkey is enrolled at the tenant's genesis,
 // and a tenant that exists gets no new human here.
 func (s *AdminServer) EnsurePrincipals(ctx context.Context, req *connect.Request[gatewayv1.EnsurePrincipalsRequest]) (*connect.Response[gatewayv1.EnsurePrincipalsResponse], error) {
@@ -93,6 +100,18 @@ func (s *AdminServer) EnsurePrincipals(ctx context.Context, req *connect.Request
 		if _, created, err = tx.EnsureTenant(ctx); err != nil {
 			return err
 		}
+		for _, limit := range s.TenantLimits {
+			if err := tx.SetTenantLimit(ctx, limit); err != nil {
+				return err
+			}
+		}
+		// A gateway without the setting, beside one that has it, would found a
+		// tenant without its owner, who could not found it any more.
+		if created {
+			if err := s.Admission.CheckPolicyTx(ctx, tx.SQL()); err != nil {
+				return err
+			}
+		}
 		// The gateway takes a principal's kind from the tenant's own rows, so
 		// a caller it already knows as a person is refused here whatever its
 		// token says. An unknown caller is the tenant's first registrar.
@@ -104,6 +123,13 @@ func (s *AdminServer) EnsurePrincipals(ctx context.Context, req *connect.Request
 		}
 		genesis, err := ownerGenesis(id.TenantID, created, s.OwnerAssertionRequired, principals, assertion, s.OwnerOrigins...)
 		if err != nil {
+			return err
+		}
+		ids := make([]string, len(principals))
+		for i, p := range principals {
+			ids[i] = p.spec.ID
+		}
+		if err := tx.LockPrincipals(ctx, ids...); err != nil {
 			return err
 		}
 		stored = stored[:0]
@@ -217,7 +243,7 @@ func BuildCatalog(all []adapters.Adapter) ([]*gatewayv1.EffectTypeDeclaration, e
 				Reversible:     string(d.Reversible),
 				Mediation:      string(d.Mediation),
 				TargetForm:     d.TargetForm,
-				Description:    d.Description,
+				Description:    d.Description + amountNote(a, d),
 				ArgumentSchema: d.ArgumentSchema,
 				Grantable:      d.Grantable,
 			})
@@ -225,6 +251,20 @@ func BuildCatalog(all []adapters.Adapter) ([]*gatewayv1.EffectTypeDeclaration, e
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].EffectType < out[j].EffectType })
 	return out, nil
+}
+
+// amountNote tells whoever writes a mandate whose number its limits count. An
+// Assessor reads the amounts from the signed arguments, and the model gateway
+// prices a model call itself. For any other effect the amounts are the caller's.
+func amountNote(a adapters.Adapter, d adapters.Declaration) string {
+	if _, reads := a.(adapters.Assessor); reads || !d.Grantable || d.EffectType == effectargs.ModelInference {
+		return ""
+	}
+	note := " The gateway reads no amount from the arguments: sum limits, approval_threshold and per_call_limit count the amounts the caller quotes"
+	if len(d.Quote) > 0 {
+		note += ", never less than the ones this gateway fixes"
+	}
+	return note + "."
 }
 
 // principalSpecs validates an EnsurePrincipals request before anything is
@@ -312,6 +352,9 @@ func provisioningProto(p *provision.Provisioning) *gatewayv1.Provisioning {
 // transient: aborted for a serialization failure or a deadlock, unavailable
 // for the rest, both retryable with the same request.
 func adminError(ctx context.Context, rpc string, err error) error {
+	if _, ok := errors.AsType[*admission.Error](err); ok {
+		return toRPCError(ctx, rpc, err)
+	}
 	switch {
 	case errors.Is(err, provision.ErrBudgetReader):
 		return rpcError(connect.CodePermissionDenied, contracts.ReasonInsufficientPrivilege, false, err)

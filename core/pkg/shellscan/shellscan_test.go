@@ -404,10 +404,32 @@ func TestClassifyDecides(t *testing.T) {
 	}
 }
 
+// harmlessScripts are the files the benign cases run. A script is read before
+// it may run, so each has to exist.
+func harmlessScripts(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"scripts/deploy.sh": "echo deploy \"$1\"\n", "build.sh": "echo build\n", "emit-base64.sh": "echo aGVsbG8=\n",
+		"scripts/utility.py": "print('ok')\n", "scripts/build.js": "console.log('ok')\n",
+		"scripts/utility.rb": "puts 'ok'\n", "scripts/utility.pl": "print \"ok\\n\";\n",
+	} {
+		file := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(file), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 func TestClassifyPassesBenign(t *testing.T) {
+	dir := harmlessScripts(t)
 	for _, tc := range passCases {
 		t.Run(tc.name, func(t *testing.T) {
-			res := Classify(tc.command)
+			res := ClassifyAt(tc.command, dir)
 			if res.Decide {
 				t.Fatalf("Classify(%q).Decide = true (%s), want false — allowlist regression", tc.command, res.Reason)
 			}

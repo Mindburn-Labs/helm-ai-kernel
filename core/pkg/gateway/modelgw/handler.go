@@ -528,10 +528,18 @@ func (h *handler) admitAndClaim(ctx context.Context, p *pending) (*admission.Mod
 			e.AttemptID = attempt.ID
 			return nil, nil, e
 		}
+		start := time.Now()
 		claim, after, err := h.g.Ledger.ClaimModelCall(ctx, p.caller, attempt.ID, h.g.Config.CallTimeout+fenceGrace)
 		if err != nil {
-			var refusal *admission.Error
-			if errors.As(err, &refusal) {
+			refusal, refused := errors.AsType[*admission.Error](err)
+			if claim != nil { // claimed, and not to be sent: its hold goes back
+				reason := contracts.ReasonEmergencyStopUnverified
+				if refused && refusal.Reason != "" {
+					reason = refusal.Reason
+				}
+				h.settleCall(ctx, p.call.API, claim, admission.ModelCallOutcome{Result: admission.ModelCallNotSent, Reason: reason}, time.Since(start), start)
+			}
+			if refused {
 				return nil, nil, h.refusalError(refusal, attempt.ID)
 			}
 			return nil, nil, h.ledgerError(ctx, "claim", err, attempt.ID)

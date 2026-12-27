@@ -124,7 +124,7 @@ func TestPostgresOpenRouterUpstreamSettlement(t *testing.T) {
 		status                int
 	}{
 		{"verified", "Example Provider", "SETTLED", http.StatusOK},
-		{"other", "Other Provider", "UNKNOWN", http.StatusBadGateway},
+		{"other", "Other Provider", "UNKNOWN", http.StatusGatewayTimeout},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t, 1_000_000)
@@ -135,7 +135,7 @@ func TestPostgresOpenRouterUpstreamSettlement(t *testing.T) {
 					t.Error("missing attribution request")
 				}
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"provider":"`+tc.provider+`","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`)
+				_, _ = io.WriteString(w, `{"provider":"`+tc.provider+`","model":"maker/big-2","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}`)
 			})
 			body := `{"model":"` + routeOR + `","messages":[{"role":"user","content":"synthetic"}]}`
 			result := post(t, e.worker.URL, "/v1/chat/completions", workerHeaders(tokenAgent), body)
@@ -152,7 +152,7 @@ func TestPostgresOpenRouterUpstreamSettlement(t *testing.T) {
 				}
 				return
 			}
-			if attempt.LatestObservation == nil || attempt.LatestObservation.Source != "gateway.model/openrouter/example/"+tc.provider {
+			if attempt.LatestObservation == nil || attempt.LatestObservation.Source != "gateway.model/openrouter/example/"+tc.provider+"?model=maker%2Fbig-2" {
 				t.Fatalf("observation = %+v", attempt.LatestObservation)
 			}
 			replayed := post(t, e.worker.URL, "/v1/chat/completions", workerHeaders(tokenAgent), body)

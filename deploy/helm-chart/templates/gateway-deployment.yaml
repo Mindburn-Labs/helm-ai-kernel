@@ -21,9 +21,6 @@ spec:
         {{- if $g.informationFlowPolicyFile }}
         checksum/information-flow: {{ $g.informationFlowPolicyFile | sha256sum }}
         {{- end }}
-        {{- if $g.github.installationsFile }}
-        checksum/github-installations: {{ $g.github.installationsFile | sha256sum }}
-        {{- end }}
         {{- if $g.activity.sourcesFile }}
         checksum/activity-sources: {{ $g.activity.sourcesFile | sha256sum }}
         {{- end }}
@@ -59,6 +56,9 @@ spec:
             - {{ printf "--%s-listen=%s:%d" $name (ternary "127.0.0.1" "" $g.tls.devInsecureLoopback) (int (ternary 8444 8445 (eq $name "worker"))) | quote }}
             {{- end }}
             {{- end }}
+            {{- if $g.connect.configMap }}
+            - {{ printf "--connect-listen=%s:8446" (ternary "127.0.0.1" "" $g.tls.devInsecureLoopback) | quote }}
+            {{- end }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           ports:
@@ -76,6 +76,11 @@ spec:
             {{- if $g.executor.enabled }}
             - name: executor
               containerPort: 8445
+              protocol: TCP
+            {{- end }}
+            {{- if $g.connect.configMap }}
+            - name: connect
+              containerPort: 8446
               protocol: TCP
             {{- end }}
           env:
@@ -97,6 +102,11 @@ spec:
                 secretKeyRef:
                   name: {{ $g.database.existingSecret | quote }}
                   key: {{ $g.database.existingSecretKey | quote }}
+            {{- if $g.database.bootstrap.enabled }}
+            # The connection sets the search path: the role may change its own default.
+            - name: PGOPTIONS
+              value: {{ printf "-c search_path=%s" $g.database.bootstrap.schema | quote }}
+            {{- end }}
             # Every decision is recorded with a signed receipt; serve does not
             # start without this key (helm-tracker#276).
             - name: HELM_GATEWAY_RECEIPT_SIGNING_KEY_FILE
@@ -149,6 +159,14 @@ spec:
             - name: HELM_GATEWAY_OWNER_ORIGINS
               value: {{ join "," $g.ownerOrigins | quote }}
             {{- end }}
+            {{- if $g.tenantLimit.lifetimeUsd }}
+            - name: HELM_GATEWAY_TENANT_LIFETIME_USD
+              value: {{ $g.tenantLimit.lifetimeUsd | quote }}
+            {{- end }}
+            {{- if $g.tenantLimit.monthlyUsd }}
+            - name: HELM_GATEWAY_TENANT_MONTHLY_USD
+              value: {{ $g.tenantLimit.monthlyUsd | quote }}
+            {{- end }}
             {{- if $g.permitTTL }}
             - name: HELM_GATEWAY_PERMIT_TTL
               value: {{ $g.permitTTL | quote }}
@@ -159,19 +177,37 @@ spec:
             {{- end }}
             {{- if $g.github.existingSecret }}
             # GitHub App credentials as files for the connection custody
-            # (HELM-751 s3); all three are set or none is.
+            # (HELM-751 s3); both are set or neither is.
             - name: HELM_GATEWAY_GITHUB_APP_ID_FILE
               value: "/var/run/secrets/helm-gateway-github/app-id"
             - name: HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE
               value: "/var/run/secrets/helm-gateway-github/private-key.pem"
             {{- end }}
-            {{- if $g.github.installationsFile }}
-            - name: HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE
-              value: "/etc/helm-gateway/github/installations.json"
-            {{- end }}
             {{- if $g.github.apiURL }}
             - name: HELM_GATEWAY_GITHUB_API_URL
               value: {{ $g.github.apiURL | quote }}
+            {{- end }}
+            {{- if $g.connect.configMap }}
+            - name: HELM_GATEWAY_CONNECT_FILE
+              value: "/etc/helm-gateway/connect/connect.json"
+            - name: HELM_GATEWAY_KEY_FILE
+              value: "/var/run/secrets/helm-gateway-connect/keys.json"
+            {{- end }}
+            {{- if $g.pages.existingSecret }}
+            - name: HELM_GATEWAY_PAGES_ENDPOINT
+              value: {{ $g.pages.endpoint | quote }}
+            - name: HELM_GATEWAY_PAGES_BUCKET
+              value: {{ $g.pages.bucket | quote }}
+            - name: HELM_GATEWAY_PAGES_RECORDS_BUCKET
+              value: {{ $g.pages.recordsBucket | quote }}
+            - name: HELM_GATEWAY_PAGES_DOMAIN
+              value: {{ $g.pages.domain | quote }}
+            - name: HELM_GATEWAY_PAGES_PUBLIC_KEYS
+              value: {{ $g.pages.publicKeys | quote }}
+            - name: HELM_GATEWAY_PAGES_CREDENTIAL_FILE
+              value: "/var/run/secrets/helm-gateway-pages/credential"
+            - name: HELM_GATEWAY_PAGES_SIGNING_KEY_FILE
+              value: "/var/run/secrets/helm-gateway-pages/signing-key"
             {{- end }}
             - name: HELM_GATEWAY_POLICY_GENERATION
               value: {{ $g.policyGeneration | int64 | quote }}
@@ -235,9 +271,17 @@ spec:
               mountPath: /var/run/secrets/helm-gateway-github
               readOnly: true
             {{- end }}
-            {{- if $g.github.installationsFile }}
-            - name: github-installations
-              mountPath: /etc/helm-gateway/github
+            {{- if $g.connect.configMap }}
+            - name: connect-file
+              mountPath: /etc/helm-gateway/connect
+              readOnly: true
+            - name: connect-keys
+              mountPath: /var/run/secrets/helm-gateway-connect
+              readOnly: true
+            {{- end }}
+            {{- if $g.pages.existingSecret }}
+            - name: pages
+              mountPath: /var/run/secrets/helm-gateway-pages
               readOnly: true
             {{- end }}
             {{- if $g.activity.sourcesFile }}
@@ -335,10 +379,20 @@ spec:
                 path: activity-webhook-secret
               {{- end }}
         {{- end }}
-        {{- if $g.github.installationsFile }}
-        - name: github-installations
+        {{- if $g.connect.configMap }}
+        - name: connect-file
           configMap:
-            name: {{ include "helm-ai-kernel.gatewayName" . }}-github-installations
+            name: {{ $g.connect.configMap | quote }}
+        - name: connect-keys
+          secret:
+            secretName: {{ $g.connect.secret | quote }}
+            defaultMode: 256
+        {{- end }}
+        {{- if $g.pages.existingSecret }}
+        - name: pages
+          secret:
+            secretName: {{ $g.pages.existingSecret | quote }}
+            defaultMode: 256
         {{- end }}
         {{- if $g.activity.sourcesFile }}
         - name: activity-sources

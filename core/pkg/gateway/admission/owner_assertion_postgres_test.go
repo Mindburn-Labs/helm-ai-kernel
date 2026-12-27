@@ -25,12 +25,20 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 )
 
-// enrollPasskey records k as principal's passkey the way an applied plan does.
+// enrollPasskey records k as principal's passkey the way an applied plan does
+// that no passkey approved: with the setting on it counts once confirmed.
 func (f *fixture) enrollPasskey(tenant, principal string, k *passkey.Authenticator) {
 	f.t.Helper()
 	f.exec(tenant, `INSERT INTO authority_principal_credentials
 		(tenant_id, credential_id, principal_id, alg, public_key_spki, rp_id, enrolled_by, enrolled_attempt_id)
 		VALUES ($1, $2, $3, $4, $5, $6, 'plan', gen_random_uuid())`, tenant, k.ID, principal, k.Alg, k.SPKI, k.RPID)
+}
+
+// confirmPasskey is the operator's step for k (helm-gateway confirm-passkey).
+func (f *fixture) confirmPasskey(tenant string, k *passkey.Authenticator) {
+	f.t.Helper()
+	_, err := ConfirmPasskey(f.t.Context(), f.owner, tenant, k.ID)
+	must(f.t, err)
 }
 
 // withOwner is the approval of a by approver with k's assertion over the
@@ -42,11 +50,15 @@ func withOwner(t *testing.T, in DecideInput, approver Caller, a Attempt, k *pass
 }
 
 // ownerService is the plan fixture's service with owner assertions required.
+// It takes the place of the fixture's own, which has no part in this database
+// from here on.
 func (f *planFixture) ownerService(extra ...adapters.Adapter) *Service {
 	f.t.Helper()
 	svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, OwnerAssertionRequired: true,
 		Adapters: append([]adapters.Adapter{f.adapter}, extra...)})
 	must(f.t, err)
+	must(f.t, svc.RequireOwnerPasskeys(f.t.Context()))
+	f.svc, f.fixture.svc = svc, svc
 	return svc
 }
 
@@ -114,6 +126,7 @@ func TestPostgresOwnerAssertionRequiredRefusesTheIssuersProofForWidenings(t *tes
 	svc := f.ownerService()
 	k := passkey.New(t, passkey.EdDSA, testRPID)
 	f.enrollPasskey(tenantA, "human-b", k)
+	f.confirmPasskey(tenantA, k)
 	raw := f.plan(effectargs.AuthorityProvision, "", "v1", nil)
 	a, _, err := svc.Propose(ctx, organization, planProposal("prov-required", effectargs.AuthorityProvision, raw))
 	must(t, err)
@@ -229,14 +242,15 @@ func TestPostgresOwnerAssertionIsAcceptedOnce(t *testing.T) {
 	raw := f.plan(effectargs.AuthorityProvision, "", "v1", nil)
 	a, _, err := f.svc.Propose(ctx, organization, planProposal("prov-once", effectargs.AuthorityProvision, raw))
 	must(t, err)
-	assertion := assertionOf(k.Assert(t, OwnerChallengeV1(tenantA, "human-b", a.ID, a.ApprovalDigest)))
+	challenge := OwnerChallengeV1(tenantA, "human-b", a.ID, a.ApprovalDigest)
+	assertion := assertionOf(k.Assert(t, challenge))
 	present := func() error {
 		return f.svc.inTenant(ctx, tenantA, func(tx *sql.Tx) error {
 			locked, err := lockAttempt(ctx, tx, approverB, a.ID)
 			if err != nil {
 				return err
 			}
-			_, err = f.svc.verifyOwnerAssertion(ctx, tx, approverB, locked, assertion)
+			_, err = f.svc.verifyOwnerAssertion(ctx, tx, approverB, challenge, locked.approvalExpiresAt, assertion)
 			return err
 		})
 	}
@@ -282,7 +296,9 @@ func TestPostgresProvisionPlanEnrolsAHumansPasskey(t *testing.T) {
 		AND credential_id = $1 AND enrolled_by = 'plan' AND enrolled_attempt_id IS NOT NULL`, k.ID); n != 1 {
 		t.Fatal("the plan's passkey was not enrolled")
 	}
-	// The enrolled reviewer approves a later widening with its own passkey.
+	// The enrolled reviewer approves a later widening with its own passkey. No
+	// passkey approved the plan above, so the operator confirms the reviewer's.
+	f.confirmPasskey(tenantA, k)
 	next := f.plan(effectargs.AuthorityProvision, f.provisioning(tenantA).Digest, "v2", func(d map[string]any) {
 		withApprover(credential)(d)
 		limits(90, 70)(d)

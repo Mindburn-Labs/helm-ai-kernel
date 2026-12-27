@@ -2,16 +2,15 @@ package shellscan
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"slices"
 	"strings"
 )
 
-// matchDestructive structurally matches the destructive-command class that
+// matchDelete structurally matches the destructive-command class that
 // the legacy needle list approximated, closing flag-order, wrapper and
 // chaining evasions.
-func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, depth int) {
+func (c *collector) matchDelete(cmd Command, args []wordTok, via string, depth int) {
 	switch {
 	case cmd.Name == "rm":
 		if c.recordRemoveWriteTargets(cmd.Name, args) {
@@ -44,7 +43,9 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 					force = true
 				case tok.text != "--help" && tok.text != "--version" && tok.text != "--verbose" && tok.text != "--preserve-root" && tok.text != "--no-preserve-root":
 					c.decide("rm with an unrecognized long option " + tok.text + " (fail-closed)")
-					return
+					if c.script == nil {
+						return
+					}
 				}
 				continue
 			}
@@ -57,8 +58,15 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 				}
 			}
 		}
+		// Inside a script, a removal that names many files at once is a delete.
+		if c.script != nil && slices.ContainsFunc(args[1:], func(tok wordTok) bool { return tok.glob || tok.several }) {
+			if c.fromStrings {
+				c.destroy("rm of many files")
+			}
+			c.note("rm of many files")
+		}
 		if recursive {
-			c.decide("recursive rm delete" + forceSuffix(force))
+			c.destroy("recursive rm delete" + forceSuffix(force))
 			return
 		}
 		if dynamicArg {
@@ -66,8 +74,7 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 			return
 		}
 	case strings.HasPrefix(cmd.Name, "mkfs"):
-		c.recordDestructiveEffect()
-		c.decide("filesystem format command " + cmd.Name)
+		c.destroy("filesystem format command " + cmd.Name)
 	case cmd.Name == "dd":
 		for _, tok := range args[1:] {
 			if tok.dynamic {
@@ -75,19 +82,17 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 				return
 			}
 			if strings.HasPrefix(strings.ToLower(tok.text), "if=") {
-				c.recordDestructiveEffect()
-				c.decide("dd raw device/image read operand")
+				c.destroy("dd raw device/image read operand")
 				return
 			}
 		}
 	case cmd.Name == "git":
 		c.matchGit(args, depth)
 	case cmd.Name == "dropdb":
-		c.recordDestructiveEffect()
-		c.decide("dropdb destroys a database")
+		c.destroy("dropdb destroys a database")
 	case cmd.Name == "psql" || cmd.Name == "mysql":
 		c.matchDatabaseClient(cmd.Name, args)
-	case cmd.Name == "terraform":
+	case cmd.Name == "terraform" || cmd.Name == "tofu":
 		c.matchTerraform(args)
 	case cmd.Name == "aws":
 		c.matchAWS(args)
@@ -98,8 +103,7 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 			return
 		}
 		if found && sub == "delete" {
-			c.recordDestructiveEffect()
-			c.decide("kubectl delete")
+			c.destroy("kubectl delete")
 		}
 	case cmd.Name == "docker" || cmd.Name == "podman":
 		c.matchDocker(cmd.Name, args)
@@ -112,26 +116,47 @@ func (c *collector) matchDestructive(cmd Command, args []wordTok, via string, de
 	case cmd.Name == "find":
 		c.matchFind(args, via, depth)
 	case cmd.Name == "awk" || cmd.Name == "gawk" || cmd.Name == "mawk" || cmd.Name == "nawk":
-		c.matchAwk(args)
+		c.matchAwk(args, via, depth)
 	case cmd.Name == "ssh":
 		c.decide("ssh remote execution requires a decision")
 	case cmd.Name == "cp" || cmd.Name == "mv" || cmd.Name == "install":
+		if cmd.Name == "mv" {
+			c.recordTaken(args[1:], false)
+		}
 		c.recordCopyWrite(cmd.Name, args)
 	case cmd.Name == "rmdir" || cmd.Name == "unlink":
 		if c.recordRemoveWriteTargets(cmd.Name, args) {
 			c.recordDestructiveEffect()
 		}
+		if cmd.Name == "unlink" && slices.ContainsFunc(args[1:], func(tok wordTok) bool { return tok.several }) {
+			c.note("unlink of many files")
+		}
+	case c.script != nil && (cmd.Name == "cd" || cmd.Name == "pushd" || cmd.Name == "popd"):
+		c.changeScriptDirectory(cmd.Name, args[1:])
 	case cmd.Name == "cd" || cmd.Name == "pushd":
 		c.changeDirectory(args[1:])
 	case cmd.Name == "popd":
 		c.cwdUnknown = true
 	case cmd.Name == "tar":
 		c.matchTar(args, via, depth)
+	case cmd.Name == "rimraf" && len(args) > 1:
+		c.destroy("rimraf delete")
+	default:
+		_, changes := changesInPlace[cmd.Name]
+		if _, lock := locks[cmd.Name]; lock || changes {
+			c.recordTaken(args[1:], lock)
+		}
+		if tool, ok := deleteTools[cmd.Name]; ok {
+			c.matchDeleteTool(cmd.Name, tool, args[1:])
+		}
 	}
 }
 
-func (c *collector) matchAwk(args []wordTok) {
-	for _, tok := range args[1:] {
+func (c *collector) matchAwk(args []wordTok, via string, depth int) {
+	for i, tok := range args[1:] {
+		if (tok.text == "-f" || tok.text == "--file") && i+2 < len(args) {
+			c.judgeScript(args[i+2], "awk", nil, scriptNamed, via, depth)
+		}
 		if tok.dynamic {
 			c.decide("awk program cannot be resolved statically (fail-closed)")
 			return
@@ -216,7 +241,7 @@ func (c *collector) copyDestinationIsDirectory(destination wordTok) bool {
 		return true
 	}
 	if c.cwd != "" {
-		if info, err := os.Stat(c.normalizedPath(destination.text)); err == nil && info.IsDir() {
+		if info, err := c.work.stat(c.normalizedPath(destination.text)); err == nil && info.IsDir() {
 			return true
 		}
 	}
@@ -343,6 +368,9 @@ func (c *collector) matchGit(args []wordTok, depth int) {
 		c.decide("git -c configuration cannot be resolved statically (fail-closed)")
 		return
 	}
+	if sub == "rm" || sub == "mv" {
+		c.recordTaken(rest[subIndex+1:], false)
+	}
 	cleanForceDisabled := false
 	for _, config := range configs {
 		key, value, ok := strings.Cut(config.text, "=")
@@ -392,8 +420,7 @@ func (c *collector) matchGit(args []wordTok, depth int) {
 				continue
 			}
 			if tok.text == "--hard" {
-				c.recordDestructiveEffect()
-				c.decide("git reset --hard")
+				c.destroy("git reset --hard")
 				return
 			}
 		}
@@ -428,11 +455,12 @@ func (c *collector) matchGit(args []wordTok, depth int) {
 			}
 		}
 		if dirs && (force || cleanForceDisabled) {
-			c.recordDestructiveEffect()
-			c.decide("git clean with forced directory delete")
+			c.destroy("git clean with forced directory delete")
 		}
 	case "push":
 		c.matchGitPush(rest[subIndex+1:])
+	case "submodule", "bisect", "rebase":
+		c.judgeGitCommand(sub, rest[subIndex+1:], depth)
 	}
 }
 
@@ -445,23 +473,20 @@ func (c *collector) matchGitPush(args []wordTok) {
 			c.decide("git push with unresolvable arguments (fail-closed)")
 			return
 		}
-		if strings.HasPrefix(tok.text, "--force") || strings.HasPrefix("--force", tok.text) {
-			c.recordDestructiveEffect()
-			c.decide("git push force option requires a decision")
+		if strings.HasPrefix(tok.text, "--force") || tok.text != "" && strings.HasPrefix("--force", tok.text) {
+			c.destroy("git push force option requires a decision")
 			return
 		}
 		if strings.HasPrefix(tok.text, "-") && !strings.HasPrefix(tok.text, "--") {
 			for _, flag := range tok.text[1:] {
 				if flag == 'f' {
-					c.recordDestructiveEffect()
-					c.decide("git push force option requires a decision")
+					c.destroy("git push force option requires a decision")
 					return
 				}
 			}
 		}
 		if strings.HasPrefix(tok.text, "+") {
-			c.recordDestructiveEffect()
-			c.decide("git push forced refspec requires a decision")
+			c.destroy("git push forced refspec requires a decision")
 			return
 		}
 	}
@@ -485,13 +510,11 @@ func (c *collector) matchTerraform(args []wordTok) {
 	}
 	switch sub {
 	case "destroy":
-		c.recordDestructiveEffect()
-		c.decide("terraform destroy")
+		c.destroy("terraform destroy")
 	case "apply":
 		for _, tok := range rest {
 			if tok.text == "-destroy" || tok.text == "--destroy" || strings.HasPrefix(tok.text, "-destroy=") || strings.HasPrefix(tok.text, "--destroy=") {
-				c.recordDestructiveEffect()
-				c.decide("terraform apply -destroy")
+				c.destroy("terraform apply -destroy")
 				return
 			}
 		}
@@ -516,6 +539,10 @@ func (c *collector) matchAWS(args []wordTok) {
 	}
 	last := len(rest) - 1
 	asksHelp := last > 0 && rest[last].text == "help" && rest[last-1].text == operation
+	if service == "s3" && operation == "sync" && !asksHelp && !line.inert() && mayDeleteOnSync(rest) {
+		c.destroy("aws s3 sync --delete")
+		return
+	}
 	if !awsDeletes(service, operation) || asksHelp {
 		return
 	}
@@ -524,8 +551,18 @@ func (c *collector) matchAWS(args []wordTok) {
 	if line.inert() && !negated {
 		return
 	}
-	c.recordDestructiveEffect()
-	c.decide(fmt.Sprintf("aws %.64s %.64s", service, operation))
+	c.destroy(fmt.Sprintf("aws %.64s %.64s", service, operation))
+}
+
+// mayDeleteOnSync reports "--delete", or an unambiguous start of it, or an
+// unquoted computed word, which the shell may split into it.
+func mayDeleteOnSync(args []wordTok) bool {
+	return slices.ContainsFunc(args, func(tok wordTok) bool {
+		if tok.dynamic {
+			return !tok.single && (tok.known == 0 || strings.HasPrefix(tok.text, "--de"))
+		}
+		return len(tok.text) >= len("--de") && strings.HasPrefix("--delete", tok.text)
+	})
 }
 
 // awsDeletes reports an operation that deletes or terminates a resource. AWS
@@ -551,6 +588,15 @@ func (c *collector) matchDatabaseClient(name string, args []wordTok) {
 	foundQuery := false
 	for i := 1; i < len(args); i++ {
 		tok := args[i]
+		joined := ""
+		if c.script != nil {
+			if (tok.text == "-f" || tok.text == "--file") && i+1 < len(args) {
+				c.judgeQueryFile(name, args[i+1])
+			} else if file, ok := strings.CutPrefix(tok.text, "--file="); ok && !tok.dynamic {
+				c.judgeQueryFile(name, wordTok{text: file})
+			}
+			joined, _ = databaseStatement(name, args, i)
+		}
 		if tok.dynamic {
 			c.decide(name + " with an unresolvable argument (fail-closed)")
 			return
@@ -568,16 +614,23 @@ func (c *collector) matchDatabaseClient(name string, args []wordTok) {
 			query = strings.TrimPrefix(tok.text, "--command=")
 		case strings.HasPrefix(tok.text, "--execute="):
 			query = strings.TrimPrefix(tok.text, "--execute=")
+		default:
+			query = joined
 		}
 		if query == "" {
 			continue
 		}
 		foundQuery = true
+		if needle := legacyNeedleHit(query); needle == "drop table" || needle == "truncate table" {
+			c.destroy(name + " " + needle)
+		}
 		if sqlHasDropDatabase(query) {
-			c.recordDestructiveEffect()
-			c.decide(name + " DROP DATABASE")
+			c.destroy(name + " DROP DATABASE")
 			return
 		}
+	}
+	if c.script != nil && !foundQuery {
+		c.judgeQueryInput(name)
 	}
 	if !foundQuery && !databaseClientHelpOnly(args) {
 		c.decide(name + " input cannot be resolved statically (fail-closed)")
@@ -710,15 +763,13 @@ func (c *collector) matchDocker(name string, args []wordTok) {
 			continue
 		}
 		if tok.text == "--force" {
-			c.recordDestructiveEffect()
-			c.decide(name + " rm --force")
+			c.destroy(name + " rm --force")
 			return
 		}
 		if strings.HasPrefix(tok.text, "-") && !strings.HasPrefix(tok.text, "--") {
 			for _, r := range tok.text[1:] {
 				if r == 'f' {
-					c.recordDestructiveEffect()
-					c.decide(name + " rm -f")
+					c.destroy(name + " rm -f")
 					return
 				}
 			}
@@ -727,14 +778,20 @@ func (c *collector) matchDocker(name string, args []wordTok) {
 }
 
 func (c *collector) matchFind(args []wordTok, via string, depth int) {
+	skip := 0
 	for i, tok := range args[1:] {
+		if i < skip {
+			continue // a word of the command -exec runs
+		}
 		if tok.dynamic {
 			c.decide("find with a dynamic expression (fail-closed)")
-			return
+			if c.script == nil {
+				return
+			}
+			continue
 		}
 		if tok.text == "-delete" {
-			c.recordDestructiveEffect()
-			c.decide("find -delete")
+			c.destroy("find -delete")
 			return
 		}
 		if tok.text == "-exec" || tok.text == "-execdir" || tok.text == "-ok" || tok.text == "-okdir" {
@@ -749,9 +806,14 @@ func (c *collector) matchFind(args []wordTok, via string, depth int) {
 				}
 				if p.dynamic {
 					c.decide("find " + tok.text + " with a dynamic payload (fail-closed)")
-					return
+					if c.script == nil {
+						return
+					}
 				}
-				if p.text == "{}" {
+				if c.script != nil && strings.Contains(p.text, "{}") {
+					payload[j] = tokenOf(strings.ReplaceAll(p.markedText(), "{}", markUnknown+markSeveral))
+					payload[j].single = true
+				} else if p.text == "{}" {
 					payload[j].dynamic = true
 				}
 			}
@@ -762,9 +824,11 @@ func (c *collector) matchFind(args []wordTok, via string, depth int) {
 			c.classifyTokens(payload[:end], joinVia(via, "find "+tok.text), depth+1)
 			if c.decideFlag {
 				c.decide("find " + tok.text + " payload requires a decision")
-				return
+				if c.script == nil {
+					return
+				}
 			}
-			return
+			skip = i + 1 + end
 		}
 	}
 }

@@ -45,6 +45,11 @@ func validateProposal(in ProposeInput) (map[string]any, error) {
 	if n := len(in.IdempotencyKey); n < 1 || n > 255 || !utf8.ValidString(in.IdempotencyKey) {
 		return nil, bad("idempotency_key must be 1 to 255 bytes of UTF-8")
 	}
+	// The gateway makes these keys from the work. A caller who took one would keep
+	// that work from being done.
+	if !in.workEffect && strings.HasPrefix(in.IdempotencyKey, workKeyPrefix) {
+		return nil, bad("idempotency_key must not start with %q", workKeyPrefix)
+	}
 	if in.MandateID != "" {
 		if _, err := uuid.Parse(in.MandateID); err != nil || strings.ToLower(in.MandateID) != in.MandateID {
 			return nil, bad("mandate_id must be a lowercase UUID")
@@ -69,18 +74,8 @@ func validateProposal(in ProposeInput) (map[string]any, error) {
 	case len(in.CommitmentID) > maxWorkRefBytes || len(in.CaseID) > maxWorkRefBytes:
 		return nil, bad("commitment_id and case_id are at most %d bytes", maxWorkRefBytes)
 	}
-	units := map[string]struct{}{}
-	for _, q := range in.Quote {
-		if !unitPattern.MatchString(q.Unit) {
-			return nil, bad("quote unit %q is not a unit", q.Unit)
-		}
-		if _, dup := units[q.Unit]; dup {
-			return nil, bad("quote unit %q repeats", q.Unit)
-		}
-		units[q.Unit] = struct{}{}
-		if q.Amount < 0 {
-			return nil, bad("quote amount for %q is negative", q.Unit)
-		}
+	if err := validateQuote(in.Quote); err != nil {
+		return nil, err
 	}
 	distinct := map[string]struct{}{}
 	for _, d := range in.Distinct {
@@ -104,6 +99,28 @@ func validateProposal(in ProposeInput) (map[string]any, error) {
 		return nil, bad("effect.arguments: %v", err)
 	}
 	return args, nil
+}
+
+// validateQuote holds a quote to one non-negative amount per unit, whether the
+// caller sent it or the effect's adapter assessed it.
+func validateQuote(quote []Amount) error {
+	bad := func(format string, args ...any) error {
+		return refuse(CodeInvalidArgument, contracts.ReasonSchemaViolation, format, args...)
+	}
+	units := map[string]struct{}{}
+	for _, q := range quote {
+		if !unitPattern.MatchString(q.Unit) {
+			return bad("quote unit %q is not a unit", q.Unit)
+		}
+		if _, dup := units[q.Unit]; dup {
+			return bad("quote unit %q repeats", q.Unit)
+		}
+		units[q.Unit] = struct{}{}
+		if q.Amount < 0 {
+			return bad("quote amount for %q is negative", q.Unit)
+		}
+	}
+	return nil
 }
 
 // validateArguments checks an effect's arguments against its closed schema and

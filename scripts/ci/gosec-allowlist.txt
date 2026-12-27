@@ -9,7 +9,6 @@
 # out as nondeterministic, GOOS=linux GOARCH=amd64 CGO_ENABLED=0) in core
 G101 core/cmd/helm-ai-kernel/approval_consumption_runtime.go 10379fc1258d
 G101 core/cmd/helm-ai-kernel/approval_consumption_runtime.go d672f960cb24
-G101 core/cmd/helm-ai-kernel/credential_keys_cmd.go 588fb1c7b360
 G101 core/cmd/helm-ai-kernel/desktop_ready_route.go a379d1cfaa97
 G101 core/cmd/helm-ai-kernel/listener_auth.go 57edfc0c71f9
 G101 core/cmd/helm-ai-kernel/mcp_effects.go 52a6e442d02c

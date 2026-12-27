@@ -1437,3 +1437,43 @@ func TestPathGuardChecksAttachedLongOptionValues(t *testing.T) {
 		}
 	}
 }
+
+// What the guard remembers of the paths it resolved changes no answer: each
+// path resolves as it does for a guard that has looked at nothing.
+func TestPathGuardResolvesTheSameWithWhatItRemembers(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "a", "b"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for link, target := range map[string]string{"l": "a/b", "a/up": "..", "gone": "nowhere"} {
+		if err := os.Symlink(filepath.FromSlash(target), filepath.Join(root, filepath.FromSlash(link))); err != nil {
+			t.Skip(err)
+		}
+	}
+	names := []string{"a", "b", "l", "up", "gone", "x", ".."}
+	paths := []string{root}
+	for from, depth := 0, 0; depth < 4; depth++ {
+		for end := len(paths); from < end; from++ {
+			for _, name := range names {
+				paths = append(paths, paths[from]+string(filepath.Separator)+name)
+			}
+		}
+	}
+	remembering := &PathGuard{}
+	for _, order := range []func(int) int{func(i int) int { return i }, func(i int) int { return len(paths) - 1 - i }} {
+		for i := range paths {
+			file := paths[order(i)]
+			if got, want := remembering.resolve(file), (&PathGuard{}).resolve(file); got != want {
+				t.Fatalf("resolve(%q) = %q, want %q", strings.TrimPrefix(file, root), got, want)
+			}
+		}
+		remembering = &PathGuard{}
+	}
+	remembering.resolve(paths[0] + "/x/y")
+	if at, ok := remembering.belowAbsent(paths[0] + "/x/y/z"); !ok || at != filepath.ToSlash(paths[0])+"/x/y/z" {
+		t.Fatalf("a path below an absent one is looked up again: %q, %t", at, ok)
+	}
+}

@@ -1,0 +1,46 @@
+[
+    {
+        "alg": -7,
+        "rp_id": "app.helm.example",
+        "genesis": true,
+        "signature": "MEQCIGg7Pzxgd3zJa80/K8UjWI369O6+cA9zetYJNYGjklKXAiBRfA42HYhnbjDgjQAc9HQzyk24vXhYDQcNt7x/aVlrKQ==",
+        "signed_by": "wY33caaAfXqXLd5TlvWecw==",
+        "principal_id": "usr_owner",
+        "credential_id": "wY33caaAfXqXLd5TlvWecw==",
+        "public_key_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvZeTUIvIQ7Vsp0wz2IUVBfhOc4wjQ2rbxub1sN5A48y5Ny0Qg18zcQKsL4eR5SZHpkrztFPDWDlISxOnphmG/Q==",
+        "client_data_json": "eyJjaGFsbGVuZ2UiOiIyX3k1RlZySC1RRmNrYlFOOWE5ZlBfRng5dk01SmJIUmFyUF9HbThnUXVJIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL2FwcC5oZWxtLmV4YW1wbGUiLCJ0eXBlIjoid2ViYXV0aG4uZ2V0In0=",
+        "device_data": "Co4LjooLwjYu+aWbIRYOF4Anze7ydvPWjrTAybS6q2AFAAAAAQ=="
+    },
+    {
+        "alg": -8,
+        "quote": "[]",
+        "rp_id": "app.helm.example",
+        "content": "{\"base_plan_digest\":\"\",\"effect_types\":[{\"effect_type\":\"github.repository.get\",\"risk_class\":\"low\"}],\"mandates\":[{\"holder\":\"org:admin-wire\",\"node\":\"org:admin-wire\",\"parent\":null,\"terms\":{\"effect_types\":[\"github.repository.get\"],\"targets\":null}},{\"holder\":\"team:admin-wire\",\"node\":\"team:admin-wire\",\"parent\":\"org:admin-wire\",\"terms\":{\"effect_types\":[\"github.repository.get\"],\"targets\":[\"github.com/Mindburn-Labs/example\"]}}],\"org_ref\":\"org:admin-wire\",\"principals\":[{\"id\":\"org:admin-wire\",\"kind\":\"service\"},{\"id\":\"team:admin-wire\",\"kind\":\"service\"},{\"credentials\":[{\"alg\":-8,\"credential_id\":\"hw0rwo-MfZLFmh5dCtFB7A\",\"public_key_spki\":\"MCowBQYDK2VwAyEAM5veCpUQ6Dh9iC5ZPYUHWw0jjgFWp6SL4a4zo1-loLI\",\"rp_id\":\"app.helm.example\"}],\"external_subject\":{\"id\":\"usr_second\",\"system\":\"helm-control-plane\"},\"id\":\"usr_second\",\"kind\":\"human\"}],\"schema\":\"helm.authority.provision.v1\",\"stage\":\"constrained-live\",\"valid_from\":\"2026-12-24T06:57:20Z\",\"valid_until\":\"2026-12-25T06:58:20Z\",\"version_ref\":\"v1\"}",
+        "genesis": false,
+        "signature": "MEQCID9uLoF/f/Ak+1aje5o7EyLeXoURmCSgW9HT3SvnRaGsAiAEUrIKfBN2+YMjBtYbiAULzCGwDcHm+Y2yHZBh76/VkQ==",
+        "signed_by": "wY33caaAfXqXLd5TlvWecw==",
+        "attempt_id": "01a2a6d7-f33e-7e9a-a0ce-6a947be750b6",
+        "principal_id": "usr_second",
+        "credential_id": "hw0rwo+MfZLFmh5dCtFB7A==",
+        "public_key_spki": "MCowBQYDK2VwAyEAM5veCpUQ6Dh9iC5ZPYUHWw0jjgFWp6SL4a4zo1+loLI=",
+        "client_data_json": "eyJjaGFsbGVuZ2UiOiJwXy12LWwwWm1abUxObXQ3azZqNm8yYkVGSklSZHNISEZaNlRreDVGN0JvIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL2FwcC5oZWxtLmV4YW1wbGUiLCJ0eXBlIjoid2ViYXV0aG4uZ2V0In0=",
+        "device_data": "Co4LjooLwjYu+aWbIRYOF4Anze7ydvPWjrTAybS6q2AFAAAAAg==",
+        "approval_expires_at": "2026-12-25T06:58:20+00:00"
+    },
+    {
+        "alg": -7,
+        "quote": "[]",
+        "rp_id": "app.helm.example",
+        "content": "{\"base_plan_digest\":\"9f7f81eb2ab67ce180f4b0289b74b1b7ace2ff495ff98c9ab79353d9efb735e1\",\"effect_types\":[{\"effect_type\":\"github.repository.get\",\"risk_class\":\"low\"}],\"mandates\":[{\"holder\":\"org:admin-wire\",\"node\":\"org:admin-wire\",\"parent\":null,\"terms\":{\"effect_types\":[\"github.repository.get\"],\"targets\":null}},{\"holder\":\"team:admin-wire\",\"node\":\"team:admin-wire\",\"parent\":\"org:admin-wire\",\"terms\":{\"effect_types\":[\"github.repository.get\"],\"targets\":[\"github.com/Mindburn-Labs/example\"]}}],\"org_ref\":\"org:admin-wire\",\"principals\":[{\"id\":\"org:admin-wire\",\"kind\":\"service\"},{\"id\":\"team:admin-wire\",\"kind\":\"service\"},{\"credentials\":[{\"alg\":-7,\"credential_id\":\"YhgUyQfUQEJhsPVI1uwZlA\",\"public_key_spki\":\"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE_8yxAp8ITHhijs9UXzWI0BnSNJcEVXlxFWoYNgaozA-JBWOy-eDttr7LB86L1yB3O9mDxLQ2T_aFRIAfImgQQw\",\"rp_id\":\"app.helm.example\"}],\"external_subject\":{\"id\":\"usr_third\",\"system\":\"helm-control-plane\"},\"id\":\"usr_third\",\"kind\":\"human\"}],\"schema\":\"helm.authority.provision.v1\",\"stage\":\"constrained-live\",\"valid_from\":\"2026-12-24T06:57:20Z\",\"valid_until\":\"2026-12-25T06:58:20Z\",\"version_ref\":\"v2\"}",
+        "genesis": false,
+        "signature": "gRjzMqaljuO2+kSgwXlgG5arrN3nDXZo0ss5lnZKPGyR9bXzgN7Ipk0WyQm8x8l6nWmE1Z2PKScrN0BT/69vDg==",
+        "signed_by": "hw0rwo+MfZLFmh5dCtFB7A==",
+        "attempt_id": "01a2a6d7-f381-724d-816c-26825b4da0df",
+        "principal_id": "usr_third",
+        "credential_id": "YhgUyQfUQEJhsPVI1uwZlA==",
+        "public_key_spki": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE/8yxAp8ITHhijs9UXzWI0BnSNJcEVXlxFWoYNgaozA+JBWOy+eDttr7LB86L1yB3O9mDxLQ2T/aFRIAfImgQQw==",
+        "client_data_json": "eyJjaGFsbGVuZ2UiOiJyak5hNmxMUi1kNV9VS1ltWWswenhoTGpUZ2Raa18tOWJzZEFBanBnRW9BIiwiY3Jvc3NPcmlnaW4iOmZhbHNlLCJvcmlnaW4iOiJodHRwczovL2FwcC5oZWxtLmV4YW1wbGUiLCJ0eXBlIjoid2ViYXV0aG4uZ2V0In0=",
+        "device_data": "Co4LjooLwjYu+aWbIRYOF4Anze7ydvPWjrTAybS6q2AFAAAAAQ==",
+        "approval_expires_at": "2026-12-25T06:58:20+00:00"
+    }
+]

@@ -67,7 +67,13 @@ func ValidOrgRef(ref string) bool { return orgRefPattern.MatchString(ref) }
 // human's approval with step-up: every one but helm.authority.narrow.v1, which
 // only narrows and is admitted without approval.
 func WidensAuthority(effectType string) bool {
-	return strings.HasPrefix(effectType, "helm.authority.") && effectType != AuthorityNarrow && effectType != AuthorityWorkReassignmentRevoke
+	return strings.HasPrefix(effectType, "helm.authority.") && !OnlyNarrows(effectType)
+}
+
+// OnlyNarrows reports whether effectType takes authority away and gives none: it
+// needs no approval, and a stop of the whole tenant does not hold it back.
+func OnlyNarrows(effectType string) bool {
+	return effectType == AuthorityNarrow || effectType == AuthorityWorkReassignmentRevoke
 }
 
 // Plan is a parsed authority plan. Every field is validated against the

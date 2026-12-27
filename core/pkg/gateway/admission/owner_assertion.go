@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 )
@@ -46,10 +47,11 @@ const (
 	flagUserVerified = 0x04
 )
 
-// The domain tags of the two challenges an owner's passkey signs.
+// The domain tags of the three challenges an owner's passkey signs.
 const (
 	ownerAssertionTag = "helm.gateway.v1.owner-assertion.v1"
 	genesisTag        = "helm.gateway.v1.genesis.v1"
+	connectLinkTag    = "helm.gateway.v1.connect-link.v1"
 )
 
 // OwnerChallengeV1 is the challenge an approver's passkey signs to approve an
@@ -82,6 +84,35 @@ func GenesisChallengeV1(tenantID, principalID string, credentialID []byte) []byt
 	return sum[:]
 }
 
+// ConnectTerms are what a person's passkey signs to connect an account: where
+// it goes, who connects it, at which provider, in which browser, and until when
+// the signature is good.
+type ConnectTerms struct {
+	TenantID, WorkspaceID, PrincipalID string
+	Provider, ReturnURL                string
+	BrowserBinding                     []byte
+	ExpiresAt                          time.Time
+}
+
+// ConnectChallengeV1 is the challenge a person's passkey signs for one connect
+// link: SHA-256 over the domain tag "helm.gateway.v1.connect-link.v1" and the
+// terms in the order of ConnectTerms, framed as OwnerChallengeV1 frames its
+// inputs. The time is its RFC 3339 UTC text in whole seconds, as in the approval
+// digest.
+func ConnectChallengeV1(c ConnectTerms) []byte {
+	var m bytes.Buffer
+	field(&m, []byte(connectLinkTag))
+	field(&m, []byte(c.TenantID))
+	field(&m, []byte(c.WorkspaceID))
+	field(&m, []byte(c.PrincipalID))
+	field(&m, []byte(c.Provider))
+	field(&m, []byte(c.ReturnURL))
+	field(&m, c.BrowserBinding)
+	field(&m, []byte(c.ExpiresAt.UTC().Format(time.RFC3339)))
+	sum := sha256.Sum256(m.Bytes())
+	return sum[:]
+}
+
 // CheckAssertionShape refuses an assertion that cannot be one before anything
 // is read: an id, authenticator data and client data within their bounds, and
 // a signature.
@@ -99,76 +130,29 @@ func CheckAssertionShape(a OwnerAssertion) error {
 	return nil
 }
 
-// VerifyAssertion verifies a WebAuthn assertion by cred, whose stored
-// signature counter is signCount, over challenge, and returns the counter the
-// assertion carries. It is pure: the caller reads the credential and records
-// the counter in its own transaction. It checks, in order:
+// VerifyAssertion verifies a WebAuthn assertion that is presented now, by cred,
+// whose stored signature counter is signCount, over challenge, and returns the
+// counter the assertion carries. It is pure: the caller reads the credential and
+// records the counter in its own transaction. It checks what verifySigned
+// checks, and then what holds only at the moment of the act:
 //
-//   - the assertion is by this credential, and of a shape the gateway keeps;
-//   - authenticator data: rpIdHash is SHA-256 of the credential's rp_id, and
-//     the user-present and user-verified flags are set;
-//   - clientDataJSON: one JSON object with no duplicate key, whose "type" is
-//     "webauthn.get", whose "challenge" is the unpadded base64url of challenge,
-//     and whose "crossOrigin" is absent or false;
 //   - the signed origin exactly matches the operator allowlist, or
 //     https://<credential rp_id> when no origins are configured;
-//   - the signature over authenticatorData || SHA-256(clientDataJSON) by the
-//     credential's key: ASN.1 DER ECDSA P-256 with SHA-256 for ES256, Ed25519
-//     for EdDSA;
 //   - the counter never goes backwards: when either it or the stored one is
 //     not zero, it is greater than the stored one (WebAuthn §6.1.1).
 func VerifyAssertion(cred effectargs.Credential, signCount uint32, a OwnerAssertion, challenge []byte, origins ...string) (uint32, error) {
-	if err := CheckAssertionShape(a); err != nil {
-		return 0, err
-	}
 	if len(origins) == 0 {
 		origins = []string{"https://" + cred.RPID}
 	}
 	if err := CheckOwnerOrigins(origins); err != nil {
 		return 0, err
 	}
-	if !bytes.Equal(a.CredentialID, cred.ID) {
-		return 0, errors.New("the assertion is by another credential")
-	}
-	auth := a.AuthenticatorData
-	rpIDHash := sha256.Sum256([]byte(cred.RPID))
-	if !bytes.Equal(auth[:32], rpIDHash[:]) {
-		return 0, errors.New("the authenticator data is for another relying party than the credential's rp_id")
-	}
-	if auth[32]&flagUserPresent == 0 || auth[32]&flagUserVerified == 0 {
-		return 0, errors.New("the authenticator did not verify a present user (UP and UV must both be set)")
-	}
-	counter := binary.BigEndian.Uint32(auth[33:37])
-	if err := checkClientData(a.ClientDataJSON, challenge, origins); err != nil {
+	origin, counter, err := verifySigned(cred, a, challenge)
+	if err != nil {
 		return 0, err
 	}
-	digest := sha256.Sum256(a.ClientDataJSON)
-	signed := make([]byte, 0, len(auth)+len(digest))
-	signed = append(append(signed, auth...), digest[:]...)
-	key, err := x509.ParsePKIXPublicKey(cred.PublicKeySPKI)
-	if err != nil {
-		return 0, errors.New("the credential's public key does not parse")
-	}
-	switch cred.Alg {
-	case effectargs.AlgES256:
-		pub, ok := key.(*ecdsa.PublicKey)
-		if !ok {
-			return 0, errors.New("the credential's key is not an ECDSA key")
-		}
-		hash := sha256.Sum256(signed)
-		if !ecdsa.VerifyASN1(pub, hash[:], a.Signature) {
-			return 0, errors.New("the signature does not verify with the credential's key")
-		}
-	case effectargs.AlgEdDSA:
-		pub, ok := key.(ed25519.PublicKey)
-		if !ok {
-			return 0, errors.New("the credential's key is not an Ed25519 key")
-		}
-		if !ed25519.Verify(pub, signed, a.Signature) {
-			return 0, errors.New("the signature does not verify with the credential's key")
-		}
-	default:
-		return 0, fmt.Errorf("the credential's algorithm %d is not ES256 or EdDSA", cred.Alg)
+	if !slices.Contains(origins, origin) {
+		return 0, errors.New("clientDataJSON's origin is not an expected owner origin")
 	}
 	if (counter != 0 || signCount != 0) && counter <= signCount {
 		return 0, fmt.Errorf("the signature counter %d is not above the stored %d: a replayed assertion or a cloned authenticator", counter, signCount)
@@ -176,15 +160,80 @@ func VerifyAssertion(cred effectargs.Credential, signCount uint32, a OwnerAssert
 	return counter, nil
 }
 
+// verifySigned verifies what stays true of an assertion however long it is kept:
+// that the person behind cred was there and signed challenge. It returns the
+// origin the client data names (empty when it names none) and the counter, which
+// it does not judge: the operator's origins and the stored counter have moved on
+// since a kept assertion was made. It checks, in order:
+//
+//   - the assertion is by this credential, and of a shape the gateway keeps;
+//   - authenticator data: rpIdHash is SHA-256 of the credential's rp_id, and
+//     the user-present and user-verified flags are set;
+//   - clientDataJSON: one JSON object with no duplicate key, whose "type" is
+//     "webauthn.get", whose "challenge" is the unpadded base64url of challenge,
+//     and whose "crossOrigin" is absent or false;
+//   - the signature over authenticatorData || SHA-256(clientDataJSON) by the
+//     credential's key: ASN.1 DER ECDSA P-256 with SHA-256 for ES256, Ed25519
+//     for EdDSA.
+func verifySigned(cred effectargs.Credential, a OwnerAssertion, challenge []byte) (origin string, counter uint32, err error) {
+	if err := CheckAssertionShape(a); err != nil {
+		return "", 0, err
+	}
+	if !bytes.Equal(a.CredentialID, cred.ID) {
+		return "", 0, errors.New("the assertion is by another credential")
+	}
+	auth := a.AuthenticatorData
+	rpIDHash := sha256.Sum256([]byte(cred.RPID))
+	if !bytes.Equal(auth[:32], rpIDHash[:]) {
+		return "", 0, errors.New("the authenticator data is for another relying party than the credential's rp_id")
+	}
+	if auth[32]&flagUserPresent == 0 || auth[32]&flagUserVerified == 0 {
+		return "", 0, errors.New("the authenticator did not verify a present user (UP and UV must both be set)")
+	}
+	if origin, err = checkClientData(a.ClientDataJSON, challenge); err != nil {
+		return "", 0, err
+	}
+	digest := sha256.Sum256(a.ClientDataJSON)
+	signed := make([]byte, 0, len(auth)+len(digest))
+	signed = append(append(signed, auth...), digest[:]...)
+	key, err := x509.ParsePKIXPublicKey(cred.PublicKeySPKI)
+	if err != nil {
+		return "", 0, errors.New("the credential's public key does not parse")
+	}
+	switch cred.Alg {
+	case effectargs.AlgES256:
+		pub, ok := key.(*ecdsa.PublicKey)
+		if !ok {
+			return "", 0, errors.New("the credential's key is not an ECDSA key")
+		}
+		hash := sha256.Sum256(signed)
+		if !ecdsa.VerifyASN1(pub, hash[:], a.Signature) {
+			return "", 0, errors.New("the signature does not verify with the credential's key")
+		}
+	case effectargs.AlgEdDSA:
+		pub, ok := key.(ed25519.PublicKey)
+		if !ok {
+			return "", 0, errors.New("the credential's key is not an Ed25519 key")
+		}
+		if !ed25519.Verify(pub, signed, a.Signature) {
+			return "", 0, errors.New("the signature does not verify with the credential's key")
+		}
+	default:
+		return "", 0, fmt.Errorf("the credential's algorithm %d is not ES256 or EdDSA", cred.Alg)
+	}
+	return origin, binary.BigEndian.Uint32(auth[33:37]), nil
+}
+
 // checkClientData reads clientDataJSON by exact key: encoding/json folds case,
-// so a "Type" or "CHALLENGE" member must not stand in for the real one.
-func checkClientData(raw, challenge []byte, origins []string) error {
+// so a "Type" or "CHALLENGE" member must not stand in for the real one. It
+// returns the origin, empty when there is none.
+func checkClientData(raw, challenge []byte) (origin string, err error) {
 	if err := effectargs.CheckNoDuplicateKeys(raw); err != nil {
-		return errors.New("clientDataJSON is not one JSON object without duplicate keys")
+		return "", errors.New("clientDataJSON is not one JSON object without duplicate keys")
 	}
 	var members map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &members); err != nil || members == nil {
-		return errors.New("clientDataJSON is not a JSON object")
+		return "", errors.New("clientDataJSON is not a JSON object")
 	}
 	text := func(key string) (string, bool) {
 		v, ok := members[key]
@@ -195,23 +244,21 @@ func checkClientData(raw, challenge []byte, origins []string) error {
 		return s, true
 	}
 	if typ, ok := text("type"); !ok || typ != "webauthn.get" {
-		return errors.New(`clientDataJSON's type is not "webauthn.get"`)
-	}
-	if origin, ok := text("origin"); !ok || !slices.Contains(origins, origin) {
-		return errors.New("clientDataJSON's origin is not an expected owner origin")
+		return "", errors.New(`clientDataJSON's type is not "webauthn.get"`)
 	}
 	encoded, ok := text("challenge")
 	if !ok {
-		return errors.New("clientDataJSON carries no challenge")
+		return "", errors.New("clientDataJSON carries no challenge")
 	}
 	got, err := base64.RawURLEncoding.Strict().DecodeString(encoded)
 	if err != nil || !bytes.Equal(got, challenge) {
-		return errors.New("clientDataJSON's challenge is not the gateway's challenge for this act")
+		return "", errors.New("clientDataJSON's challenge is not the gateway's challenge for this act")
 	}
 	if v, ok := members["crossOrigin"]; ok && string(bytes.TrimSpace(v)) != "false" {
-		return errors.New("the assertion was made in a cross-origin frame")
+		return "", errors.New("the assertion was made in a cross-origin frame")
 	}
-	return nil
+	origin, _ = text("origin")
+	return origin, nil
 }
 
 // signedPayloadDigest names an assertion for replay: SHA-256 of what the

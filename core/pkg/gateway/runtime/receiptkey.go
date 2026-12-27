@@ -38,9 +38,9 @@ const (
 	// new seed is never published under the old key's id. The chart's
 	// default key id uses it.
 	envReceiptKeyIDPrefix = "HELM_GATEWAY_RECEIPT_KEY_ID_PREFIX"
-	// maxReceiptKeyFile bounds the read: a seed is at most 64 hex characters
+	// maxSeedFile bounds the read: a seed is at most 64 hex characters
 	// and a line ending.
-	maxReceiptKeyFile = 1024
+	maxSeedFile = 1024
 	// receiptKeyringRPS and receiptKeyringBurst bound the public keyring
 	// route as the Kernel bounds its public route class (RouteRatePublic:
 	// 120 requests a second, bursts of 240).
@@ -59,25 +59,9 @@ func receiptSignerFromEnv(getenv func(string) string) (*crypto.Ed25519Signer, er
 		return nil, fmt.Errorf("%s and exactly one of %s or %s are required: every gateway decision is recorded with a signed receipt",
 			envReceiptSigningKeyFile, envReceiptKeyID, envReceiptKeyIDPrefix)
 	}
-	f, err := os.Open(path) // #nosec G304 -- operator-supplied Secret mount path
+	seed, err := readSeed(envReceiptSigningKeyFile, path)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", envReceiptSigningKeyFile, err)
-	}
-	defer func() { _ = f.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(f, maxReceiptKeyFile+1))
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", envReceiptSigningKeyFile, err)
-	}
-	if len(raw) > maxReceiptKeyFile {
-		return nil, fmt.Errorf("%s holds more than a 32-byte Ed25519 seed", envReceiptSigningKeyFile)
-	}
-	seed := decodeReceiptSeed(string(bytes.TrimSpace(raw)))
-	if seed == nil {
-		return nil, fmt.Errorf("%s must hold a 32-byte Ed25519 seed, hex or standard base64; a passphrase or a private key in another form is refused",
-			envReceiptSigningKeyFile)
-	}
-	if bytes.Equal(seed, make([]byte, ed25519.SeedSize)) {
-		return nil, fmt.Errorf("%s holds an all-zero seed, which is not a secret", envReceiptSigningKeyFile)
+		return nil, err
 	}
 	if prefix != "" {
 		public := ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey)
@@ -94,9 +78,33 @@ func receiptSignerFromEnv(getenv func(string) string) (*crypto.Ed25519Signer, er
 	return signer, nil
 }
 
-// decodeReceiptSeed returns the 32 bytes a hex or standard base64 seed
+// readSeed reads the Ed25519 seed the setting's file holds.
+func readSeed(setting, path string) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- operator-supplied Secret mount path
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", setting, err)
+	}
+	defer func() { _ = f.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(f, maxSeedFile+1))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", setting, err)
+	}
+	if len(raw) > maxSeedFile {
+		return nil, fmt.Errorf("%s holds more than a 32-byte Ed25519 seed", setting)
+	}
+	seed := decodeSeed(string(bytes.TrimSpace(raw)))
+	if seed == nil {
+		return nil, fmt.Errorf("%s must hold a 32-byte Ed25519 seed, hex or standard base64; a passphrase or a private key in another form is refused", setting)
+	}
+	if bytes.Equal(seed, make([]byte, ed25519.SeedSize)) {
+		return nil, fmt.Errorf("%s holds an all-zero seed, which is not a secret", setting)
+	}
+	return seed, nil
+}
+
+// decodeSeed returns the 32 bytes a hex or standard base64 seed
 // encodes, or nil for anything else.
-func decodeReceiptSeed(text string) []byte {
+func decodeSeed(text string) []byte {
 	if seed, err := hex.DecodeString(text); err == nil && len(seed) == ed25519.SeedSize {
 		return seed
 	}

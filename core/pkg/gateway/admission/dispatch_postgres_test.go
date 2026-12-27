@@ -8,6 +8,7 @@ package admission
 // signs nothing.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
@@ -29,11 +32,13 @@ import (
 // human.
 var workload = Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: actor}
 
-// scripted is an adapter whose answers the test sets. By default Dispatch
-// checks the permit digest and is SENT, and Observe is SUCCEEDED with the
-// effect type's typed result.
+// scripted is an adapter whose answers the test sets. By default Prepare
+// accepts, Dispatch checks the permit digest and is SENT, and Observe is
+// SUCCEEDED with the effect type's typed result.
 type scripted struct {
 	mu         sync.Mutex
+	prepare    func(adapters.Effect) error
+	assess     func(adapters.Effect) (adapters.Assessment, error)
 	dispatch   func(adapters.Effect) adapters.DispatchResult
 	observe    func(adapters.Effect) adapters.ObserveResult
 	dispatched atomic.Int32
@@ -49,8 +54,20 @@ func (s *scripted) Declarations() []adapters.Declaration {
 	return out
 }
 
-func (s *scripted) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, adapters.Refuse(contracts.ReasonSchemaViolation, "not used")
+func (s *scripted) Prepare(_ context.Context, _ adapters.TokenSource, effect adapters.Effect) (*adapters.Preparation, error) {
+	if s.prepare != nil {
+		if err := s.prepare(effect); err != nil {
+			return nil, err
+		}
+	}
+	return &adapters.Preparation{}, nil
+}
+
+func (s *scripted) Assess(effect adapters.Effect) (adapters.Assessment, error) {
+	if s.assess == nil {
+		return adapters.Assessment{}, nil
+	}
+	return s.assess(effect)
 }
 
 func (s *scripted) Dispatch(ctx context.Context, creds adapters.TokenSource, effect adapters.Effect, digest []byte) adapters.DispatchResult {
@@ -380,6 +397,42 @@ func TestPostgresLostResponseIsReconciledByObserve(t *testing.T) {
 	f.ledgerBalances()
 }
 
+// A call that certainly failed gives its amount back and is settled with a
+// receipt, while the distinct value it named keeps its place: it stays recorded
+// as seen, so a later call with it adds nothing.
+func TestPostgresAFailedCallKeepsItsDistinctValue(t *testing.T) {
+	f := newFixture(t)
+	f.notesLimit(1)
+	_, err := f.rows.CreateLimit(context.Background(), tenantA, authorityrows.LimitSpec{MandateID: &f.mandate.ID, Unit: "repos", Measure: "distinct", Window: "day", Value: 1, Span: 1})
+	must(t, err)
+	fake := &scripted{}
+	fake.set(func(adapters.Effect) adapters.DispatchResult {
+		return adapters.DispatchResult{Status: adapters.DispatchNotSent, Reason: contracts.ReasonPreconditionFailed, Detail: "head moved"}
+	}, nil)
+	svc := f.withAdapter(fake)
+	of := func(key string, repo byte) ProposeInput {
+		in := quotaNote(key)
+		in.Distinct = []DistinctValue{{Unit: "repos", Digest: bytes.Repeat([]byte{repo}, 32)}}
+		return in
+	}
+	a := f.propose(human, of("n1", 1))
+	wantState(t, "the first value", a, "ADMITTED", "")
+	failed, _, err := svc.Dispatch(context.Background(), workload, a.ID)
+	must(t, err)
+	wantOutcome(t, "NOT_SENT", failed, "OBSERVED", "FAILED", contracts.ReasonPreconditionFailed)
+	for _, x := range failed.Exposures {
+		if x.Kind != "released" || x.Amount != 0 {
+			t.Errorf("an exposure of the failed call = %+v", x)
+		}
+	}
+	if used, reserved := f.count(tenantA, `SELECT COALESCE(sum(used), 0)::int FROM authority_counters`),
+		f.count(tenantA, `SELECT COALESCE(sum(reserved), 0)::int FROM authority_counters`); used != 1 || reserved != 0 {
+		t.Fatalf("used %d and reserved %d, want only the seen value counted", used, reserved)
+	}
+	wantState(t, "a second value", f.propose(human, of("n2", 2)), "DENIED", contracts.ReasonBudgetExceeded)
+	wantState(t, "the same value again", f.propose(human, of("n3", 1)), "ADMITTED", "")
+}
+
 func TestPostgresNotSentIsObservedFailedAndReleased(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -442,12 +495,19 @@ func TestPostgresClaimRefusalsCancelAndRelease(t *testing.T) {
 	stop, err := f.rows.Stop(ctx, tenantA, authorityrows.StopSpec{Scope: authorityrows.Scope{Kind: authorityrows.ScopePrincipal, Key: "human-a"}, Reason: "incident", IssuedBy: "human-c"})
 	must(t, err)
 	refused("a stop after the approval", pr.ID, contracts.ReasonEmergencyStopFenced)
-	must(t, f.rows.Lift(ctx, tenantA, stop.ID, authorityrows.WideningApproval{RequesterID: "agent-a", ApproverID: "human-c"}))
+	must(t, f.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+		return tx.Lift(ctx, stop.Scope, []uuid.UUID{stop.ID}, authorityrows.WideningApproval{RequesterID: "agent-a", ApproverID: "human-c"})
+	}))
 
 	// Any change to a row the permit was issued under.
 	changed := f.propose(human, quotaNote("changed"))
 	must(t, f.rows.LowerLimit(ctx, tenantA, limit.ID, 9))
 	refused("a lowered limit", changed.ID, contracts.ReasonAuthorityChanged)
+	uncountedYet := f.propose(human, quotaNote("before-the-tenants-limit"))
+	must(t, f.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+		return tx.SetTenantLimit(ctx, authorityrows.LimitSpec{Unit: "acts", Measure: "count", Window: "none", Value: 1000, Span: 1})
+	}))
+	refused("a new limit of the tenant, which did not count the effect", uncountedYet.ID, contracts.ReasonAuthorityChanged)
 	revoked := f.propose(human, quotaNote("revoked"))
 	child, err := f.rows.Delegate(ctx, tenantA, f.mandate.ID, "human-a", "human-c", skeletonTerms(f.now))
 	must(t, err)
@@ -610,6 +670,35 @@ func TestPostgresAbsenceInsideTheFenceIsInconclusive(t *testing.T) {
 	observed, _, err := svc.Observe(ctx, workload, b.ID)
 	must(t, err)
 	wantOutcome(t, "absence after the fence", observed, "OBSERVED", "FAILED", contracts.ReasonReadbackMismatch)
+	f.ledgerBalances()
+}
+
+// A read that began inside the fence and ended after it found nothing while the
+// write could still land. It proves no more than one that ended in time.
+func TestPostgresASlowReadFromInsideTheFenceProvesNoAbsence(t *testing.T) {
+	f := newFixture(t)
+	f.notesLimit(5)
+	fake := &scripted{}
+	svc := f.withAdapter(fake)
+	var id string
+	fake.set(func(adapters.Effect) adapters.DispatchResult {
+		return adapters.DispatchResult{Status: adapters.DispatchIndefinite, Reason: contracts.ReasonProviderError}
+	}, func(e adapters.Effect) adapters.ObserveResult {
+		f.passFence(id)
+		return absent(e)
+	})
+	a := f.propose(human, quotaNote("slow read"))
+	id = a.ID
+	_, _, err := svc.Dispatch(t.Context(), workload, a.ID)
+	must(t, err)
+	slow, _, err := svc.Observe(t.Context(), workload, a.ID)
+	must(t, err)
+	if slow.State != "UNKNOWN" || slow.Exposures[0].Kind != "held" {
+		t.Fatalf("a read from inside the fence settled the attempt: %+v", slow)
+	}
+	late, _, err := svc.Observe(t.Context(), workload, a.ID)
+	must(t, err)
+	wantOutcome(t, "a read from after the fence", late, "RECONCILED", "FAILED", contracts.ReasonReadbackMismatch)
 	f.ledgerBalances()
 }
 

@@ -56,6 +56,43 @@ func workAttemptIsOwn(c Caller, a Attempt) bool {
 		a.RequesterPrincipalID == c.PrincipalID && a.RequesterActorID == c.ActorID && a.WorkspaceID == c.WorkspaceID
 }
 
+// refuseReplay is the answer to a caller that asks for a work's act, word for
+// word, which an attempt it may not have already holds; nil when it may have
+// it: the try that made it, or a successor whose signed grant names it.
+//
+// Another try (episode) of the same work, by the same principal under the same
+// organization version, hears that the act was asked for and how it stands, or
+// it would word the act anew and do it twice. It gets no attempt ID and no
+// result: those come only with the grant. Anybody else learns nothing.
+func refuseReplay(c Caller, a Attempt) error {
+	if workAttemptIsOwn(c, a) || continuationAllows(c, a) {
+		return nil
+	}
+	if c.Episode == nil || a.Episode == nil || c.Episode.WorkItemID == "" ||
+		a.Episode.EpisodeID == c.Episode.EpisodeID || a.Episode.WorkItemID != c.Episode.WorkItemID ||
+		a.Episode.OrganizationVersionID != c.Episode.OrganizationVersionID ||
+		a.RequesterPrincipalID != c.PrincipalID || a.WorkspaceID != c.WorkspaceID {
+		return errNotFound
+	}
+	stands := "its outcome is not known yet"
+	switch {
+	case a.Outcome == "SUCCEEDED":
+		stands = "it is done"
+	case a.Outcome == "FAILED":
+		stands = "it failed"
+	case a.State == "ESCALATED":
+		stands = "it waits for a person's decision"
+	case a.State == "REJECTED":
+		stands = "a person refused it"
+	case a.State == "EXPIRED":
+		stands = "nobody decided on it in time"
+	case a.State == "CANCELLED":
+		stands = "it was cancelled"
+	}
+	return refuse(CodeNotFound, contracts.ReasonIdempotencyConflict,
+		"an earlier try of this work already asked for this act, and %s; do not ask for it again, in these or other words", stands)
+}
+
 func continuationAllows(c Caller, a Attempt) bool {
 	if !validContinuationCaller(c) || c.Continuation == nil || a.Episode == nil ||
 		a.WorkspaceID != c.WorkspaceID || a.CaseID != c.Episode.WorkItemID ||
@@ -77,14 +114,15 @@ func continuationAllows(c Caller, a Attempt) bool {
 }
 
 // authorizeWorkReplay runs after the unique key collision, in the same tenant
-// transaction. Its refusal does not identify an unlisted predecessor attempt.
+// transaction. Its refusal does not identify an unlisted predecessor attempt:
+// it says at most that there is one, to the work's own next try (refuseReplay).
 func authorizeWorkReplay(ctx context.Context, tx *sql.Tx, caller Caller, in ProposeInput, attemptID string, argumentDigest []byte) error {
 	a, err := loadAttemptScoped(ctx, tx, caller, attemptID, caller.Episode.WorkItemID, workEffectDigest(caller, in))
 	if err != nil {
 		return err
 	}
-	if !workAttemptIsOwn(caller, a) && !continuationAllows(caller, a) {
-		return errNotFound
+	if err := refuseReplay(caller, a); err != nil {
+		return err
 	}
 	if a.IdempotencyKey != in.IdempotencyKey || a.EffectType != in.EffectType ||
 		workEffectTarget(a.EffectType, a.Target) != workEffectTarget(in.EffectType, in.Target) ||

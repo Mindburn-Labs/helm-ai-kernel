@@ -42,16 +42,16 @@ func unpricedCacheRoutes(t *testing.T) *Config {
 // write is priced at Anthropic's published premium, 1.25 times input for 5
 // minutes and 2 times for an hour, so the hold of a cache-writing request
 // covers a write of every byte, and the settled cost records it. OpenAI bills
-// no write premium, so its writes stay at the input price.
+// 1.25 times input for 30 minutes and 2.5 times for 12 hours.
 func TestCacheWritesAreHeldAtTheWritePrice(t *testing.T) {
 	cfg := unpricedCacheRoutes(t)
 	for _, test := range []struct {
 		route            string
 		write5m, write1h int64
 	}{
-		{"anthropic/claude-sonnet-5-5", 3_750_000, 6_000_000},
-		{"openrouter/anthropic/claude-sonnet-5-5", 3_750_000, 6_000_000},
-		{"openai/gpt-6-sol", 2_000_000, 2_000_000},
+		{"anthropic/claude-sonnet-5-5", 750_000, 1_200_000},
+		{"openrouter/anthropic/claude-sonnet-5-5", 750_000, 1_200_000},
+		{"openai/gpt-6-sol", 500_000, 1_000_000},
 	} {
 		var route *Route
 		for _, r := range cfg.Routes() {
@@ -59,7 +59,7 @@ func TestCacheWritesAreHeldAtTheWritePrice(t *testing.T) {
 				route = r
 			}
 		}
-		const tokens = 1_000_000
+		const tokens = 200_000 // below OpenAI's long-context mark
 		cost5m, err := route.Cost(Usage{CacheWrite5mTokens: tokens})
 		must(t, err)
 		cost1h, err := route.Cost(Usage{CacheWrite1hTokens: tokens})
@@ -67,7 +67,7 @@ func TestCacheWritesAreHeldAtTheWritePrice(t *testing.T) {
 		held, err := route.Quote(tokens, 0, true)
 		must(t, err)
 		if cost5m != test.write5m || cost1h != test.write1h || held < cost1h {
-			t.Errorf("%s: a million written tokens cost %d (5m) and %d (1h), held %d; want %d and %d, held at least the 1h cost",
+			t.Errorf("%s: 200,000 written tokens cost %d (5m) and %d (1h), held %d; want %d and %d, held at least the 1h cost",
 				test.route, cost5m, cost1h, held, test.write5m, test.write1h)
 		}
 	}

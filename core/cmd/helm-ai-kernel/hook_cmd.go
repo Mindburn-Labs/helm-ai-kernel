@@ -32,6 +32,20 @@ type hookOptions struct {
 	PolicyProfileSHA256 string
 	SigningSeedFile     string
 	JSON                bool
+	ExplicitAllow       bool
+}
+
+// hookAllowExitCode is the yes of `hook pre-tool --explicit-allow`. A program
+// that ends quietly gives exit code 0, so with the flag 0 means nothing. Every
+// refusal then ends with exit code 2 and its reason on stderr.
+const hookAllowExitCode = 90
+
+// allowed is the exit code that lets the call through.
+func (o hookOptions) allowed() int {
+	if o.ExplicitAllow {
+		return hookAllowExitCode
+	}
+	return 0
 }
 
 func init() {
@@ -50,6 +64,8 @@ func runHookCmd(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "pre-tool":
 		return runHookPreToolCmd(args[1:], hookStdin, stdout, stderr)
+	case "approve":
+		return runHookApproveCmd(args[1:], stdout, stderr)
 	case "help", "--help", "-h":
 		printHookUsage(stdout)
 		return 0
@@ -87,7 +103,7 @@ func runHookPreToolCmd(args []string, stdin io.Reader, stdout, stderr io.Writer)
 		return code
 	case <-time.After(hookDeadline):
 		receipts.refuse()
-		fmt.Fprintf(stderr, "HELM blocked this action: its hook did not answer within %s.\n", hookDeadline)
+		fmt.Fprintf(stderr, "HELM blocked this action: its hook did not answer within %s. The time ran out; nothing was found against the call. Run it again when the machine is less busy.\n", hookDeadline)
 		return 2
 	}
 }
@@ -101,6 +117,7 @@ func answerPreToolCall(args []string, stdin io.Reader, stdout, stderr io.Writer,
 	fs.StringVar(&opts.PolicyProfile, "policy-profile", "", "Policy profile JSON path")
 	fs.StringVar(&opts.PolicyProfileSHA256, "policy-profile-sha256", "", "Approved SHA-256 digest for the policy profile")
 	fs.StringVar(&opts.SigningSeedFile, "signing-seed-file", "", "Path to 0600 file containing a 32-byte Ed25519 seed as hex")
+	fs.BoolVar(&opts.ExplicitAllow, "explicit-allow", false, "Answer with the exit code alone: 90 allows, 2 refuses with the reason on stderr")
 	fs.BoolVar(&opts.JSON, "json", false, "Reserved for structured diagnostics")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -127,13 +144,15 @@ func answerPreToolCall(args []string, stdin io.Reader, stdout, stderr io.Writer,
 		fmt.Fprintf(stderr, "hook pre-tool: %v\n", err)
 		return 2
 	default:
+		payload.scripts = newHookScriptTrust(opts.DataDir, payload)
+		payload.ownServer = func() bool { return ownMCPServer(opts, payload) }
 		classifications = classifyBeforeDeadline(payload, workstationPathGuard(opts.DataDir, opts.SigningSeedFile, opts.PolicyProfile))
 	}
 	if len(classifications) == 0 {
 		// An unclassified call is successful progress, so it breaks any
 		// consecutive-denial run without changing the fail-closed policy path.
 		recordHookDoomLoopOutcome(opts, payload, hookClassification{}, false, stderr)
-		return 0
+		return opts.allowed()
 	}
 	return decideHookCall(opts, payload, classifications, receipts, stdout, stderr)
 }
@@ -170,10 +189,13 @@ func classifyBeforeDeadline(payload preToolPayload, guard *shellscan.PathGuard) 
 		return classifications
 	case <-timer.C:
 		guard.Stop()
-		return trustMaterialClassification(strings.TrimSpace(payload.ToolName), "classification deadline", fmt.Sprintf("a call the hook did not finish classifying within %s, taken as reaching HELM signing or trust material", hookClassificationDeadline), nil)
+		late := trustMaterialClassification(strings.TrimSpace(payload.ToolName), "classification deadline", fmt.Sprintf("a call the hook did not finish reading within %s, so it is refused unread", hookClassificationDeadline), nil)
+		late[0].OutOfTime = true
+		return late
 	}
 }
 
 func printHookUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: helm-ai-kernel hook pre-tool --client <claude-code|codex|hermes|deepseek> [--data-dir DIR] [--policy-profile PATH --policy-profile-sha256 SHA256] [--signing-seed-file PATH]")
+	fmt.Fprintln(w, "Usage: helm-ai-kernel hook pre-tool --client <claude-code|codex|hermes|deepseek> [--data-dir DIR] [--policy-profile PATH --policy-profile-sha256 SHA256] [--signing-seed-file PATH] [--explicit-allow]")
+	fmt.Fprintln(w, "       helm-ai-kernel hook approve --in DIR [--data-dir DIR] SHA256:PATH...   (the owner, in a terminal)")
 }

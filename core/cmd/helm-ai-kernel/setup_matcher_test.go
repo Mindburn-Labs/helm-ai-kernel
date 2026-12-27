@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -293,7 +294,7 @@ func (m matcherTestSetup) writeClaudeHookEntries(t *testing.T, matchers ...strin
 func TestSetupStatusReadsEveryHelmHookEntry(t *testing.T) {
 	m := newMatcherTestSetup(t, "claude-code")
 	writeSetupMCPTestConfig(t, "claude-code", m.summary.ClientConfigPath, m.summary.BinaryPath, m.opts.DataDir)
-	readers := "^(Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool)$"
+	readers := "^(PowerShell|Monitor|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool)$"
 	m.writeClaudeHookEntries(t, olderClaudeMatcher, readers)
 	_, out, summary := m.status(t, true)
 	if summary["hook_matcher_outdated"] == true {
@@ -310,7 +311,7 @@ func TestSetupStatusReadsEveryHelmHookEntry(t *testing.T) {
 	for _, tool := range missing {
 		names = append(names, tool.(string))
 	}
-	if summary["hook_matcher_outdated"] != true || strings.Join(names, ",") != "Grep,Glob,WebFetch,ReadMcpResourceTool,ListMcpResourcesTool" {
+	if summary["hook_matcher_outdated"] != true || strings.Join(names, ",") != "PowerShell,Monitor,Grep,Glob,WebFetch,ReadMcpResourceTool,ListMcpResourcesTool" {
 		t.Fatalf("missing tools = %v (outdated %v), want the tools neither entry routes:\n%s", names, summary["hook_matcher_outdated"], out)
 	}
 }
@@ -323,11 +324,11 @@ func TestSetupReadsAClaudeCodeMatcherAsClaudeCodeDoes(t *testing.T) {
 		matcher string
 		missing string
 	}{
-		{"Bash|Edit|Write|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool", "MultiEdit,NotebookEdit,mcp__.*"},
-		{"Edit", "Bash,Write,MultiEdit,NotebookEdit,Read,Grep,Glob,WebFetch,ReadMcpResourceTool,ListMcpResourcesTool,mcp__.*"},
-		{"Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool|mcp__github__create_issue", "mcp__.*"},
-		{"Bash|.*Edit|Write|Read|Grep|Glob|WebFetch|.*McpResource.*|mcp__.*", ""},
-		{"Edit|Write|Bash|Read|Gr.p|Glob|WebFetch|Mcp|mcp__", ""},
+		{"Bash|Edit|Write|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool", "PowerShell,Monitor,MultiEdit,NotebookEdit,mcp__.*"},
+		{"Edit", "Bash,PowerShell,Monitor,Write,MultiEdit,NotebookEdit,Read,Grep,Glob,WebFetch,ReadMcpResourceTool,ListMcpResourcesTool,mcp__.*"},
+		{"Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool|mcp__github__create_issue", "mcp__.*"},
+		{"Bash|PowerShell|Monitor|.*Edit|Write|Read|Grep|Glob|WebFetch|.*McpResource.*|mcp__.*", ""},
+		{"Edit|Write|Bash|PowerShell|Monitor|Read|Gr.p|Glob|WebFetch|Mcp|mcp__", ""},
 		{"*", ""},
 		{"", ""},
 		{setupHookMatcher("claude-code"), ""},
@@ -584,7 +585,7 @@ func TestSetupRepairsAClaudeCodeHookThatFailsOpen(t *testing.T) {
 			for _, hook := range hooks[:len(hooks)-1] {
 				hook := hook.(map[string]any)
 				command := hook["command"].(string)
-				if hook["onFailure"] != "block" || !strings.HasPrefix(command, shellQuote(m.summary.BinaryPath)) || strings.Contains(command, seed) != tc.wantSeed || strings.Contains(command, policy) != (tc.policy != "") {
+				if hook["onFailure"] != "block" || !strings.HasPrefix(bareHookCommand(command), shellQuote(m.summary.BinaryPath)) || strings.Contains(command, seed) != tc.wantSeed || strings.Contains(command, policy) != (tc.policy != "") {
 					t.Errorf("HELM hook after the repair: %v", hook)
 				}
 			}
@@ -731,6 +732,111 @@ func TestSetupSeesAndRemovesTheHookOfAMovedProgram(t *testing.T) {
 	}
 }
 
+// A hook that another install wrote, such as one a colleague committed, stays as
+// it is. Setup, status and doctor name it, and say when it cannot work here.
+func TestSetupNamesTheHookOfAnotherInstall(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "helm-ai-kernel")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	here, elsewhere := filepath.Join(t.TempDir(), ".helm-ai-kernel"), filepath.Join(bin, "colleague", ".helm-ai-kernel")
+	for dir, want := range map[string]int{filepath.Join(t.TempDir(), "data"): hookAllowExitCode, elsewhere: 2} {
+		call := strings.NewReader(`{"session_id":"s","tool_name":"Write","tool_input":{"file_path":"AGENTS.md","content":"x"}}`)
+		if code := runHookPreToolCmd([]string{"--client", "claude-code", "--data-dir", dir, "--explicit-allow"}, call, io.Discard, io.Discard); code != want {
+			t.Fatalf("a write that needs a receipt, with the data folder %s = exit %d, want %d", dir, code, want)
+		}
+	}
+	for _, tc := range []struct {
+		program, dataDir string
+		blocks           bool
+	}{
+		{"/Users/colleague/bin/helm-ai-kernel", here, true},
+		{bin, elsewhere, true},
+		{bin, here, false},
+	} {
+		m := newMatcherTestSetup(t, "claude-code")
+		claudeMCPClient(t, m.summary.ClientConfigPath)
+		foreign := shellQuote(tc.program) + " hook pre-tool --client claude-code --data-dir " + shellQuote(tc.dataDir)
+		m.writeClaudeHookEntry(t, setupHookMatcher("claude-code"), map[string]any{"type": "command", "command": foreign, "timeout": 30, "onFailure": "block"})
+		_, stderr := m.install(t)
+		if got, err := setupHookCommands(m.opts, m.hookPath); err != nil || !slices.Equal(got, []string{foreign, m.command}) {
+			t.Fatalf("hooks after setup = %q, %v, want the one of the colleague as it was and ours", got, err)
+		}
+		t.Chdir(m.opts.Workspace)
+		code, status, _ := m.status(t, false)
+		doctor := checkSetupLifecycle(false)
+		for name, text := range map[string]string{"setup": stderr, "status": status} {
+			if !strings.Contains(text, shellQuote(tc.program)) || !strings.Contains(text, "delete the hook entry") || strings.Contains(text, "is not on this machine") != tc.blocks {
+				t.Errorf("%s with the foreign hook %+v says\n%s", name, tc, text)
+			}
+		}
+		if tc.blocks && (code == 0 || doctor.Status != statusFail || !strings.Contains(doctor.Suggestion, shellQuote(tc.program))) {
+			t.Errorf("foreign hook %+v: status = exit %d, doctor = %+v", tc, code, doctor)
+		}
+	}
+}
+
+// Claude Code runs no hook where a settings file turns them off. Setup, status
+// and doctor name the file, and the nearest file that has a value counts.
+func TestSetupNamesTheFileThatTurnsHooksOff(t *testing.T) {
+	yes, no := true, false
+	for _, tc := range []struct {
+		user, project, local *bool
+		off                  string
+	}{
+		{nil, &yes, nil, "settings.json"},
+		{nil, nil, &yes, "settings.local.json"},
+		{&yes, nil, nil, "settings.json"},
+		{nil, &yes, &no, ""},
+		{&yes, &no, nil, ""},
+		{nil, nil, nil, ""},
+	} {
+		m := newMatcherTestSetup(t, "claude-code")
+		claudeMCPClient(t, m.summary.ClientConfigPath)
+		m.install(t)
+		before, _, _ := m.status(t, false)
+		for file, value := range map[string]*bool{
+			setupUserPath(".claude", "settings.json"):                         tc.user,
+			filepath.Join(m.opts.Workspace, ".claude", "settings.json"):       tc.project,
+			filepath.Join(m.opts.Workspace, ".claude", "settings.local.json"): tc.local,
+		} {
+			if value == nil {
+				continue
+			}
+			root, err := readJSONObject(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			root["disableAllHooks"] = *value
+			raw, err := json.Marshal(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Chdir(m.opts.Workspace)
+		code, status, _ := m.status(t, false)
+		doctor := checkSetupLifecycle(false)
+		_, stderr := m.install(t)
+		for name, text := range map[string]string{"setup": stderr, "status": status} {
+			if strings.Contains(text, "disableAllHooks") != (tc.off != "") || !strings.Contains(text, tc.off) {
+				t.Errorf("%s with %q off says\n%s", name, tc.off, text)
+			}
+		}
+		if tc.off == "" && code != before {
+			t.Errorf("no file turns hooks off: status = exit %d, want %d as before", code, before)
+		}
+		if tc.off != "" && (code == 0 || doctor.Status != statusFail || !strings.Contains(doctor.Suggestion, "disableAllHooks")) {
+			t.Errorf("%q off: status = exit %d, doctor = %+v", tc.off, code, doctor)
+		}
+	}
+}
+
 // runPrintedRepair runs the repair command that a status text gives the user.
 func runPrintedRepair(t *testing.T, text string) (int, string) {
 	t.Helper()
@@ -805,7 +911,7 @@ func TestSetupLeavesAServerWithTheUsersSettings(t *testing.T) {
 			if !reflect.DeepEqual(after, root) {
 				t.Errorf("repair changed the user's server:\n got %v\nwant %v", after, root)
 			}
-			if got := m.installedCommands(t); len(got) != 1 || !strings.HasPrefix(got[0], shellQuote(m.summary.BinaryPath)) {
+			if got := m.installedCommands(t); len(got) != 1 || !strings.HasPrefix(bareHookCommand(got[0]), shellQuote(m.summary.BinaryPath)) {
 				t.Errorf("hook after the repair: %q", got)
 			}
 		})

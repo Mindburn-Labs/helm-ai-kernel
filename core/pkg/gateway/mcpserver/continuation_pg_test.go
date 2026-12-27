@@ -125,9 +125,10 @@ func TestPostgresSignedContinuationReplaysOnlyCommittedAttempts(t *testing.T) {
 			}
 			plain := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), nil)
 			denied, failed := e.callTool(t, plain, "unproven", "github_repository_get", getArgs(repoA)).structured(t)
-			if !failed || denied["status"] != "not_found" {
-				t.Fatalf("unproven replay exposed old attempt: %v", denied)
+			if ownID, _ := denied["attempt_id"].(string); ownID == "" || ownID == id {
+				t.Fatalf("a new try without a grant did not make its own read: %v error=%t", denied, failed)
 			}
+			dispatches++
 			grant := continuationGrant(i, id, oldExpiry)
 			newToken := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), grant)
 			got, failed := e.callTool(t, newToken, "new-call", "github_repository_get", getArgs(repoA)).structured(t)
@@ -135,9 +136,10 @@ func TestPostgresSignedContinuationReplaysOnlyCommittedAttempts(t *testing.T) {
 				t.Fatalf("signed replay = %v, first = %v", got, first)
 			}
 			unlisted, failed := e.callTool(t, newToken, "unlisted", "github_repository_get", otherArgs).structured(t)
-			if !failed || unlisted["status"] != "not_found" {
-				t.Fatalf("unlisted predecessor was exposed: %v", unlisted)
+			if ownID, _ := unlisted["attempt_id"].(string); ownID == "" || ownID == other["attempt_id"] {
+				t.Fatalf("unlisted predecessor was exposed: %v error=%t", unlisted, failed)
 			}
+			dispatches++
 			wrongActor := continuationGrant(i, id, oldExpiry)
 			wrongActor["sources"].([]any)[0].(map[string]any)["actor_id"] = "spiffe://other"
 			wrongActorToken := i.token(t, "ep-new", "codex", i.now, i.now.Add(5*time.Minute), wrongActor)
@@ -145,6 +147,7 @@ func TestPostgresSignedContinuationReplaysOnlyCommittedAttempts(t *testing.T) {
 			if !failed || actorLeak["status"] != "not_found" {
 				t.Fatalf("wrong source actor reached an attempt: %v", actorLeak)
 			}
+			observes = e.adapter.observed.Load()
 			read, failed := e.callTool(t, newToken, "read", AttemptGetTool, map[string]any{"attempt_id": id}).structured(t)
 			if failed || read["attempt_id"] != id {
 				t.Fatalf("listed predecessor read = %v", read)
@@ -192,7 +195,7 @@ func TestPostgresSignedContinuationReplaysOnlyCommittedAttempts(t *testing.T) {
 				t.Fatalf("changed quote replay = %v, want a hidden predecessor", err)
 			}
 			if e.adapter.dispatched.Load() != dispatches || e.adapter.observed.Load() != observes ||
-				e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 2 {
+				e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 4 {
 				t.Fatal("replay created an attempt or reached the adapter")
 			}
 			// A fresh admission service over the same PostgreSQL state recovers
@@ -217,7 +220,7 @@ func TestPostgresSignedContinuationReplaysOnlyCommittedAttempts(t *testing.T) {
 			}
 			freshArgs := map[string]any{"target": repoA, "arguments": map[string]any{"schema": "helm.github.repository.get.v1", "branch": "fresh"}}
 			fresh, failed := e.callTool(t, newToken, "fresh-intent", "github_repository_get", freshArgs).structured(t)
-			if failed || fresh["attempt_id"] == id || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 3 {
+			if failed || fresh["attempt_id"] == id || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 5 {
 				t.Fatalf("a new successor intent did not create a new attempt: %v", fresh)
 			}
 			must(t, e.rows.InTenant(context.Background(), tenantA, func(tx *authorityrows.Tx) error {
@@ -271,8 +274,15 @@ func TestPostgresSignedContinuationKeepsTheOriginalEscalation(t *testing.T) {
 		e.count(tenantA, `SELECT count(*) FROM authority_permits`) != 1 {
 		t.Fatal("the original approval or hold was duplicated")
 	}
+	// The approved act is not sent yet. A try that has no grant for it waits; the
+	// successor whose grant names it gets a person's decision on another one.
+	plain := i.token(t, "ep-other", "codex", i.now, i.now.Add(5*time.Minute), nil)
+	blind, failed := e.callTool(t, plain, "unproven-intent", "github_branch_create_from_changes", branchCall(repoA, "helm/two")).structured(t)
+	if !failed || blind["status"] != "refused" || blind["attempt_id"] != nil || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 1 {
+		t.Fatalf("a try without a grant acted beside an act on its way: %v", blind)
+	}
 	newIntent, failed := e.callTool(t, newToken, "distinct-intent", "github_branch_create_from_changes", branchCall(repoA, "helm/two")).structured(t)
-	if failed || newIntent["attempt_id"] == id || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 2 {
-		t.Fatalf("a distinct successor intent did not enter new admission: %v", newIntent)
+	if failed || newIntent["status"] != "escalated" || newIntent["attempt_id"] == id || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 2 {
+		t.Fatalf("a distinct successor intent did not go to a person: %v", newIntent)
 	}
 }

@@ -40,11 +40,17 @@
 // mainnet operation, and script.testnet, is refused at admission.
 //
 // Dispatch and Observe act on GitHub through the GitHub App whose files the
-// chart mounts into the gateway Pod only (R8): HELM_GATEWAY_GITHUB_APP_ID_FILE,
-// HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE and
-// HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE, all or none, and optionally
-// HELM_GATEWAY_GITHUB_API_URL. Without them every GitHub dispatch is NOT_SENT
-// (PROVIDER_CREDENTIAL_REJECTED).
+// chart mounts into the gateway Pod only (R8): HELM_GATEWAY_GITHUB_APP_ID_FILE
+// and HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE, both or neither, and optionally
+// HELM_GATEWAY_GITHUB_API_URL. The installation is the one the workspace
+// connected for the repository's owner. Without the App every GitHub dispatch is
+// NOT_SENT (PROVIDER_CREDENTIAL_REJECTED).
+//
+// Owners connect accounts (docs/architecture/gateway-connections.md) when
+// HELM_GATEWAY_CONNECT_FILE names the providers, HELM_GATEWAY_KEY_FILE the
+// keystore that seals their tokens and --connect-listen the public listener
+// providers return the browser to. The keystore must exist; the gateway does
+// not start without it.
 // HELM_GATEWAY_ACTIVITY_SOURCES_FILE optionally supplies operator-bound
 // tenant/workspace/repository scopes for provider polling. An optional
 // HELM_GATEWAY_ACTIVITY_WEBHOOK_SECRET_FILE mounts signed push ingress on the
@@ -52,9 +58,15 @@
 //
 // HELM_GATEWAY_OWNER_ASSERTION_REQUIRED=true (default off) makes the owner's
 // passkey the only proof that satisfies the step-up of a helm.authority.*
-// widening, requires a new tenant's genesis to register its passkey owner, and
+// widening, requires a new tenant's genesis to register its passkey owner,
 // refuses every human EnsurePrincipals is asked for on a tenant that exists
-// (helm-tracker#334). Owner assertions that are present are verified either way.
+// (helm-tracker#334), and requires the passkey of the person who connects an
+// account. Owner assertions that are present are verified either way. The setting
+// is recorded in the database and holds for every gateway of it.
+//
+// HELM_GATEWAY_TENANT_LIFETIME_USD and HELM_GATEWAY_TENANT_MONTHLY_USD limit
+// what one whole tenant spends, in whole dollars, whatever its organizations'
+// own limits add up to.
 //
 // With HELM_GATEWAY_MODEL_ROUTES_FILE the gateway also serves the model
 // gateway (package modelgw) under /v1/ on its main listener, for the Control
@@ -97,6 +109,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/activitytrail"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/github"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/lift"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/provision"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/reassignment"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
@@ -105,6 +118,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/mcpserver"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/modelgw"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/server"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/pgdsn"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/servetls"
 )
@@ -121,11 +135,15 @@ const (
 	envExecutorMaxTTL   = "HELM_GATEWAY_EXECUTOR_MAX_TTL"
 	// Owner assertions (helm-tracker#334): on, only the approver's own
 	// verified passkey assertion satisfies the step-up of an authority
-	// widening, a new tenant's genesis registers its passkey owner, and
-	// EnsurePrincipals takes no human on a tenant that exists. Off by default
-	// until the Control Plane migrates.
+	// widening, a new tenant's genesis registers its passkey owner,
+	// EnsurePrincipals takes no human on a tenant that exists, and an account is
+	// connected only with a person's passkey. It holds for every gateway of the
+	// database. Off by default until the Control Plane migrates.
 	envOwnerAssertionRequired = "HELM_GATEWAY_OWNER_ASSERTION_REQUIRED"
 	envOwnerOrigins           = "HELM_GATEWAY_OWNER_ORIGINS"
+	// What one tenant may spend, in whole dollars.
+	envTenantLifetimeUSD = "HELM_GATEWAY_TENANT_LIFETIME_USD"
+	envTenantMonthlyUSD  = "HELM_GATEWAY_TENANT_MONTHLY_USD"
 )
 
 // Configure installs gateway-owned adapters in this same server and lifecycle.
@@ -136,7 +154,7 @@ type Configure func(context.Context, *sql.DB, *admission.Config) error
 // Run is the shared gateway command used by the OSS and HELM OS compositions.
 func Run(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer, extensions ...Configure) error {
 	if len(args) == 0 {
-		return errors.New("usage: helm-gateway migrate | serve [--listen :8443] [--worker-listen :8444] [--executor-listen :8445] [--health-listen :8081] [--dev-insecure-listen 127.0.0.1:PORT] | db scram-verifier | receipt-key | activate-policy --expect-generation N")
+		return errors.New("usage: helm-gateway migrate | serve [--listen :8443] [--worker-listen :8444] [--executor-listen :8445] [--connect-listen :8446] [--health-listen :8081] [--dev-insecure-listen 127.0.0.1:PORT] | db scram-verifier | receipt-key | activate-policy --expect-generation N | unconfirmed-passkeys | confirm-passkey --tenant T --credential ID | drop-passkey-requirement")
 	}
 	switch args[0] {
 	case "migrate":
@@ -153,6 +171,17 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		}
 		if err := jobs.Migrate(ctx, db); err != nil {
 			return fmt.Errorf("river migration: %w", err)
+		}
+		timers, err := jobs.New(db, jobs.Config{})
+		if err != nil {
+			return err
+		}
+		stale, err := admission.EnqueueStalePermits(ctx, db, timers)
+		if err != nil {
+			return fmt.Errorf("end the permits of the previous policy: %w", err)
+		}
+		if stale > 0 {
+			fmt.Fprintf(stderr, "%d admitted attempts were not sent before this upgrade: they end as CANCELLED with AUTHORITY_CHANGED and can be proposed again\n", stale)
 		}
 		fmt.Fprintf(stderr, "gateway schema at version %d\n", admission.HeadVersion())
 		return nil
@@ -181,6 +210,12 @@ func Run(ctx context.Context, args []string, getenv func(string) string, stderr 
 		}
 		fmt.Fprintf(stderr, "activated gateway policy generation %d\n", generation)
 		return nil
+	case "unconfirmed-passkeys":
+		return unconfirmedPasskeys(ctx, args[1:], getenv, os.Stdout, stderr)
+	case "confirm-passkey":
+		return confirmPasskey(ctx, args[1:], getenv, stderr)
+	case "drop-passkey-requirement":
+		return dropPasskeyRequirement(ctx, args[1:], getenv, stderr)
 	case "serve":
 		return serve(ctx, args[1:], getenv, stderr, extensions...)
 	case "db":
@@ -198,6 +233,9 @@ type serveConfig struct {
 	// otherwise TLS without client certificates.
 	workerListen   string
 	executorListen string
+	// connectListen is the address providers return an owner's browser to; it
+	// is set exactly when the gateway connects accounts.
+	connectListen string
 }
 
 func parseServeFlags(args []string, stderr io.Writer) (serveConfig, error) {
@@ -209,6 +247,7 @@ func parseServeFlags(args []string, stderr io.Writer) (serveConfig, error) {
 	fs.StringVar(&c.devInsecureListen, "dev-insecure-listen", "", "serve the API over plain HTTP on this loopback address instead of TLS (development only)")
 	fs.StringVar(&c.workerListen, "worker-listen", "", "worker listener for episode workers (TLS without client certificates; plain HTTP on a loopback address with --dev-insecure-listen)")
 	fs.StringVar(&c.executorListen, "executor-listen", "", "public executor listener (executor episode tokens only; TLS, or loopback HTTP with --dev-insecure-listen)")
+	fs.StringVar(&c.connectListen, "connect-listen", "", "public listener for /connect/callback (TLS without client certificates; loopback HTTP with --dev-insecure-listen)")
 	if err := fs.Parse(args); err != nil {
 		return c, err
 	}
@@ -226,6 +265,11 @@ func parseServeFlags(args []string, stderr io.Writer) (serveConfig, error) {
 		}
 		if c.executorListen != "" {
 			if err := requireLoopback("--executor-listen (plain HTTP with --dev-insecure-listen)", c.executorListen); err != nil {
+				return c, err
+			}
+		}
+		if c.connectListen != "" {
+			if err := requireLoopback("--connect-listen (plain HTTP with --dev-insecure-listen)", c.connectListen); err != nil {
 				return c, err
 			}
 		}
@@ -277,11 +321,28 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if err != nil {
 		return err
 	}
-	db, err := openDatabases(getenv, &admissionConfig)
+	tenantLimits, err := tenantLimitsFromEnv(getenv)
 	if err != nil {
 		return err
 	}
-	defer func() { _, _ = db.Close(), admissionConfig.Fences.Close() }()
+	pools, err := openDatabases(getenv)
+	if err != nil {
+		return err
+	}
+	defer pools.close()
+	db := pools.acts
+	admissionConfig.Fences = pools.fences
+	connections := custody.NewConnections(db, pools.accounts)
+	if err := effectsFromEnv(getenv, &admissionConfig, connections); err != nil {
+		return err
+	}
+	// The activity trail reads GitHub alone. An extension below may wrap the
+	// credentials, so its source is taken here.
+	router, _ := admissionConfig.Credentials.(custody.Router)
+	githubTokens := router["github"]
+	if connections.Offering() != (cfg.connectListen != "") {
+		return fmt.Errorf("set --connect-listen together with %s: providers return the owner's browser to it", custody.EnvConnectFile)
+	}
 	// Every decision is recorded with a signed receipt: no key, no gateway.
 	if admissionConfig.ReceiptSigner, err = receiptSignerFromEnv(getenv); err != nil {
 		return err
@@ -292,12 +353,20 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if err != nil {
 		return err
 	}
-	admissionConfig.Adapters = append(admissionConfig.Adapters, provisioner)
+	lifter, err := lift.New(provisioner.Store())
+	if err != nil {
+		return err
+	}
+	admissionConfig.Adapters = append(admissionConfig.Adapters, provisioner, lifter)
 	reassignmentAdapter, err := reassignment.New(db)
 	if err != nil {
 		return err
 	}
 	admissionConfig.Adapters = append(admissionConfig.Adapters, reassignmentAdapter)
+	// Public pages, when an operator configures the bucket the page edge reads.
+	if err := pagesFromEnv(getenv, db, &admissionConfig); err != nil {
+		return err
+	}
 	// The sandbox effects, when an operator configures a provider (P17).
 	if err := sandboxFromEnv(getenv, &admissionConfig); err != nil {
 		return err
@@ -309,7 +378,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 			}
 		}
 	}
-	activity, err := newActivityRuntime(db, getenv, withoutSandboxRoute(admissionConfig.Credentials))
+	activity, err := newActivityRuntime(db, getenv, githubTokens)
 	if err != nil {
 		return err
 	}
@@ -325,6 +394,16 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	svc, err := admission.New(db, admissionConfig)
 	if err != nil {
 		return err
+	}
+	connections.ActThrough(svc.Act)
+	// The setting holds for every gateway of this database from here on. Where
+	// the database does not answer yet, or is not migrated, /readyz tries again;
+	// until that succeeds this gateway proposes, approves, sends and connects
+	// nothing. Stops work.
+	if err := requireOwnerPasskeys(ctx, svc); errors.Is(err, admission.ErrRuntimeRoleTooWide) {
+		return fmt.Errorf("%s: %w", envOwnerAssertionRequired, err)
+	} else if err != nil {
+		slog.Warn("the gateways of this database are not told yet to require owners' passkeys; /readyz tries again", "error", err)
 	}
 	runner.Bind(svc)
 	go runner.Run(ctx, 5*time.Second)
@@ -344,7 +423,8 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		Auth:      &server.Authenticator{Validator: identity.Validator(false), Actor: identity.Actor, RequireCNF: identity.RequireCNF},
 	}
 	admin := &server.AdminServer{Rows: provisioner.Store(), Auth: api.Auth, Admission: svc, Catalog: catalog,
-		OwnerAssertionRequired: admissionConfig.OwnerAssertionRequired, OwnerOrigins: admissionConfig.OwnerOrigins}
+		OwnerAssertionRequired: admissionConfig.OwnerAssertionRequired, OwnerOrigins: admissionConfig.OwnerOrigins,
+		TenantLimits: tenantLimits, Connections: connections}
 	mux := http.NewServeMux()
 	mux.Handle(api.Handler())
 	mux.Handle(admin.Handler())
@@ -405,23 +485,26 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		return err
 	}
 	defer listener.Close()
-	// Bind every episode listener before serving any request. Partial startup
-	// must not leave an API or health listener behind on an error.
-	var workerListener, executorListener net.Listener
-	for _, extra := range []struct {
+	var connectServer *http.Server
+	if connections.Offering() {
+		connectServer = newAPIServer(server.ConnectHandler(connections), workerTLS(tlsConfig), plain)
+	}
+	extras := []struct {
 		server   *http.Server
 		address  string
-		listener *net.Listener
-	}{{workerServer, cfg.workerListen, &workerListener}, {executorServer, cfg.executorListen, &executorListener}} {
-		if extra.server == nil {
+		listener net.Listener
+	}{{server: workerServer, address: cfg.workerListen}, {server: executorServer, address: cfg.executorListen},
+		{server: connectServer, address: cfg.connectListen}}
+	// Bind every extra listener before serving any request. Partial startup
+	// must not leave an API or health listener behind on an error.
+	for i := range extras {
+		if extras[i].server == nil {
 			continue
 		}
-		l, err := net.Listen("tcp", extra.address)
-		if err != nil {
+		if extras[i].listener, err = net.Listen("tcp", extras[i].address); err != nil {
 			return err
 		}
-		defer l.Close()
-		*extra.listener = l
+		defer extras[i].listener.Close()
 	}
 	if len(activity.sources) > 0 {
 		pollContext, stopPolling := context.WithCancel(ctx)
@@ -430,7 +513,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	}
 	defer apiServer.Close()
 	defer healthServer.Close()
-	errs := make(chan error, 4)
+	errs := make(chan error, 5)
 	go func() {
 		if tlsConfig != nil {
 			errs <- apiServer.ServeTLS(listener, "", "")
@@ -439,10 +522,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		}
 	}()
 	go func() { errs <- healthServer.ListenAndServe() }()
-	for _, extra := range []struct {
-		server   *http.Server
-		listener net.Listener
-	}{{workerServer, workerListener}, {executorServer, executorListener}} {
+	for _, extra := range extras {
 		if extra.server == nil {
 			continue
 		}
@@ -455,7 +535,7 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 			}
 		}()
 	}
-	slog.Info("helm-gateway serving", "api", listener.Addr().String(), "worker", cfg.workerListen, "executor", cfg.executorListen, "health", cfg.healthListen, "tls", tlsConfig != nil)
+	slog.Info("helm-gateway serving", "api", listener.Addr().String(), "worker", cfg.workerListen, "executor", cfg.executorListen, "connect", cfg.connectListen, "health", cfg.healthListen, "tls", tlsConfig != nil)
 
 	select {
 	case <-ctx.Done():
@@ -467,11 +547,10 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	stopped := []error{apiServer.Shutdown(shutdown), healthServer.Shutdown(shutdown)}
-	if workerServer != nil {
-		stopped = append(stopped, workerServer.Shutdown(shutdown))
-	}
-	if executorServer != nil {
-		stopped = append(stopped, executorServer.Shutdown(shutdown))
+	for _, extra := range extras {
+		if extra.server != nil {
+			stopped = append(stopped, extra.server.Shutdown(shutdown))
+		}
 	}
 	return errors.Join(stopped...)
 }
@@ -602,6 +681,12 @@ func modelsFromEnv(getenv func(string) string, cfg serveConfig, identity *jwks.C
 	return m, nil
 }
 
+func requireOwnerPasskeys(ctx context.Context, svc *admission.Service) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return svc.RequireOwnerPasskeys(ctx)
+}
+
 // healthHandler serves /healthz (the process is up) and /readyz (the
 // database answers and its gateway schema is at this binary's head).
 func healthHandler(db *sql.DB, svc *admission.Service) http.Handler {
@@ -613,13 +698,21 @@ func healthHandler(db *sql.DB, svc *admission.Service) http.Handler {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
 		version, err := admission.SchemaVersion(ctx, db)
+		var required error
+		if err == nil && version == admission.HeadVersion() {
+			required = svc.RequireOwnerPasskeys(ctx)
+		}
 		switch {
 		case err != nil:
 			http.Error(w, "database unreachable", http.StatusServiceUnavailable)
 		case version != admission.HeadVersion():
 			http.Error(w, fmt.Sprintf("gateway schema at version %d, want %d: run helm-gateway migrate", version, admission.HeadVersion()), http.StatusServiceUnavailable)
+		case errors.Is(required, admission.ErrRuntimeRoleTooWide):
+			http.Error(w, required.Error(), http.StatusServiceUnavailable)
+		case required != nil:
+			http.Error(w, "the database does not record yet that owners' passkeys are required", http.StatusServiceUnavailable)
 		case svc.CheckPolicy(ctx) != nil:
-			http.Error(w, "gateway policy differs from the active generation", http.StatusServiceUnavailable)
+			http.Error(w, "gateway policy differs from the active one: its generation, its rules, or "+envOwnerAssertionRequired, http.StatusServiceUnavailable)
 		case jobs.Ready(ctx, db) != nil:
 			http.Error(w, "the job tables are not current: run helm-gateway migrate", http.StatusServiceUnavailable)
 		case activitytrail.Ready(ctx, db) != nil:
@@ -631,20 +724,43 @@ func healthHandler(db *sql.DB, svc *admission.Service) http.Handler {
 	return mux
 }
 
-// openDatabases returns the connections of the gateway and gives cfg those kept
-// for stops and recovery fences. Two gateway processes side by side, as in a
-// rolling update, stay under the 100 that PostgreSQL allows by default.
-func openDatabases(getenv func(string) string, cfg *admission.Config) (*sql.DB, error) {
-	db, err := openDatabase(getenv)
-	if err != nil {
-		return nil, err
+// databases are the gateway's pools on its one database, apart so that one kind
+// of work cannot take the connections of another.
+type databases struct {
+	// acts serves everything but what the other two are for.
+	acts *sql.DB
+	// fences is kept for stops and recovery fences.
+	fences *sql.DB
+	// accounts renews and ends the grants of connected accounts, which waits
+	// for a provider with a connection in hand.
+	accounts *sql.DB
+}
+
+func (d databases) close() {
+	for _, db := range []*sql.DB{d.acts, d.fences, d.accounts} {
+		if db != nil {
+			_ = db.Close()
+		}
 	}
-	if cfg.Fences, err = openDatabase(getenv); err != nil {
-		return nil, errors.Join(err, db.Close())
+}
+
+// openDatabases opens the pools. Two gateways side by side, as in a rolling
+// update, stay under the 100 connections that PostgreSQL allows by default.
+func openDatabases(getenv func(string) string) (databases, error) {
+	var d databases
+	for _, pool := range []struct {
+		db   **sql.DB
+		open int
+	}{{&d.acts, 36}, {&d.fences, 6}, {&d.accounts, 2}} {
+		db, err := openDatabase(getenv)
+		if err != nil {
+			d.close()
+			return databases{}, err
+		}
+		db.SetMaxOpenConns(pool.open)
+		*pool.db = db
 	}
-	db.SetMaxOpenConns(36)
-	cfg.Fences.SetMaxOpenConns(8)
-	return db, nil
+	return d, nil
 }
 
 func openDatabase(getenv func(string) string) (*sql.DB, error) {
@@ -697,7 +813,25 @@ func admissionConfigFromEnv(getenv func(string) string) (admission.Config, error
 			return c, fmt.Errorf("%s: %w", envOwnerOrigins, err)
 		}
 	}
-	return c, effectsFromEnv(getenv, &c)
+	return c, nil
+}
+
+// tenantLimitsFromEnv reads what one tenant may spend: over its lifetime, in a
+// month, both, or no limit.
+func tenantLimitsFromEnv(getenv func(string) string) ([]authorityrows.LimitSpec, error) {
+	var limits []authorityrows.LimitSpec
+	for _, setting := range []struct{ name, window string }{{envTenantLifetimeUSD, "none"}, {envTenantMonthlyUSD, "month"}} {
+		raw := strings.TrimSpace(getenv(setting.name))
+		if raw == "" {
+			continue
+		}
+		dollars, err := strconv.ParseUint(raw, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be a whole number of dollars, not %q", setting.name, raw)
+		}
+		limits = append(limits, authorityrows.LimitSpec{Unit: admission.UnitUSDMicros, Measure: "sum", Window: setting.window, Span: 1, Value: int64(dollars) * 1_000_000})
+	}
+	return limits, nil
 }
 
 // ownerAssertionRequiredFromEnv reads HELM_GATEWAY_OWNER_ASSERTION_REQUIRED
@@ -714,8 +848,10 @@ func ownerAssertionRequiredFromEnv(getenv func(string) string) (bool, error) {
 	}
 }
 
-// effectsFromEnv wires the GitHub adapter and the GitHub App custody.
-func effectsFromEnv(getenv func(string) string, c *admission.Config) error {
+// effectsFromEnv wires the GitHub and TON adapters and the custody of every
+// credential: the GitHub App through the installations workspaces connected, the
+// TON wallets, and the accounts the connect file offers.
+func effectsFromEnv(getenv func(string) string, c *admission.Config, connections *custody.Connections) error {
 	apiURL, err := custody.GitHubAPIURL(getenv)
 	if err != nil {
 		return err
@@ -740,7 +876,7 @@ func effectsFromEnv(getenv func(string) string, c *admission.Config) error {
 		return fmt.Errorf("%s must be true, 1, false or 0, not %q", mode, raw)
 	}
 	c.Adapters = []adapters.Adapter{github.New(opts...)}
-	app, err := custody.GitHubAppFromEnvWithTransport(getenv, githubTransport)
+	app, err := custody.GitHubAppFromEnvWithTransport(getenv, connections.GitHubInstallation, githubTransport)
 	if err != nil {
 		return err
 	}
@@ -754,16 +890,19 @@ func effectsFromEnv(getenv func(string) string, c *admission.Config) error {
 	if ton != nil {
 		c.Adapters = append(c.Adapters, ton)
 	}
-	// The default custody stays nil, not a typed nil, when no App is configured.
-	var github custody.Source
+	router := custody.Router{}
 	if app != nil {
-		github = app
+		router["github"] = app
 	}
-	switch {
-	case wallets == nil && app != nil:
-		c.Credentials = app
-	case wallets != nil:
-		c.Credentials = custody.Routed{Default: github, TON: wallets}
+	if wallets != nil {
+		router["ton"] = wallets
+	}
+	if err := connections.OfferFromEnv(getenv, app); err != nil {
+		return err
+	}
+	connections.Routes(router)
+	if len(router) > 0 {
+		c.Credentials = router
 	}
 	return nil
 }

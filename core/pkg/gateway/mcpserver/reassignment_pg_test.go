@@ -326,6 +326,29 @@ func runPostgresSignedCrossSeatGrant(t *testing.T, profile string) {
 		}
 		t.FailNow()
 	}
+	// A retained attempt that certainly failed answers for no one: the recipient
+	// proposes the work as its own.
+	_, err = e.owner.Exec(`UPDATE authority_effect_attempts SET outcome = 'FAILED', certainly_failed = true
+		WHERE tenant_id = $1 AND attempt_id = $2`, tenantA, secondID)
+	must(t, err)
+	retried, failed := e.callTool(t, newToken, "retry", "github_repository_get", otherArgs).structured(t)
+	if failed || retried["attempt_id"] == secondID || retried["attempt_id"] == nil {
+		t.Fatalf("a certainly failed retained attempt still answered: %v", retried)
+	}
+	// So does one that the gateway denied.
+	denial, err := e.owner.BeginTx(t.Context(), nil)
+	must(t, err)
+	defer func() { _ = denial.Rollback() }()
+	_, err = denial.Exec(`SET LOCAL session_replication_role = replica`) // the denial has no receipt here
+	must(t, err)
+	_, err = denial.Exec(`UPDATE authority_effect_attempts SET state = 'DENIED', outcome = NULL, outcome_basis = NULL, certainly_failed = false
+		WHERE tenant_id = $1 AND attempt_id = $2`, tenantA, secondID)
+	must(t, err)
+	must(t, denial.Commit())
+	retried, failed = e.callTool(t, newToken, "after-denial", "github_repository_get", otherArgs).structured(t)
+	if failed || retried["attempt_id"] == secondID || retried["attempt_id"] == nil {
+		t.Fatalf("a denied retained attempt still answered: %v", retried)
+	}
 	changed, _ := e.callTool(t, newToken, "changed-intent", "github_repository_get",
 		map[string]any{"target": repoA, "arguments": map[string]any{
 			"schema": "helm.github.repository.get.v1", "branch": "changed"}}).structured(t)

@@ -14,8 +14,8 @@ Hermes tool proposal
 -> ~/.hermes/config.yaml pre_tool_call
 -> helm-ai-kernel hook pre-tool --client hermes
 -> ALLOW: tool runs
--> DENY: hook returns {"action":"block","message":"..."} and exit 2; receipt
-   lands under ~/.helm-ai-kernel/receipts/hooks/
+-> DENY: hook exits 2 with the reason on stderr; receipt lands under
+   ~/.helm-ai-kernel/receipts/hooks/
 ```
 
 Do not drop `--client claude-code` into Hermes config. That dialect writes
@@ -60,19 +60,40 @@ Setup writes `hooks.pre_tool_call` with:
 - matcher `^(terminal|write_file|patch|read_file|search_files|web_extract|execute_code|browser_navigate|vision_analyze|mcp_.*)$`
   (Hermes tool names, plus MCP names as Hermes emits them:
   `mcp__server__tool` or older `mcp_server_tool`)
-- command `helm-ai-kernel hook pre-tool --client hermes`
+- command `helm-ai-kernel hook pre-tool --client hermes ...`, started through a
+  check that lets the tool run only on an explicit yes
 - `fail_closed: true`
 - `timeout: 30`
 
 It does not write `mcp_servers`. The Hermes MCP path is unverified; the
 smallest hop is this shell hook.
 
-`fail_closed: true` is required, because by default Hermes runs the tool when a
-shell hook fails. With it, Hermes blocks the tool when the program is missing,
-crashes, is killed, times out or answers with output it cannot read. The hook
-also gives up by itself after 20 seconds and refuses the call. This was read in
-the source of the Hermes hook runner, not tried in a live session. Hermes starts
-the program without a shell, so its command does not end like that of Codex and DeepSeek.
+Setup starts the hook command with a check that `/bin/sh` runs. The action goes
+through only when the HELM program ends with exit code 90, which setup asks for
+with `--explicit-allow`. Any other end blocks with exit code 2 and a reason. That
+covers a program that is missing, crashes, is killed or ends quietly, and an
+empty file, which an interrupted upgrade can leave. What the program prints on
+standard output never reaches Hermes.
+
+`fail_closed: true` is required too, because by default Hermes runs the tool when
+a shell hook times out or cannot start. It does not cover a program that ends
+with exit code 0 and no valid answer: Hermes takes that for a yes. The hook also
+gives up by itself after 20 seconds and refuses the call.
+
+This was read in the source of the Hermes hook runner, not tried in a live
+session. Hermes splits the command into words and starts it without a shell; the
+tests run the command that way. On Windows setup does not write the check, so
+there a HELM program that ends that way lets the tool run.
+
+An install made by an earlier release lacks the check. `setup status hermes`
+reports it and prints the `setup repair` command. Hermes approves a hook by its
+exact command, so accept the hook again after the repair (see
+[First-use consent](#first-use-consent)). Until you do, Hermes skips it and HELM
+checks nothing.
+
+An older HELM program does not know `--explicit-allow`, so this command blocks
+every matched call with it, and an older `setup` does not recognise the command.
+Before you go back to an older release, run `setup remove` with this one.
 
 Without the hook entry, Hermes never calls Kernel and the tool runs. A
 DENY path cannot be skipped by omitting the hook and still claiming the
@@ -96,12 +117,12 @@ Globs are decided in the grammar that
 and one outside it is refused when the search starts at, inside or above the
 data directory.
 
-These Hermes tools are not routed, so the hook never sees them:
-`web_search` (it names no URL), and `skill_manage`, `memory`,
-`cronjob_manage` and `process_manage`, which the hook has no class for; what
-they do is not decided. An install made by an earlier
-release keeps its narrower matcher until `helm-ai-kernel setup hermes --yes`
-is run again; `setup status` reports it as outdated. `setup status` reads a
+The matcher above names every tool that is routed. The hook never sees a call
+of any other Hermes tool: it does not decide it and signs no receipt for it.
+Examples are `web_search` (it names no URL), and `skill_manage`, `memory`,
+`cronjob_manage` and `process_manage`, which the hook has no class for. An
+install made by an earlier release keeps its narrower matcher until
+`helm-ai-kernel setup hermes --yes` is run again; `setup status` reports it as outdated. `setup status` reads a
 Hermes matcher as a regular expression that may match anywhere in the tool
 name; if Hermes anchors the matcher, or reads a plain name exactly, it routes
 no more tools than `setup status` reports and may route fewer.

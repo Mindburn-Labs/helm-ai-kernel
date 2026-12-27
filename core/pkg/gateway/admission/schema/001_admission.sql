@@ -109,7 +109,9 @@ CREATE TABLE IF NOT EXISTS authority_permits (
 
 -- Exactly one current exposure per (attempt, counter bucket). kind selects
 -- the counter column that carries it: held -> reserved; estimated and
--- confirmed -> used; released -> neither (amount 0).
+-- confirmed -> used; released -> neither (amount 0), but a distinct value keeps
+-- its place in used. A limit that continues another also starts from what that
+-- one had used, which has no posting of its own.
 CREATE TABLE IF NOT EXISTS authority_exposures (
     tenant_id    TEXT NOT NULL,
     attempt_id   UUID NOT NULL,

@@ -43,8 +43,10 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -137,6 +139,18 @@ type ProposeInput struct {
 	// Set only by ProposeWorkEffect after validating and canonicalizing the
 	// intent. It is not a caller-supplied transport field or read privilege.
 	workEffect bool
+	// Set only by prepareWork, from the adapter's declaration, and by
+	// bindListedRead: the episode that the work effect's identity holds too, or
+	// "" for an act, which is done once for the work.
+	identityEpisode string
+	// Set only by proposing, once the effect's adapter has read the provider.
+	prepared bool
+	// Set only for a lift that a service asked for: like a plan, it has no mandate.
+	mandateFree bool
+	// Set only by assess: the digest of the act's once-key, or nil.
+	onceDigest []byte
+	// Set only by assess: what the adapter read that the effect spends.
+	assessed []adapters.Amount
 }
 
 // MaxTransaction is the longest a gateway database transaction may run. Every
@@ -155,9 +169,9 @@ type Config struct {
 	// ApprovalWindow bounds how long an escalation stays pending; a
 	// requested approval_expires_at is clamped to it. Default 24h.
 	ApprovalWindow time.Duration
-	// DispatchTimeout bounds one adapter Dispatch or Observe. The dispatch
-	// fence (dispatch_deadline) is the claim time plus this plus a minute.
-	// Default 2m.
+	// DispatchTimeout bounds one adapter Prepare, Dispatch or Observe. The
+	// dispatch fence (dispatch_deadline) is the claim time plus this plus a
+	// minute. Default 2m.
 	DispatchTimeout time.Duration
 	// BoundGitHubPublishReadback keeps synchronous pull-request dispatch and
 	// automatic provider observation within the same network time budget.
@@ -189,12 +203,14 @@ type Config struct {
 	// classical Ed25519 receipt.v5 signatures (CheckReceiptSigner).
 	ReceiptSigner ReceiptSigner
 	// OwnerAssertionRequired is HELM_GATEWAY_OWNER_ASSERTION_REQUIRED
-	// (helm-tracker#334). On, only the approver's own verified passkey
-	// assertion satisfies every required step-up, including authority widening,
-	// high-risk and irreversible effects: a step-up proof, which the
-	// Control Plane's issuer signs, is not accepted for it. Off, the default
-	// until the Control Plane migrates, either satisfies it. An assertion that
-	// is present is verified either way.
+	// (helm-tracker#334). On, every approval, whatever the effect's risk
+	// class, needs the approver's own verified passkey assertion: a decide
+	// token or a step-up proof, which the Control Plane's issuer signs, does
+	// not take its place. Off, the default until the Control Plane migrates, a
+	// step-up proof satisfies step-up too, and an effect that needs no step-up
+	// is approved by the decide token. A connect link needs the assertion of the
+	// person who connects the account in the same way (SpendConnectConsent). An
+	// assertion that is present is verified either way.
 	OwnerAssertionRequired bool
 	// OwnerOrigins is the operator's exact WebAuthn origin allowlist. Empty
 	// accepts only https://<credential rp_id>. Never populated from a request.
@@ -219,9 +235,12 @@ type Service struct {
 	argumentSchemas map[string]*adapters.ArgumentSchema
 	resultSchemas   map[string]*adapters.ResultSchema
 
-	policyBinding   string
-	disclosureRules []disclosureRecord
-	conditions      sync.Map // [32]byte -> *authority.Snapshot
+	policyBinding string
+	// passkeysRequired: this process has checked its database account and
+	// recorded the setting in the database.
+	passkeysRequired atomic.Bool
+	disclosureRules  []disclosureRecord
+	conditions       sync.Map // [32]byte -> *authority.Snapshot
 
 	acts, fences, reads, checks *lane
 }
@@ -269,6 +288,9 @@ func New(db *sql.DB, cfg Config) (*Service, error) {
 			if _, dup := byType[d.EffectType]; dup {
 				return nil, fmt.Errorf("two adapters declare %s", d.EffectType)
 			}
+			if d.PerEpisode && (!d.Internal || !d.Writes()) {
+				return nil, fmt.Errorf("%s is declared per episode, but it is not an internal write", d.EffectType)
+			}
 			byType[d.EffectType] = a
 			catalog[d.EffectType] = d
 			argumentSchema, err := adapters.CompileArgumentSchema(d)
@@ -306,7 +328,7 @@ func New(db *sql.DB, cfg Config) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	binding, err := policyBinding(cfg.PolicyGeneration, disclosureRules)
+	binding, err := policyBinding(cfg.PolicyGeneration, disclosureRules, cfg.OwnerAssertionRequired)
 	if err != nil {
 		return nil, err
 	}
@@ -320,6 +342,12 @@ func New(db *sql.DB, cfg Config) (*Service, error) {
 // with every other one.
 func (s *Service) inTenant(ctx context.Context, tenantID string, fn func(*sql.Tx) error) error {
 	return s.begin(ctx, s.acts, tenantID, fn)
+}
+
+// Act runs fn as an act of the tenant for another package, as inTenant does. What
+// connects an account is one.
+func (s *Service) Act(ctx context.Context, tenantID string, fn func(*sql.Tx) error) error {
+	return s.inTenant(ctx, tenantID, fn)
 }
 
 // fencingTenant is inTenant for a transaction that ends what acts may do, such
@@ -351,7 +379,7 @@ func (s *Service) readingTenant(ctx context.Context, tenantID string, fn func(*s
 func (s *Service) begin(ctx context.Context, l *lane, tenantID string, fn func(*sql.Tx) error) error {
 	ctx, cancel := context.WithTimeout(ctx, s.cfg.MaxTransaction)
 	defer cancel()
-	release, err := l.hold(ctx, tenantID)
+	release, err := l.slots.Hold(ctx, tenantID)
 	if err != nil {
 		return err
 	}
@@ -389,7 +417,7 @@ func (s *Service) Propose(ctx context.Context, caller Caller, in ProposeInput) (
 	}
 	if in.EffectType == effectargs.AuthorityLift {
 		return Attempt{}, false, refuse(CodeInvalidArgument, contracts.ReasonSchemaViolation,
-			"helm.authority.lift is proposed through Lift, which binds the operator's stop token to the stop")
+			"helm.authority.lift is proposed through Lift, which writes its arguments from the ledger")
 	}
 	in, err := bindEpisode(caller.Episode, in)
 	if err != nil {
@@ -402,13 +430,16 @@ func (s *Service) Propose(ctx context.Context, caller Caller, in ProposeInput) (
 	if err := s.validateArgumentSchema(in); err != nil {
 		return Attempt{}, false, err
 	}
+	if in, err = s.assess(in); err != nil {
+		return Attempt{}, false, err
+	}
 	if err := s.requireFixedQuote(in); err != nil {
 		return Attempt{}, false, err
 	}
 	var attemptID string
 	var existing bool
 	var workAttempt Attempt
-	err = s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
+	err = s.proposing(ctx, caller, &in, func(tx *sql.Tx) error {
 		if in.workEffect {
 			var activeAgent bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_principals
@@ -420,6 +451,9 @@ func (s *Service) Propose(ctx context.Context, caller Caller, in ProposeInput) (
 				return refuse(CodePermissionDenied, contracts.ReasonPrincipalInactive, "a work effect requires an active agent principal")
 			}
 		}
+		if err := bindListedRead(ctx, tx, caller, &in); err != nil {
+			return err
+		}
 		var err error
 		attemptID, existing, err = s.proposeTx(ctx, tx, caller, in, args)
 		if err != nil || !in.workEffect {
@@ -429,8 +463,8 @@ func (s *Service) Propose(ctx context.Context, caller Caller, in ProposeInput) (
 		if err != nil {
 			return err
 		}
-		if !workAttemptIsOwn(caller, workAttempt) && !continuationAllows(caller, workAttempt) {
-			return errNotFound
+		if err := refuseReplay(caller, workAttempt); err != nil {
+			return err
 		}
 		if existing {
 			return s.discloseAttempt(ctx, tx, caller, workAttempt, workAttempt.LatestObservation != nil)
@@ -488,6 +522,10 @@ func (s *Service) proposeTx(ctx context.Context, tx *sql.Tx, caller Caller, in P
 		if err := fenceWorkEffect(ctx, tx, caller); err != nil {
 			return "", false, err
 		}
+	} else if caller.Episode != nil && in.EffectType != effectargs.ModelInference {
+		if err := lockWork(ctx, tx, caller); err != nil {
+			return "", false, err
+		}
 	}
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -518,6 +556,19 @@ func (s *Service) proposeTx(ctx context.Context, tx *sql.Tx, caller Caller, in P
 	modelWriterProtocol := 1
 	if in.EffectType == effectargs.ModelInference {
 		modelWriterProtocol = 2
+	}
+	// An attempt that certainly failed, or that the gateway denied, answers for
+	// no one: a stop ends and a budget starts again. The same work asked again is
+	// a new attempt, numbered after the failed ones.
+	if in.workEffect {
+		var failed int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM authority_effect_attempts
+			WHERE tenant_id = $1 AND request_digest = $2 AND (certainly_failed OR state = 'DENIED')`, caller.TenantID, digest).Scan(&failed); err != nil {
+			return "", false, err
+		}
+		if failed > 0 {
+			in.IdempotencyKey += ":" + strconv.Itoa(failed)
+		}
 	}
 	// 1. Idempotency first. A duplicate never locks or changes anything.
 	err = tx.QueryRowContext(ctx, `INSERT INTO authority_effect_attempts
@@ -569,6 +620,7 @@ type lockedAuthority struct {
 	principalFound  bool
 	principalActive bool
 	principalKind   string
+	approverActive  bool // the approver is an active human
 	chain           []mandates.Mandate
 	effectTypeFound bool
 	riskClass       mandates.RiskClass
@@ -577,6 +629,7 @@ type lockedAuthority struct {
 
 type limitRow struct {
 	id, unit, measure, window string
+	ofTenant                  bool
 	value                     int64
 	span                      int
 	current                   time.Time
@@ -600,7 +653,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 	plan := effectargs.IsAuthorityPlan(in.EffectType)
 	grant := in.EffectType == effectargs.AuthorityWorkReassignmentGrant
 	revoke := in.EffectType == effectargs.AuthorityWorkReassignmentRevoke
-	mandateFree := plan || grant || revoke
+	mandateFree := plan || grant || revoke || in.mandateFree
 	var leaf uuid.UUID
 	var chain []mandates.Mandate
 	if !mandateFree {
@@ -616,7 +669,11 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 	}
 
 	// 3. Authority rows, FOR SHARE, in the global order.
-	auth, err := lockAuthority(ctx, tx, caller, in.EffectType, leaf, chain)
+	var approver string
+	if approval != nil {
+		approver = approval.ApproverID
+	}
+	auth, err := lockAuthority(ctx, tx, caller, approver, in.EffectType, leaf, chain)
 	if err != nil {
 		return err
 	}
@@ -625,10 +682,15 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 			return err
 		}
 	}
-	// Merge remains high risk even if a tenant catalog row is lowered.
-	if in.EffectType == effectargs.GitHubPullRequestMerge && auth.riskClass != mandates.RiskIrreversible {
-		auth.riskClass = mandates.RiskHigh
+	// What an episode proposed can be approved after its session ended.
+	if from == "PROPOSED" {
+		if err := requireOpenEpisode(ctx, tx, caller); err != nil {
+			return err
+		}
 	}
+	// The adapter's declaration is the floor. A plan raises the class of an
+	// effect; one that lists it lower does not take the owner's press away.
+	auth.riskClass = mandates.HigherRisk(auth.riskClass, mandates.RiskClass(s.catalog[in.EffectType].RiskClass))
 	if auth.principalFound && auth.principalKind == string(mandates.PrincipalHuman) && caller.ActorID == "" {
 		return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege,
 			"a human principal proposes through the configured workload actor, not directly")
@@ -638,7 +700,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 		if plan {
 			declared, _ := provision.DeclaredRisk(in.EffectType)
 			auth.riskClass = mandates.RiskClass(declared)
-		} else if grant {
+		} else if grant || in.mandateFree {
 			auth.riskClass = mandates.RiskIrreversible
 		} else {
 			auth.riskClass = mandates.RiskMedium
@@ -657,11 +719,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 			// leaves no attempt for an approver to be asked about, and denied
 			// when Approve re-admits an attempt it had already escalated.
 			if from == "PROPOSED" {
-				code := CodeFailedPrecondition
-				if refusal.Reason == contracts.ReasonInsufficientPrivilege {
-					code = CodePermissionDenied
-				}
-				return refuse(code, refusal.Reason, "%s", refusal.Detail)
+				return refusalError(refusal)
 			}
 			return s.recordDecision(ctx, tx, decisionWrite{tenantID: caller.TenantID, attemptID: attemptID, from: from, state: "DENIED",
 				reason: refusal.Reason, risk: string(auth.riskClass), versions: auth.versions, approval: approval})
@@ -679,7 +737,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 	}
 
 	// 4. Stops, read in a statement after the locks were granted.
-	stops, err := activeStops(ctx, tx, caller.TenantID, in.EffectType, auth)
+	stops, err := activeStops(ctx, tx, caller.TenantID, in.EffectType, in.Target, in.Arguments, approver, auth)
 	if err != nil {
 		return err
 	}
@@ -690,24 +748,31 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 	}
 
 	// 5. Counters, FOR UPDATE in (limit_id, bucket_start) order.
-	// Authority changes spend no resource: no limit counts them, so a Lift,
-	// which carries no quote, is never refused by a sum limit (L5).
 	limits := auth.limits
-	if strings.HasPrefix(in.EffectType, "helm.authority.") {
-		limits = nil
-	}
 	counters, err := lockCounters(ctx, tx, caller.TenantID, limits, now, in)
 	if err != nil {
 		return err
 	}
 
+	earlier, open, err := s.earlierTryActed(ctx, tx, caller, attemptID, in.EffectType, in.Target)
+	if err != nil {
+		return err
+	}
+	// While nobody knows whether the earlier act happened, a person could not
+	// tell either: the work asks again once its outcome stands.
+	if open && from == "PROPOSED" {
+		return refuse(CodeFailedPrecondition, contracts.ReasonIdempotencyConflict,
+			"an earlier try of this work asked for an act of this kind on this target, and its outcome is not known yet; ask again when it is")
+	}
+
 	decideInput := Input{
+		EarlierTryActed:  earlier,
 		DisclosureDenied: disclosureDenied,
 		Projection:       in.projection,
 		Now:              now, PrincipalID: caller.PrincipalID, PrincipalFound: auth.principalFound, PrincipalActive: auth.principalActive,
 		EffectType: in.EffectType, EffectTypeFound: auth.effectTypeFound, RiskClass: auth.riskClass,
 		Target: in.Target, Args: args, Quote: in.Quote, ActiveStops: stops, Counters: counters.states,
-		Approval: approval, LiftsStop: liftedStop(in.EffectType, in.Target),
+		Approval:    approval,
 		MandateFree: mandateFree, PrincipalKind: auth.principalKind,
 	}
 	for _, m := range auth.chain {
@@ -718,6 +783,20 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 		decideInput.Chain = append(decideInput.Chain, link)
 	}
 	decision := Decide(decideInput)
+
+	// What no limit counts, only the owner's own approval can spend.
+	if unit, found := uncounted(in.assessed, limits); found && decision.Verdict == Allow {
+		return refuse(CodeFailedPrecondition, contracts.ReasonBudgetError,
+			"the effect spends %q, and no sum limit of its mandate counts that unit", unit)
+	}
+	// The adapter reads the provider before there is an attempt to run or an
+	// owner to ask (prepare.go). A model call reads no provider state: the
+	// inference endpoint that proposes it has priced it already, and a second
+	// transaction on every model call would buy nothing.
+	if from == "PROPOSED" && !in.prepared && decision.Verdict != Deny &&
+		in.EffectType != effectargs.ModelInference && s.adapters[in.EffectType] != nil {
+		return errUnprepared
+	}
 
 	// 6. Record the decision.
 	var mandate any
@@ -753,8 +832,13 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 			caller.TenantID, permitID, attemptID, argumentDigest, versions, now.Add(s.cfg.PermitTTL)); err != nil {
 			return err
 		}
+		// A permit nobody uses is cleared when it lapses.
+		if err := s.enqueue(ctx, tx, Job{Kind: JobExpire, TenantID: caller.TenantID, WorkspaceID: caller.WorkspaceID,
+			AttemptID: attemptID, RunAt: now.Add(s.cfg.PermitTTL)}); err != nil {
+			return err
+		}
 		return s.recordDecision(ctx, tx, decisionWrite{tenantID: caller.TenantID, attemptID: attemptID, from: from, state: "ADMITTED",
-			mandate: mandate, risk: risk, versions: auth.versions, permitID: permitID.String(), approval: approval})
+			mandate: mandate, risk: risk, once: in.onceDigest, versions: auth.versions, permitID: permitID.String(), approval: approval})
 	case Escalate:
 		expires := now.Add(s.cfg.ApprovalWindow)
 		if in.ApprovalExpiresAt != nil && in.ApprovalExpiresAt.Before(expires) {
@@ -765,13 +849,13 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 		// The escalation's timer, in the same transaction (TA §6.3). It is
 		// enqueued before the decision so that the receipt chain stays the
 		// last row lock the transaction takes on a pre-existing row.
-		if err := s.enqueue(ctx, tx, Job{Kind: JobExpireEscalation, TenantID: caller.TenantID, WorkspaceID: caller.WorkspaceID,
+		if err := s.enqueue(ctx, tx, Job{Kind: JobExpire, TenantID: caller.TenantID, WorkspaceID: caller.WorkspaceID,
 			AttemptID: attemptID, RunAt: expires}); err != nil {
 			return err
 		}
 		return s.recordDecision(ctx, tx, decisionWrite{tenantID: caller.TenantID, attemptID: attemptID, from: from, state: "ESCALATED",
 			reason: decision.Reason, mandate: mandate, risk: risk, approvalDigest: approvalDigest, expires: expires,
-			versions: auth.versions, approval: approval})
+			once: in.onceDigest, versions: auth.versions, approval: approval})
 	default:
 		return s.recordDecision(ctx, tx, decisionWrite{tenantID: caller.TenantID, attemptID: attemptID, from: from, state: "DENIED",
 			reason: decision.Reason, mandate: mandate, risk: risk, versions: auth.versions, approval: approval})
@@ -780,6 +864,7 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 
 // decisionWrite is one decision admission records. mandate, risk,
 // approvalDigest and expires are the attempt columns it sets (nil for NULL);
+// once is the once-digest a new attempt claims by being admitted or escalated;
 // versions, permitID and approval are what it was decided under, which its
 // receipt binds.
 type decisionWrite struct {
@@ -787,6 +872,7 @@ type decisionWrite struct {
 	reason                           contracts.ReasonCode
 	mandate, risk                    any
 	approvalDigest, expires          any
+	once                             []byte
 	versions                         []AuthorityVersion
 	permitID                         string
 	approval                         *ApprovalState
@@ -815,17 +901,22 @@ func (s *Service) recordDecision(ctx context.Context, tx *sql.Tx, w decisionWrit
 		SET state = $3, reason_code = $4, mandate_id = $5, risk_class = $6,
 		    approval_digest = CASE WHEN $9 = 'PROPOSED' THEN $7 ELSE approval_digest END,
 		    approval_expires_at = CASE WHEN $9 = 'PROPOSED' THEN $8 ELSE approval_expires_at END,
+		    once_digest = CASE WHEN $9 = 'PROPOSED' THEN NULLIF($10, ''::bytea) ELSE once_digest END,
 		    version = version + 1, updated_at = now()
 		WHERE tenant_id = $1 AND attempt_id = $2 AND state = $9
 		RETURNING workspace_id, version, updated_at, state, reason_code, effect_type, requester_principal_id,
 			requester_actor_id, mandate_id::text, risk_class, request_digest, target_digest, argument_digest,
 			approval_digest, approval_expires_at, quote, episode_id, organization_version_id`,
-		w.tenantID, w.attemptID, w.state, string(w.reason), w.mandate, w.risk, w.approvalDigest, w.expires, w.from).Scan(
+		w.tenantID, w.attemptID, w.state, string(w.reason), w.mandate, w.risk, w.approvalDigest, w.expires, w.from, w.once).Scan(
 		&d.WorkspaceID, &d.Version, &d.DecidedAt, &d.State, &d.ReasonCode, &d.EffectType, &d.RequesterPrincipalID,
 		&d.RequesterActorID, &mandate, &risk, &d.RequestDigest, &d.TargetDigest, &d.ArgumentDigest,
 		&d.ApprovalDigest, &expires, &quote, &episode, &organizationVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("attempt %s: decision update touched no %s row", w.attemptID, w.from)
+	}
+	if pqErr, ok := errors.AsType[*pq.Error](err); ok && pqErr.Code == "23505" && pqErr.Constraint == "authority_effect_attempts_once" {
+		return refuse(CodeAlreadyExists, contracts.ReasonIdempotencyConflict,
+			"another attempt already holds this act: it waits for a decision, is open, unknown or done; do not repeat it")
 	}
 	if err != nil {
 		return err
@@ -871,7 +962,7 @@ func resolveMandate(ctx context.Context, tx *sql.Tx, caller Caller, in ProposeIn
 
 // lockAuthority takes FOR SHARE on the authority rows in the global order and
 // records their versions.
-func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, effectType string, leaf uuid.UUID,
+func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, approver, effectType string, leaf uuid.UUID,
 	unlocked []mandates.Mandate) (lockedAuthority, error) {
 	var a lockedAuthority
 	var version int64
@@ -883,10 +974,13 @@ func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, effectType st
 
 	// The requester, the workload that carries its call (the token's act.sub),
 	// and every holder and delegator of the chain: a stop on any of them
-	// suspends the chain (coordinator decision, HELM-750; TA §4.1 item 6).
+	// suspends the chain (coordinator decision, HELM-750; TA §4.1 item 6). So
+	// does one on the person whose approval it needed.
 	principals := map[string]struct{}{caller.PrincipalID: {}}
-	if caller.ActorID != "" {
-		principals[caller.ActorID] = struct{}{}
+	for _, id := range []string{caller.ActorID, approver} {
+		if id != "" {
+			principals[id] = struct{}{}
+		}
 	}
 	for _, m := range unlocked {
 		principals[m.HolderID] = struct{}{}
@@ -913,6 +1007,9 @@ func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, effectType st
 		if id == caller.PrincipalID {
 			a.principalFound, a.principalKind, a.principalActive = true, kind, status == "active"
 		}
+		if id == approver {
+			a.approverActive = kind == string(mandates.PrincipalHuman) && status == "active"
+		}
 	}
 	if err := rows.Close(); err != nil {
 		return a, err
@@ -937,6 +1034,12 @@ func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, effectType st
 			}
 			a.versions = append(a.versions, AuthorityVersion{Kind: "mandate", Key: m.ID.String(), Version: m.Version})
 		}
+		if a.principalKind == string(mandates.PrincipalService) {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_mandates WHERE tenant_id = $1 AND parent_id = $2)`,
+				caller.TenantID, leaf).Scan(&chain[len(chain)-1].Delegates); err != nil {
+				return a, err
+			}
+		}
 		a.chain = chain
 	}
 
@@ -956,11 +1059,17 @@ func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, effectType st
 		a.versions = append(a.versions, AuthorityVersion{Kind: "effect_type", Key: effectType, Version: version})
 	}
 
+	// Authority changes spend no resource: no limit counts them, so a Lift,
+	// which carries no quote, is never refused by a sum limit (L5), and a limit
+	// that changes undoes no approval of a plan or a lift.
+	if strings.HasPrefix(effectType, "helm.authority.") {
+		return a, nil
+	}
 	chainIDs := make([]string, 0, len(a.chain))
 	for _, m := range a.chain {
 		chainIDs = append(chainIDs, m.ID.String())
 	}
-	lrows, err := tx.QueryContext(ctx, `SELECT limit_id, unit, measure, window_kind, limit_value, span, version FROM authority_limits
+	lrows, err := tx.QueryContext(ctx, `SELECT limit_id, unit, measure, window_kind, limit_value, span, mandate_id IS NULL, version FROM authority_limits
 		WHERE tenant_id = $1 AND (mandate_id = ANY ($2::uuid[]) OR mandate_id IS NULL)
 		ORDER BY limit_id FOR SHARE`, caller.TenantID, pq.Array(chainIDs))
 	if err != nil {
@@ -969,7 +1078,7 @@ func lockAuthority(ctx context.Context, tx *sql.Tx, caller Caller, effectType st
 	defer func() { _ = lrows.Close() }()
 	for lrows.Next() {
 		var l limitRow
-		if err := lrows.Scan(&l.id, &l.unit, &l.measure, &l.window, &l.value, &l.span, &version); err != nil {
+		if err := lrows.Scan(&l.id, &l.unit, &l.measure, &l.window, &l.value, &l.span, &l.ofTenant, &version); err != nil {
 			return a, err
 		}
 		a.limits = append(a.limits, l)
@@ -1009,9 +1118,30 @@ func principalStops(ctx context.Context, tx *sql.Tx, tenantID string, ids ...str
 // A tenant-wide stop does not cover helm.authority.narrow.v1: the plan only
 // narrows, which is what an operator needs during an incident. A stop on the
 // requester, on the workload that dispatches it or on the effect type does.
-func activeStops(ctx context.Context, tx *sql.Tx, tenantID, effectType string, a lockedAuthority) ([]string, error) {
+//
+// A lift waits only for a stop on the whole tenant, and that one for none. The
+// approver's own passkey signs what a lift ends, so who asks and who carries it
+// decide nothing, and if their stops counted, two of them could each keep the
+// other from being lifted. A stop on the approver counts, as it does when they
+// approve.
+func activeStops(ctx context.Context, tx *sql.Tx, tenantID, effectType, target string, arguments []byte, approver string, a lockedAuthority) ([]string, error) {
+	return stopsOn(ctx, tx, tenantID, stopScopes(tenantID, effectType, target, arguments, approver, a))
+}
+
+// stopScopes are the "kind:key" of every stop that covers the act.
+func stopScopes(tenantID, effectType, target string, arguments []byte, approver string, a lockedAuthority) []string {
+	if effectType == effectargs.AuthorityLift {
+		var keys []string
+		if approver != "" {
+			keys = append(keys, "principal:"+approver)
+		}
+		if args, err := effectargs.ParseAuthorityLift(arguments, target); err != nil || args.ScopeKind != "tenant" {
+			keys = append(keys, "tenant:"+tenantID)
+		}
+		return keys
+	}
 	keys := []string{"effect_type:" + effectType}
-	if effectType != effectargs.AuthorityNarrow && effectType != effectargs.AuthorityWorkReassignmentRevoke {
+	if !effectargs.OnlyNarrows(effectType) {
 		keys = append(keys, "tenant:"+tenantID)
 	}
 	for _, v := range a.versions {
@@ -1020,7 +1150,7 @@ func activeStops(ctx context.Context, tx *sql.Tx, tenantID, effectType string, a
 			keys = append(keys, v.Kind+":"+v.Key)
 		}
 	}
-	return stopsOn(ctx, tx, tenantID, keys)
+	return keys
 }
 
 // stopsOn returns the active stops whose "kind:key" is one of keys.

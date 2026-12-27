@@ -139,6 +139,9 @@ func (o *op) dispatchCreate(args createArgs) adapters.DispatchResult {
 	case len(found) > 1:
 		return notSent(adapters.Refuse(contracts.ReasonPreconditionFailed, "%d sandboxes already carry this attempt's label", len(found)))
 	}
+	if _, r := o.key(o.ctx); r != nil {
+		return notSent(r)
+	}
 	h, err := o.provider.Create(o.ctx, spec)
 	if err != nil {
 		return writeFailure(err)
@@ -206,6 +209,9 @@ func (o *op) dispatchExec(effectType string, args execArgs) adapters.DispatchRes
 	}
 	if info.Status != actuators.StatusRunning {
 		return notSent(adapters.Refuse(contracts.ReasonPreconditionFailed, "the sandbox %s is %s, not running", o.id, info.Status))
+	}
+	if _, r := o.key(o.ctx); r != nil {
+		return notSent(r)
 	}
 	res, err := o.provider.Exec(o.ctx, o.id, &actuators.ExecRequest{
 		Command: execArgv(o.attempt, args.Workdir, args.Command),
@@ -320,6 +326,9 @@ func (o *op) dispatchTerminate() adapters.DispatchResult {
 	}
 	if info.Status == actuators.StatusTerminated {
 		return notSent(adapters.Refuse(contracts.ReasonPreconditionFailed, "the sandbox %s is already terminated", o.id))
+	}
+	if _, r := o.key(o.ctx); r != nil {
+		return notSent(r)
 	}
 	if err := o.provider.Terminate(o.ctx, o.id); err != nil {
 		return writeFailure(err)

@@ -328,6 +328,7 @@ func TestHookClassifiesCodeAndBrowserTools(t *testing.T) {
 		t.Fatalf("execute_code that names the signing seed: denied=%v receipts=[%s]", denied, describeReceipts(receipts))
 	}
 	// The MCP server setup installs governs its own resources.
+	writeOwnMCPServer(t, filepath.Join(builtin.home, ".claude.json"), env.dataDir)
 	if denied, receipts := env.run(t, "ReadMcpResourceTool", map[string]any{"server": setupMCPServerName, "uri": "helm://x"}); denied || len(receipts) != 0 {
 		t.Fatalf("a resource of the HELM server was decided: denied=%v receipts=[%s]", denied, describeReceipts(receipts))
 	}

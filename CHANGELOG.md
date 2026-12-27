@@ -28,35 +28,381 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.15.0]
+
+A HELM hook that is broken, missing or ends quietly blocks, and it reads the
+script that a command runs. A stop, a budget and the owner's passkey hold in cases
+where they did not. An owner can connect accounts, stop an organization and start
+it again. If you use HELM in Claude Code, Codex, Hermes or DeepSeek, run
+`setup repair` once: the entries under Security say how. If you run the gateway,
+read the first entry under Changed before you upgrade: the database migrates, and
+going back means restoring a backup.
+
 ### Security
 
-- **A missing or broken HELM program no longer lets the action through in Codex
-  and DeepSeek.** Both run the action when a hook fails with anything but exit
-  code 2. The command that setup writes for them now turns every failure of the
-  program into exit code 2, so one that is missing, crashes or is killed blocks.
+- **The hook reads the script file a command runs, and decides more deletes.**
+  It reads the file (run by a shell, `source`, its own path, `python`, `node`, `ruby`,
+  `perl`, `php`, `lua`, `deno`, `bun`, `uv run` and similar) and refuses it when
+  it is seen to delete data or to run text nobody read, or when it cannot be
+  read. In a shell script it follows variables, functions with their arguments,
+  `cd`, and files the script fetches or writes and then runs. A harmless script
+  still runs. The hook also decides `aws s3 sync --delete` and the deletes of
+  `rclone`, `s3cmd`, `mc`, `gsutil`, `gcloud`, `az`, `helm`, `heroku`,
+  `railway`, `fly`, `doctl`, `eksctl`, `pulumi` and `rimraf`.
+  docs/reference/workstation-governance.md, "Script files", has the rules.
+  Not read is what `make`, `npm run` and `go run ./folder` start, also when they
+  are sent to another folder (`make -C`, `npm --prefix`): the hook decides these
+  commands by their own text.
+  **Your own scripts keep running.** At the first call of a session the hook
+  keeps the repository and its commit, and a script that still holds what it held
+  in that commit runs without being judged on its text. That is every script of
+  the repository a session starts in, whoever wrote it. Its arguments, its
+  environment and the files it loads are still looked at. A script that the
+  session wrote or changed is read, committed or not. When the hook refuses one,
+  the refusal names the line and one command, `helm-ai-kernel hook approve`, with
+  which you let exactly that content run in that repository. It asks for a yes in
+  a terminal, and the hook refuses a call of an agent that names it.
+  **What you may notice:** a new or changed script that deletes recursively,
+  force-pushes or removes cloud resources is now refused under the built-in
+  profile, as the same command is when typed. A session needs an id from its
+  client and a git repository for its scripts to be known; without them each
+  script is read. A call that writes `nvm.sh` or `sdkman-init.sh` is now a
+  protected write.
+  Commands that an agent types are refused more often than script files. By
+  default the hook refuses `python -m` (unit tests, venv, pip), code passed to
+  Python or Node on the command line, recursive deletes inside your project,
+  `.env` files and `curl` to your own machine. `hook approve` does not cover
+  these: run such a command yourself.
+- **PowerShell and Monitor calls of Claude Code reach the hook.** Programs and
+  well-known cmdlets with arguments that are written out are decided as the same
+  command in a POSIX shell; other PowerShell is refused under the built-in
+  profile. What a Monitor call runs is decided as a shell command, and a
+  WebSocket it opens as network egress. Run `helm-ai-kernel setup repair
+  claude-code` to install the new matcher.
+- **A write to an agent's instructions leaves a receipt.** This covers
+  `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, rules and memory files, written by a file
+  tool or in a shell; it passes where the profile lets the agent draft files.
+  What a client runs or follows later (its settings and hooks, skills, agents and
+  commands, and the tasks and settings of an editor) is a protected write.
+  A command that empties, moves away, locks or removes these settings is decided
+  as one that writes them.
+- **HELM's own MCP server is known by the entry that `setup` wrote.** Its tools
+  pass without a decision when the client's configuration holds that entry. A
+  server that has the name and another command is decided like every other.
+- **`setup` says when hooks are turned off.** Claude Code runs no hook where a
+  settings file holds `"disableAllHooks": true`, and a project can bring one.
+  `setup`, `setup status` and `doctor` name the file; the last two end with an
+  error.
+- **Receipts can be read and not changed.** A call that removes, renames or
+  writes a file under `receipts/` of the data directory is refused under every
+  profile.
+- **The work of one decision has a limit.** A command or script with very deep
+  nesting is refused, as is one that takes more reading than the limit.
+  When the hook runs out of time, its refusal now says so, and that nothing was
+  found against the call.
+- **`setup` names a HELM hook that somebody else wrote.** A project can hold the
+  hook of a colleague's install. When its program is not on your machine, that
+  hook blocks every matched call; when its data folder is not, it refuses every
+  call that needs a receipt. `setup`, `setup status` and `doctor` now name it and
+  say how to take it out; none of them removes it.
+- **The hook lets an action through only when HELM says yes.** Until now a yes was
+  exit code 0 without output. A HELM program that ended quietly gave the same
+  answer, so the action ran without a decision. An empty file does that, and an
+  interrupted upgrade can leave one. Codex and DeepSeek also ran the action when
+  the program was missing, crashed or was killed.
+  The hook command that setup writes now asks for exit code 90 as the yes (a new
+  flag, `hook pre-tool --explicit-allow`) and turns every other end into exit
+  code 2, which blocks. This holds for Claude Code, Codex and Hermes on macOS and
+  Linux, and for DeepSeek. On Windows, Claude Code and Hermes keep the old
+  command.
   For Codex, setup also writes `"onFailure": "block"`, which 0.173.0 and later
   read and which also covers a timeout; older versions still run the action when
   the hook freezes. This does not cover Codex on Windows.
   In every client, a hook that has not answered after 20 seconds now refuses the
-  call and leaves no ALLOW receipt of it. DeepSeek still runs the action if the hook is frozen until its timeout.
+  call and leaves no ALLOW receipt of it. DeepSeek still runs the action if the
+  hook is frozen until its timeout.
   The DeepSeek docs called the hook fail-closed, and setup wrote a `fail_closed`
   field that DeepSeek does not read. Both are gone.
-  **Update an existing install:** run `helm-ai-kernel setup status codex` or
-  `helm-ai-kernel setup status deepseek`, with the `--scope` you installed with,
-  then the `setup repair` command that it prints. In Codex, open `/hooks`
-  afterwards and approve the changed HELM hook: Codex skips it until you do.
+  **Update an existing install:** upgrading HELM leaves the old hook command in place. Run
+  `helm-ai-kernel setup status` in each project folder, without a client name, then
+  the `setup repair` command that it prints. With a client name and no
+  `--scope user` it looks only at the current project and does not see an install
+  for your whole user account. Codex and Hermes skip a changed hook until you
+  approve it: in Codex open `/hooks`, in Hermes accept the hook as on
+  first use.
+  **Before you go back to an older release,** run `setup remove` with this one. An
+  older program behind the new command blocks every matched call, and an older
+  `setup` does not recognise the command.
 - **`setup` no longer calls a Codex hook active.** Codex skips a new or changed
   hook until you approve it in `/hooks`, and HELM cannot see the approval.
   `setup`, `setup repair` and `setup status` now say so. `setup status codex`
   reports `configured_unverified` in the user scope, as it did in the project
   scope, and exits non-zero.
+- **Three repairs in the gateway close weaknesses of earlier releases.** An act
+  that was claimed before a stop could still be sent, and a stop of the person who
+  approved it did not hold it back. With `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED`
+  on, whoever held the gateway's database account could plant a passkey that
+  counted as the owner's. A plan with another holder could start stopped work
+  again. The entries under Changed say what holds now. **Update every gateway
+  instance.**
+
+### Added
+
+- `helm-gateway` publishes and closes a site's public page and attaches host
+  names to it: `page.release.publish`, `page.site.close`, `domain.host.attach`
+  and `domain.host.detach`. It signs the two records that the page edge serves
+  from, so whoever else writes the bucket cannot put a page up. The effects
+  exist when the seven `HELM_GATEWAY_PAGES_*` settings are set. See
+  [Gateway effect API](docs/architecture/gateway-effect-api.md).
+- `GetProvisionBudget` answers for a limit of a day or a month as well. The
+  response has two new fields, `window_start` and `window_end` (UTC), which are
+  absent for a lifetime limit. One read now counts up to 100,000 calls.
+- `HELM_GATEWAY_TENANT_LIFETIME_USD` and `HELM_GATEWAY_TENANT_MONTHLY_USD`
+  (chart `gateway.tenantLimit`) limit what one tenant spends, whatever its
+  organizations' own limits add up to. A tenant takes the setting at its next
+  `EnsurePrincipals` call. With such a limit every effect must quote
+  `usd_micros`, 0 when it costs nothing.
+- An approved `Lift` ends the stop when it is dispatched. It ends every stop that
+  is active on the same scope, or none when another is active by then. A
+  registered service asks for one with `helm.gateway.propose`, so an owner alone
+  can stop an organization and start it again. Every lift takes the approver's
+  own passkey, whatever `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` says, and so does
+  a plan that enrols a passkey once a person of the tenant has one. Of the other
+  stops only one on the whole tenant blocks a lift. The attempt's arguments are
+  `helm.authority.lift.v2`: the scope and the stops. A lift that an older gateway
+  stored must be asked for again.
+- `EndEpisode` ends the access of a worker's session at once, though its token
+  has some minutes left. The Control Plane calls it when it tears the session
+  down, with an execute token of its own workload.
 
 ### Changed
 
+- Gateway operators, before you upgrade:
+  - Scale the gateway Deployment to 0, wait until its Pods are gone, and take a
+    database backup. Migrations 24 to 33 run with `helm-gateway migrate`, and an
+    older gateway does not become ready on the new schema: going back means
+    restoring the backup. The backup does not know the accounts that owners
+    connected, and their access at the provider stays, so disconnect them before
+    you go back. Leave a GitHub installation that your old
+    `installationsFile` lists: disconnecting uninstalls the App, and the older
+    gateway needs it. An older gateway that
+    still runs would drop the timers of new permits, and it does not know that a
+    session has ended.
+  - An attempt that was admitted before the upgrade and not sent is not sent
+    afterwards. `helm-gateway migrate` prints how many there are. Soon after the
+    new gateway starts they are `CANCELLED` with `AUTHORITY_CHANGED`, and what
+    they held of a budget is free again. Propose the work again with a new
+    idempotency key; a person who had approved it is asked again. Attempts that
+    still wait for a person stay as they are.
+  - Without `gateway.database.bootstrap`, also grant the runtime role after
+    migrating: `SELECT` on `authority_confirmed_passkeys`, `SELECT, INSERT` on
+    `authority_ended_episodes`, and `SELECT, INSERT, UPDATE` on
+    `authority_connections` and `authority_page_names`. Do it before you start
+    0.15.0: without them `/readyz` says ready and every act is refused. If you turn
+    `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` on, set the `search_path` in the
+    gateway's database URL or in `PGOPTIONS`, and leave every schema out of it in
+    which the runtime role or `PUBLIC` may create tables: the gateway refuses to
+    start otherwise. The chart's bootstrap does both.
+  - `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` now holds for every gateway of a
+    database. Set it on all of them: one without it is not ready. Before you turn
+    it on, run `helm-gateway unconfirmed-passkeys` and confirm the passkeys you
+    know with `helm-gateway confirm-passkey --tenant T --credential ID`, both as
+    the schema owner. If it was on before the upgrade, do that right after
+    `helm-gateway migrate`: a passkey that is not confirmed approves nothing. To
+    turn it off, take it from every gateway and run
+    `helm-gateway drop-passkey-requirement`. Upgrade the chart and the program
+    together: with the setting on, the gateway refuses to start when its database
+    account, or a role it is a member of, may change what the passkeys rest on, as
+    the grants of older charts allow. See
+    [Humans and passkeys](docs/architecture/gateway-provisioning-api.md#humans-and-passkeys).
+  - `HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE` and the chart's
+    `gateway.github.installationsFile` are removed; `serve` refuses to start while
+    the variable is set. Each owner connects their GitHub account instead, which
+    needs `gateway.connect` and the GitHub App setting "Request user authorization
+    (OAuth) during installation" with the organization permission "Members: read".
+    Until then GitHub effects are refused.
+- Owners connect accounts and disconnect them: `CreateConnectLink`,
+  `ListConnections` and `RevokeConnection` on `AuthorityAdminService`, a public
+  `--connect-listen` listener for `/connect/callback`, tokens sealed per tenant
+  and connection with a keystore that must exist
+  (`helm-ai-kernel credential-keys init`). See
+  [Connected accounts](docs/architecture/gateway-connections.md).
+- An effect's adapter reads the provider before a proposal is stored, so nobody
+  is asked to approve an act that must fail.
+- An adapter can read what an effect spends, and which act it must not repeat,
+  from the signed bytes (`Assessor`). A money limit then counts an agent's
+  proposal whatever the agent quoted, an amount that no limit counts is refused
+  unless a person approves the act, and one act is one attempt whatever work
+  item asks for it. No adapter in this release does it yet.
+- The same work can be proposed again when the gateway did not send the act: it
+  was denied, its dispatch certainly failed, its permit lapsed unused, or its
+  account was disconnected. Before, a denial during a stop or over a budget was
+  the answer for that work for ever. An attempt that failed before the upgrade
+  stays the answer for its work. `idempotency_key` must not start with
+  `work:`: the gateway makes these keys itself. An unused permit is cleared when
+  it lapses, and its reservation is released, for a model call too.
+- A model provider that reports only the input or only the output tokens of a
+  call leaves it with its hold, as an estimate. Before, the missing half cost
+  nothing.
+- With `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` on, every approval needs the
+  approver's own passkey, whatever the risk, and an approval given without one
+  before the setting was on sends nothing afterwards. A reassignment can be
+  approved with that passkey too. Connecting an account needs the passkey of the
+  person who connects it: `CreateConnectLink` takes `owner_assertion` and
+  `owner_assertion_expires_at`, and one press makes one link. Disconnecting
+  needs none. Of two plans that were approved without a passkey only one can enrol
+  a tenant's first. A passkey counts when a person stands behind it: from the tenant's
+  founding, through a plan approved with such a passkey, or by the operator's
+  confirmation. The owner's passkey protects an open organization against its
+  workers and against a stolen Control Plane, as long as the owner sees the true
+  act. It does not protect against the gateway itself, its database accounts (the
+  administrator's too), or whoever opens the organization.
+- Authority fixes for every deployment, with the setting on or off:
+  - An organization, a team and a seat bound the authority of others and no
+    longer act themselves.
+  - A plan that re-creates, renames or brings back a node, or adds a dropped
+    limit back, keeps what its holder has spent and what is still in flight. The
+    node's budget page counts it too. Where an earlier release applied a plan
+    while a call was only estimated, it copied the estimate into the spent
+    amount, and it did not count the calls that were in flight. Apply a plan
+    after the upgrade: it counts the calls in flight. It counts the estimated
+    call twice, so the limit then allows less than its value, and the budget page
+    can report `incomplete_budget_lineage` for that node. If the rest is too
+    small, approve a higher limit.
+  - A plan locks its rows in the order that proposals, stops and other plans
+    use. They wait for each other and no longer end as a deadlock.
+  - A stop also holds back an act that was claimed and has not left. The gateway
+    reads the stops again when it gives the credential out, and the GitHub and
+    sandbox adapters ask again before each request that changes something. This holds for a
+    lift, a page and an act of a session that has ended too. The act ends as
+    `NOT_SENT` with `EMERGENCY_STOP_FENCED`. A request already on its
+    way to the provider is not recalled. A model call reads the stops once more
+    after its claim, and one that is held back gives its budget back. A sandbox on
+    the local Docker backend and a TON act without a wallet read them at the claim
+    only.
+  - A connect link that a stop ended no longer asks the provider for access.
+  - A stop of anyone that an act's records name holds the act back: who asked,
+    who approved, the workload that sends it, and the workload that carried each
+    of these calls. A plan and a reassignment read the stops once more in the
+    transaction that applies them.
+  - The answer of an outside service, and the settlement of a model call, is
+    written down once the database is back, when it was away for a moment and the
+    gateway still runs. Before, the act became `UNKNOWN`, and a model call kept
+    its whole hold.
+  - `Stop` refuses a revoked mandate. A plan that replaced a mandate left a stop
+    on the old one without effect, and the answer looked like a success.
+  - While a mandate is stopped, no plan gives its holder another one for the
+    same effects. A stop ends at the time it was given or by a lift. A mandate that the holder already had beside the
+    stopped one is not stopped with it.
+  - A cancelled call does not give a distinct value's place back.
+  - The risk class that an adapter declares is the floor for every effect. A plan
+    can raise it and no longer lowers it. `sandbox.exec` and the TON testnet
+    operations that the catalogue lists as high therefore always wait for a
+    person.
+  - A plan that only narrows adds a sum limit only in a unit that a limit of the
+    node, or of one above it, counts already. A limit of the whole tenant does not
+    make up for a missing one. The first limit in a unit needs a plan that a person approves.
+  - An approval ends with the person who gave it. When that person is stopped or
+    disabled before the act is sent, the act is cancelled, and a plan or a
+    reassignment is not applied.
+  - No plan and no reassignment that widens is applied once a stop that covers it
+    has answered. A stop that names one mandate has its turn after a plan that is
+    replacing that mandate, and is then refused: stop the new mandate or its
+    holder.
+  - The time of an approval, a permit and a single-use token is checked again
+    after the last wait for the database.
+- An account is connected only while its person is active and no stop covers the
+  tenant or that person, also when the link was made before. `ListConnections`
+  shows open links, `PENDING` and without `connected_at`, and `RevokeConnection`
+  ends them.
+- `ListEffectTypes` says in an effect's description when limits count the amounts
+  that the caller quotes.
+- Go callers: `effectargs.AuthorityLiftArgs` names a scope and its stops instead
+  of one `StopID`, and your own implementation of the effect service's client or
+  handler interface needs `EndEpisode`.
+- The model gateway answers 504 instead of 502 when a request reached the
+  provider and no usable answer came back, because its hold stays and a repeat
+  takes another. 502 now means that nothing is held for the call.
+- A provisioning plan no longer makes a new mandate for work that is stopped: it is
+  refused while a stop names the old mandate, one above it or a holder of these
+  (`EMERGENCY_STOP_FENCED`). Before, only a stop on a mandate held it back, so a
+  plan with another holder could start a stopped organization again. Lift the stop
+  first, or give the work to a new holder under a new node.
+- An agent whose work is tried again cannot repeat an act in other words on its
+  own. The same kind of act on the same target now needs a person's approval when
+  an earlier try of the work did it, when a person refused it or has it to
+  decide, or when it was cancelled. It is refused while nobody knows whether the
+  earlier one happened. This holds for its own `Propose` calls as well.
+
+### Fixed
+
+- A stopped node that one plan drops and a later one names again stays stopped,
+  whoever its new holder is.
+- A read-back that began inside the dispatch fence and found nothing no longer
+  records the act as failed when it ends after the fence.
+
+- A second try that asks word for word for an act of an earlier try hears that it
+  was asked for and how it stands, with `IDEMPOTENCY_CONFLICT`, instead of "no
+  such attempt".
+- A second try of a work item reads its work again. The gateway took its read
+  for the first try's, because both were word for word the same, and refused it
+  with "no such attempt". A read now belongs to the try that makes it. A Control
+  Plane can declare the same for an internal write that is a try's own
+  statement, such as its report (`Declaration.PerEpisode`). Every other act is
+  still done once for the work, whoever asks.
+- The model gateway prices what OpenAI bills. OpenAI writes its prompt cache
+  without being asked, at 1.25 times the input price, so a hold on an `openai`
+  route now uses that price and the ledger counts the written tokens. It bills a
+  request of more than 272,000 input tokens at 2 times the input prices and 1.5
+  times the output price, and the gateway now does the same. Holds rise by a
+  quarter of the input price, and to the long tariff for a request above 272,000
+  bytes. An `openai-compatible` route that names `cache_write_5m` is now held at
+  that price too. If an `openai` route names the higher price for a long context,
+  as the documentation asked, change it to the price below 272,000 tokens, or
+  long requests are counted twice as dear as they are. For a model without these
+  charges, set `cache_write_5m` to the input price and `long_context_above` to
+  twice `max_request_bytes`. Before a rollback to 0.14.1 or older, put the
+  higher price back and remove `long_context_above`: that release has no long tariff and
+  refuses a routes file that names the mark. See
+  [Model gateway](docs/architecture/model-gateway.md).
+- A request may name any model route by its id, and the gateway sends the
+  provider the route's own model.
+- The receipt of a completed model call names the model that answered, as the
+  provider reported it, in the observation's `source`. Before, it named only the
+  route's target, so a provider that changed the model behind a name left no
+  trace. The document's version does not change: older receipts, and verifiers
+  of earlier releases, keep working. After a rollback to 0.14.1 or older, a
+  repeated request to a route with `openrouter_upstream` is refused with
+  `upstream_unverified` when this release stored its answer.
 - **A failed gateway tool call says what was observed.** The MCP endpoint
   returned the typed `result` and its `observation` only for a call that
   succeeded. A call observed as `failed` now carries both, when the gateway
   recorded them. It is still an error with its `reason_code`.
+- `EnsurePrincipals` and `Propose` no longer end each other when both run at once
+  for the same principals. A registration locked them in the request's order and
+  a proposal in id order, so PostgreSQL could stop one of them, and a proposal
+  then answered `UNAVAILABLE` until it was tried again.
+
+### Known limits
+
+- Any person of the tenant who has a passkey can approve the end of a stop, also
+  of one that somebody else pressed. The gateway knows no owner of a single
+  organization: give passkeys only to people who may start every organization of
+  the tenant again.
+- One approval ends every stop that is active on the same scope, not only the
+  one that was asked for. A stop pressed after the request makes the lift end
+  none.
+- A stop and the end of a session are read when a model call is claimed and once
+  more just before it is sent. A stop that comes after that second look does not
+  hold the call back, and an answer that is already running continues. Each act
+  that the model then asks for is checked against the stop like any other.
+- When the answer to a write is lost and nothing is found after the dispatch
+  fence (three minutes by default), the gateway records the act as failed and
+  frees its budget. The provider can still carry out such a write later: look
+  there before you ask for the act again.
+- HELM does not read what `make`, `npm run` and `go run ./folder` start, also
+  when they are sent to another folder (`make -C`, `npm --prefix`): it decides
+  these commands by their own text.
 
 ## [0.14.1]
 
@@ -64,6 +410,9 @@ This release repairs what v0.14.0 did not hold: what an export copies, what
 `verify` reads, what a stop holds back, and what happens when the Claude Code
 hook fails. If you exported evidence, installed the Claude Code hook or run the
 gateway, read the first four entries under Security: each needs a step from you.
+
+Advisories: [exports that hold keys, GHSA-gqc7-xr6m-pp27](https://github.com/Mindburn-Labs/helm-ai-kernel/security/advisories/GHSA-gqc7-xr6m-pp27)
+and [a stop that did not hold a claimed change, GHSA-cgqf-mhwc-8f2h](https://github.com/Mindburn-Labs/helm-ai-kernel/security/advisories/GHSA-cgqf-mhwc-8f2h).
 
 ### Security
 

@@ -3,6 +3,7 @@ package shellscan
 import (
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/netdest"
@@ -10,25 +11,31 @@ import (
 
 func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 	if depth > maxWrapperDepth {
-		c.decide("wrapper nesting too deep to classify statically")
+		c.decideOrRefuseScript("wrapper nesting too deep to classify statically")
+		return
+	}
+	if !c.work.spend(statementWork) || len(args) > 0 && c.script != nil && c.callFunction(args, via, depth) {
 		return
 	}
 	for len(args) > 0 {
-		head := args[0]
+		head, given := args[0], args[1:]
 		if head.dynamic {
+			if c.script != nil {
+				c.classifyUnknownCommand(args, via, depth)
+			}
 			c.decide("dynamic command word cannot be classified statically")
 			return
 		}
 		if head.glob {
 			c.signal(SignalGlobCommand)
-			c.decide("glob in command position cannot be evaluated statically (fail-closed)")
+			c.decideOrRefuseScript("glob in command position cannot be evaluated statically (fail-closed)")
 			return
 		}
 		if c.isWrittenPath(head.text) {
 			// A command path created earlier in this same compound command is
 			// opaque executable source, even when invoked directly rather than
 			// through a shell or language interpreter.
-			c.decide("executes a script generated earlier in the command")
+			c.note("executes a script generated earlier in the command")
 			return
 		}
 		name := head.text
@@ -40,7 +47,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 			name = path.Base(cleaned)
 		}
 		if spec, ok := interpreterSpecFor(name); ok {
-			c.classifyInterpreter(name, args[1:], via, spec)
+			c.classifyInterpreter(name, args[1:], via, depth, spec)
 			return
 		}
 		switch {
@@ -50,15 +57,23 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				// sudo -s/-i (and long forms) launch a privileged shell —
 				// opaque regardless of any trailing command (fail-closed).
 				c.decide(name + " launches a privileged shell (fail-closed)")
-				return
+				if c.script == nil {
+					return
+				}
+				if fed := c.script.fed; fed != nil {
+					c.scoped(func() { c.classifyRunText(name, *fed, joinVia(via, name), depth) })
+				}
 			}
-			args = dropWrapperFlags("sudo", args[1:])
+			args = dropWrapperFlags("sudo", args[1:], c.script != nil)
 			via = joinVia(via, name)
 			// sudo takes NAME=value before the command; those words are its
 			// environment, not the program it runs.
 			for len(args) > 0 && !args[0].dynamic && assignmentWord(args[0].text) {
 				if variable, value, _ := strings.Cut(args[0].text, "="); tracksVariable(variable) {
 					c.env = append(c.env, envOverride{name: variable, value: value})
+				}
+				if variable, value, _ := strings.Cut(args[0].text, "="); c.script == nil {
+					c.give(variable, wordTok{text: value})
 				}
 				args = args[1:]
 			}
@@ -77,7 +92,10 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				tok := rest[i]
 				if tok.dynamic {
 					c.decide("env wrapper arguments cannot be resolved statically")
-					return
+					if c.script == nil {
+						return
+					}
+					continue // NAME="$(date)", or options and assignments of a variable
 				}
 				if tok.text == "--" {
 					commandIdx = i + 1
@@ -127,6 +145,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 						continue envScan
 					default:
 						c.decide("env with unrecognized flag " + tok.text + " (fail-closed)")
+						c.judgeBehindFlag(rest[i+1:], via, depth)
 						return
 					}
 					continue
@@ -172,6 +191,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 							continue envScan
 						default:
 							c.decide(fmt.Sprintf("env with unrecognized flag -%c (fail-closed)", cluster[j]))
+							c.judgeBehindFlag(rest[i+1:], via, depth)
 							return
 						}
 					}
@@ -180,6 +200,9 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				if name, value, ok := strings.Cut(tok.text, "="); ok {
 					if tracksVariable(name) {
 						c.env = append(c.env, envOverride{name: name, value: value})
+					}
+					if c.script == nil {
+						c.give(name, wordTok{text: value})
 					}
 					continue // VAR=value assignment
 				}
@@ -198,18 +221,27 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 			return
 		case name == "nice" || name == "nohup" || name == "time" || name == "command" || name == "builtin" || name == "stdbuf" || name == "setsid" || name == "exec":
 			c.signal(SignalEnvWrapper)
-			args = dropWrapperFlags(name, args[1:])
+			args = dropWrapperFlags(name, args[1:], c.script != nil)
 			via = joinVia(via, name)
 		case name == "xargs":
 			c.signal(SignalEnvWrapper)
 			if xargsUsesReplace(args[1:]) {
+				if c.script != nil {
+					c.classifyTokens(filledTemplate(args[1:]), joinVia(via, "xargs"), depth+1)
+				} else if template := filledTemplate(args[1:]); len(template) > 0 {
+					cmd := Command{Name: path.Base(template[0].text), Dynamic: true, Via: "xargs"}
+					for _, tok := range template {
+						cmd.Tokens = append(cmd.Tokens, tok.text)
+					}
+					c.guardRecords(cmd)
+				}
 				// With -I/--replace the command template contains the
 				// replacement token, so the executed command is data-driven
 				// and cannot be classified statically (fail-closed).
 				c.decide("xargs replacement-token template cannot be classified statically (fail-closed)")
 				return
 			}
-			args = dropWrapperFlags("xargs", args[1:])
+			args = dropWrapperFlags("xargs", args[1:], c.script != nil)
 			via = joinVia(via, "xargs")
 			if args != nil && len(args) == 0 {
 				c.decide("xargs invokes a command supplied only at runtime")
@@ -218,7 +250,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 			if args != nil {
 				// xargs appends stdin-derived arguments to the static template.
 				// Preserve that unknown operand through recursive classification.
-				args = append(args, wordTok{dynamic: true})
+				args = append(args, tokenOf(markUnread+markSeveral))
 			}
 		case name == "busybox":
 			c.signal(SignalEnvWrapper)
@@ -236,7 +268,18 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				tok := rest[i]
 				if tok.dynamic {
 					c.decide(name + " wrapper arguments cannot be resolved statically")
-					return
+					if c.script == nil {
+						return
+					}
+					if tok.single {
+						break // an operand, such as the time "timeout" takes
+					}
+					// Without quotes it is an operand, or options, or nothing.
+					c.classifyTokens(slices.Concat(args[:1], rest[i+1:]), via, depth+1)
+					if skip == 0 {
+						return
+					}
+					break
 				}
 				if tok.text == "--" {
 					i++
@@ -279,6 +322,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 						continue
 					}
 					c.decide(name + " with unrecognized flag " + tok.text + " (fail-closed)")
+					c.judgeBehindFlag(rest[i+1:], via, depth)
 					return
 				}
 				if !strings.HasPrefix(tok.text, "-") || tok.text == "-" {
@@ -326,6 +370,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 						continue
 					}
 					c.decide(name + " with unrecognized flag -" + string(ch) + " (fail-closed)")
+					c.judgeBehindFlag(rest[i+1:], via, depth)
 					return
 				}
 				i++
@@ -370,6 +415,9 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				return
 			}
 			args = rest[skip:]
+		case name == "eval" && c.script != nil:
+			c.classifyRunText(name, strings.Join(markedTexts(args[1:]), " "), joinVia(via, "eval"), depth)
+			return
 		case name == "eval":
 			c.signal(SignalEvalWrapper)
 			var b strings.Builder
@@ -400,38 +448,57 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				return
 			}
 			script := args[1]
+			if script.pipe != "" { // source <(tool completion): eval of what it prints
+				c.classifyRunText(name, script.pipe, joinVia(via, name), depth)
+				return
+			}
 			if script.dynamic {
-				c.decide(name + " with a dynamic script path (fail-closed)")
+				c.decideOrRefuseScript(name + " with a dynamic script path (fail-closed)")
 				return
 			}
 			if c.isWrittenPath(script.text) {
-				c.decide(name + " executes a script generated earlier in the command")
+				c.note(name + " executes a script generated earlier in the command")
 				return
 			}
-			c.guardScript(script.text)
+			c.judgeScript(script, "sh", args[2:], scriptSourced, via, depth)
 			c.record(Command{Name: name, Tokens: staticTokens(args), Via: via, Prefix: name})
 			return
 		case shellNames[name]:
 			c.signal(SignalShellInvocation)
 			rest := args[1:]
-			script, found, stdin, ambiguous, positional := scanShellScriptFlag(name, rest)
+			start := scanShellScriptFlag(name, rest)
+			script, positional := start.script, start.positional
+			if start.attached != "" {
+				c.scoped(func() { c.classifyString(start.attached, joinVia(via, name+" -c"), depth+1) })
+			}
 			switch {
-			case ambiguous:
-				c.decide(name + " wrapper arguments cannot be resolved statically")
+			case start.ambiguous:
+				c.decideOrRefuseScript(name + " wrapper arguments cannot be resolved statically")
 				return
-			case found && script.dynamic:
+			case start.found && c.script != nil && name != "pwsh" && name != "powershell":
+				given := rest[slices.Index(rest, script)+1:]
+				c.scoped(func() {
+					c.withArguments(given, func() { c.classifyRunText(name, script.markedText(), joinVia(via, name+" -c"), depth) })
+				})
+				return
+			case start.found && script.dynamic:
 				c.decide(name + " -c with a dynamic payload")
 				return
-			case found && (name == "pwsh" || name == "powershell"):
+			case start.found && (name == "pwsh" || name == "powershell"):
 				c.decide(name + " inline payload requires a PowerShell-aware decision (fail-closed)")
 				return
-			case found:
-				c.classifyString(script.text, joinVia(via, name+" -c"), depth+1)
+			case start.found:
+				c.scoped(func() { c.classifyString(script.text, joinVia(via, name+" -c"), depth+1) })
 				return
-			case stdin:
+			case start.stdin:
 				// No static script source: the shell reads commands from
 				// stdin (bare `bash`, `bash -s`, `bash -c` without operand,
 				// curl ... | bash). Opaque → fail closed.
+				if c.script != nil {
+					c.readInput(name, func(text string) {
+						c.scoped(func() { c.classifyRunText(name, text, joinVia(via, name+" stdin"), depth) })
+					})
+				}
 				c.decide(name + " reads commands from standard input (fail-closed)")
 				return
 			default:
@@ -441,10 +508,13 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				// itself was already required to be static by scanShellScriptFlag;
 				// later dynamic words are ordinary script arguments, not source.
 				if positional.text != "" && c.isWrittenPath(positional.text) {
-					c.decide(name + " executes a script generated earlier in the command")
+					c.note(name + " executes a script generated earlier in the command")
 					return
 				}
-				c.guardScript(positional.text)
+				// "bash --version" is returned as a positional and runs no file.
+				if index := slices.Index(rest, positional); positional.text != "" && !strings.HasPrefix(positional.text, "-") && !(syntaxCheckOnly(rest[:index]) && !slices.ContainsFunc(rest, func(tok wordTok) bool { return tok.text == "+n" })) {
+					c.judgeScript(positional, "sh", rest[index+1:], scriptNamed, via, depth)
+				}
 				c.record(Command{Name: name, Tokens: staticTokens(rest), Via: via, Prefix: name})
 				return
 			}
@@ -470,17 +540,51 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				Dynamic: dynamic,
 				dynamic: perToken,
 			}
+			if strings.Contains(head.text, "/") {
+				c.judgeScript(head, "", args[1:], scriptExecuted, via, depth)
+			}
+			if c.cdFuncs[name] {
+				c.cwdUnknown = true
+			}
+			c.noteRewriter(name, args)
+			c.noteHandled(name, args)
 			c.record(cmd)
+			if c.script != nil {
+				c.classifyBuiltin(name, args)
+				if c.removesOwnTemp(name, args) {
+					return
+				}
+			}
 			c.matchDestructive(cmd, args, via, depth)
+			c.matchScripts(name, args, via, depth)
+			if c.script != nil {
+				c.matchInScript(name, args, via, depth)
+			}
 			c.classifyWrappedNetworkTool(name, args, via, depth)
 			return
 		}
 		if args == nil {
 			c.decide(fmt.Sprintf("wrapper %q arguments cannot be resolved statically (fail-closed)", via))
+			c.judgeBehindFlag(given, via, depth)
 			return
 		}
 	}
 	// Wrapper chain consumed all tokens (e.g. bare `sudo`): nothing executes.
+}
+
+// syntaxCheckOnly reports "-n" among a shell's options: it reads the script
+// and runs nothing. An interactive shell ignores it.
+func syntaxCheckOnly(options []wordTok) bool {
+	check := false
+	for _, tok := range options {
+		if flags, short := strings.CutPrefix(tok.text, "-"); short && !strings.HasPrefix(flags, "-") {
+			if strings.Contains(flags, "i") {
+				return false
+			}
+			check = check || strings.Contains(flags, "n")
+		}
+	}
+	return check
 }
 
 // assignmentWord reports whether a word has the NAME=value shape of an
@@ -536,11 +640,15 @@ func (c *collector) classifyTrap(args []wordTok, via string, depth int) {
 		}
 	}
 	handler := args[handlerIndex]
-	if handler.dynamic {
+	if handler.dynamic && c.script == nil {
 		c.decide("trap handler cannot be resolved statically (fail-closed)")
 		return
 	}
 	if handler.text == "" || handler.text == "-" || handler.text == "-p" || handler.text == "-l" {
+		return
+	}
+	if c.script != nil { // it runs later, with what the variables hold then
+		c.script.traps = append(c.script.traps, handler.markedText())
 		return
 	}
 	c.classifyString(handler.text, joinVia(via, "trap"), depth+1)
@@ -566,5 +674,9 @@ func staticTokens(args []wordTok) []string {
 
 func (c *collector) record(cmd Command) {
 	c.guardOptionPaths(cmd)
+	c.guardRecords(cmd)
 	c.commands = append(c.commands, cmd)
+	if c.script != nil && !c.trusted {
+		c.work.scripted = append(c.work.scripted, cmd)
+	}
 }

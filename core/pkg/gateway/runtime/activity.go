@@ -139,7 +139,8 @@ type activityReadToken struct {
 }
 
 func (t activityReadToken) Token(ctx context.Context) (string, error) {
-	return t.credentials.Token(ctx, t.scope.TenantID, adapters.Effect{EffectType: "github.repository.get", Target: t.scope.Repository})
+	return t.credentials.Token(ctx, t.scope.TenantID, adapters.Effect{EffectType: "github.repository.get", Target: t.scope.Repository,
+		Invocation: &adapters.Invocation{TenantID: t.scope.TenantID, WorkspaceID: t.scope.WorkspaceID}})
 }
 
 func (a *activityRuntime) poll(ctx context.Context) {

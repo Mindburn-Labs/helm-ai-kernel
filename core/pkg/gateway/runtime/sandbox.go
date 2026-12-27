@@ -71,9 +71,12 @@ func sandboxFromEnv(getenv func(string) string, c *admission.Config) error {
 		return err
 	}
 	c.Adapters = append(c.Adapters, adapter)
-	// Sandbox effects take their key from the sandbox custody; everything
-	// else keeps the credentials it had (the GitHub App, or none).
-	c.Credentials = custody.Route{Sandbox: keys, Rest: c.Credentials}
+	router, ok := c.Credentials.(custody.Router)
+	if !ok {
+		router = custody.Router{}
+		c.Credentials = router
+	}
+	router["sandbox"] = keys
 	slog.Info("sandbox providers enabled", "providers", adapter.Providers())
 	return nil
 }
@@ -92,18 +95,4 @@ func readBounded(path string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("the file is larger than %d bytes", limit)
 	}
 	return raw, nil
-}
-
-// withoutSandboxRoute returns the credentials the sandbox route wraps: the
-// GitHub activity trail asks for GitHub tokens only, and must still see "no
-// GitHub App" as no credentials.
-func withoutSandboxRoute(c admission.Credentials) admission.Credentials {
-	route, ok := c.(custody.Route)
-	if !ok {
-		return c
-	}
-	if rest, ok := route.Rest.(admission.Credentials); ok && rest != nil {
-		return rest
-	}
-	return nil
 }

@@ -238,7 +238,7 @@ func TestPostgresStepUpProofOnTheWire(t *testing.T) {
 	admitted, err = w.approve(noteAttempt, w.decide(noteAttempt.GetAttemptId(), "decide-note-2"), "not a token at all")
 	w.wantAdmitted("a note with a proof that is no token", admitted, err)
 
-	// A stop lift, an authority change, needs one whatever its risk row says.
+	// A stop lift takes no proof, whatever its risk row says.
 	rows, err := authorityrows.New(w.db)
 	must(t, err)
 	must(t, rows.CreateEffectType(ctx, "tenant-a", effectargs.AuthorityLift, authorityrows.RiskLow))
@@ -268,17 +268,14 @@ func TestPostgresStepUpProofOnTheWire(t *testing.T) {
 		}
 		return resp.Msg.GetAttempt(), nil
 	}
-	_, err = approveAsA("decide-lift", "")
-	wantRPCError(t, "a lift without a proof", err, connect.CodePermissionDenied, contracts.ReasonStepUpRequired)
 	proofAsA := w.iss.token(t, testAudience, "tenant-a", "human-a", ScopeStepUp, jtiOf("proof-lift"),
 		binding(lift.GetAttemptId(), lift.GetPendingApproval().GetApprovalDigest(), "webauthn"))
-	approved, err := approveAsA("decide-lift", proofAsA)
-	must(t, err)
-	if approved.GetState() != gatewayv1.EffectAttemptState_EFFECT_ATTEMPT_STATE_ADMITTED || approved.GetApproval().GetApproverPrincipalId() != "human-a" {
-		t.Fatalf("a lift with a proof = %+v", approved)
+	for name, proof := range map[string]string{"without a proof": "", "with a proof": proofAsA} {
+		_, err = approveAsA("decide-lift", proof)
+		wantRPCError(t, "a lift "+name, err, connect.CodePermissionDenied, contracts.ReasonOwnerAssertionRequired)
 	}
-	if n := replayRows(t, w.db, "tenant-a", "decide-lift", "proof-lift"); n != 2 {
-		t.Fatalf("%d replay rows for the lift's decide token and proof, want 2", n)
+	if n := replayRows(t, w.db, "tenant-a", "decide-lift", "proof-lift"); n != 0 {
+		t.Fatalf("%d of the refused lift's tokens are used up", n)
 	}
 }
 

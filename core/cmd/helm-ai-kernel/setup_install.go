@@ -191,6 +191,8 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 	summary.ClientDetected = true
 	summary.ClientState = "configured"
 	summary.Warnings = setupSharedHookEntryWarnings(opts, summary.HookConfigPath, summary.BinaryPath)
+	observeForeignHooks(opts, &summary)
+	observeDisabledHooks(opts, &summary)
 	if opts.Target == "codex" {
 		summary.Warnings = append(summary.Warnings, codexHookApprovalWarning)
 	}

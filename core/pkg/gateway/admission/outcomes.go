@@ -341,10 +341,14 @@ func recordOutcome(ctx context.Context, tx *sql.Tx, signer ReceiptSigner, w outc
 		if w.outcome != adapters.OutcomeSucceeded && w.outcome != adapters.OutcomeFailed {
 			return fmt.Errorf("admission: %s needs a SUCCEEDED or FAILED outcome, not %q", w.to, w.outcome)
 		}
+		// A failure that released the reservation is certain, and only then may
+		// the act be proposed again (schema 024).
+		certain := w.outcome == adapters.OutcomeFailed && w.reservation == "released"
 		row = tx.QueryRowContext(ctx, `UPDATE authority_effect_attempts
-			SET state = $4, outcome = $5, outcome_basis = $4, reason_code = $6, version = version + 1, updated_at = now()
+			SET state = $4, outcome = $5, outcome_basis = $4, reason_code = $6, certainly_failed = $7,
+				version = version + 1, updated_at = now()
 			WHERE tenant_id = $1 AND attempt_id = $2 AND state = $3
-			RETURNING `+outcomeColumns, w.tenantID, w.attemptID, w.from, w.to, string(w.outcome), string(w.reason))
+			RETURNING `+outcomeColumns, w.tenantID, w.attemptID, w.from, w.to, string(w.outcome), string(w.reason), certain)
 	case "SETTLED":
 		if w.outcome != "" {
 			return errors.New("admission: SETTLED keeps the outcome its transaction recorded")

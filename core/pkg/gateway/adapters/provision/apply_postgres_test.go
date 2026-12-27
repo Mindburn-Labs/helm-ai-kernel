@@ -89,6 +89,7 @@ func newProvisionFixtureWithPlan(t *testing.T, initial func(*provisionFixture) [
 		`GRANT USAGE ON SCHEMA ` + pq.QuoteIdentifier(schema) + ` TO ` + pq.QuoteIdentifier(role),
 		`GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ` + pq.QuoteIdentifier(schema) + ` TO ` + pq.QuoteIdentifier(role),
 		`REVOKE UPDATE ON authority_distinct_values, authority_token_replay, authority_provision_limits FROM ` + pq.QuoteIdentifier(role),
+		`GRANT DELETE ON authority_token_replay TO ` + pq.QuoteIdentifier(role),
 	} {
 		_, err = owner.ExecContext(ctx, stmt)
 		provisionMust(t, err)
@@ -172,6 +173,7 @@ func (f *provisionFixture) effect(raw []byte) adapters.Effect {
 	f.t.Helper()
 	var doc struct {
 		Schema string `json:"schema"`
+		OrgRef string `json:"org_ref"`
 	}
 	provisionMust(f.t, json.Unmarshal(raw, &doc))
 	id := uuid.NewString()
@@ -181,7 +183,7 @@ func (f *provisionFixture) effect(raw []byte) adapters.Effect {
 			(tenant_id, attempt_id, workspace_id, idempotency_key, request_digest, requester_principal_id,
 			 effect_type, target, target_digest, argument_digest, state)
 			VALUES ($1, $2::uuid, 'workspace-provision', $2::text, $3, $4, $5, $6, $3, $3, 'DISPATCHING')`,
-			provisionTenant, id, digest[:], provisioner, doc.Schema, provisionOrg)
+			provisionTenant, id, digest[:], provisioner, doc.Schema, doc.OrgRef)
 		if err != nil || doc.Schema == effectargs.AuthorityNarrow {
 			return err
 		}
@@ -190,7 +192,7 @@ func (f *provisionFixture) effect(raw []byte) adapters.Effect {
 			VALUES ($1, $2, $3, 'APPROVED', $4)`, provisionTenant, id, provisionOwner, digest[:])
 		return err
 	}))
-	return adapters.Effect{EffectType: doc.Schema, Target: provisionOrg, Arguments: raw,
+	return adapters.Effect{EffectType: doc.Schema, Target: doc.OrgRef, Arguments: raw,
 		Invocation: &adapters.Invocation{TenantID: provisionTenant, AttemptID: id, RequesterPrincipalID: provisioner}}
 }
 
@@ -333,7 +335,20 @@ func (f *provisionFixture) seedCounter(limit uuid.UUID, bucket time.Time, used, 
 	f.t.Helper()
 	provisionMust(f.t, f.rows.InTenant(f.ctx, provisionTenant, func(tx *authorityrows.Tx) error {
 		_, err := tx.SQL().ExecContext(f.ctx, `INSERT INTO authority_counters (tenant_id, limit_id, bucket_start, used, reserved)
-			VALUES ($1, $2, $3, $4, $5)`, provisionTenant, limit, bucket, used, reserved)
+			VALUES ($1, $2, $3, $4, $5) ON CONFLICT (tenant_id, limit_id, bucket_start)
+			DO UPDATE SET used = EXCLUDED.used, reserved = EXCLUDED.reserved`, provisionTenant, limit, bucket, used, reserved)
+		return err
+	}))
+}
+
+// seeProject records one distinct value on a limit whose counter it opens.
+func (f *provisionFixture) seeProject(limit uuid.UUID, bucket time.Time, value string) {
+	f.t.Helper()
+	f.seedCounter(limit, bucket, 1, 0)
+	digest := sha256.Sum256([]byte(value))
+	provisionMust(f.t, f.rows.InTenant(f.ctx, provisionTenant, func(tx *authorityrows.Tx) error {
+		_, err := tx.SQL().ExecContext(f.ctx, `INSERT INTO authority_distinct_values (tenant_id, limit_id, bucket_start, value_digest, attempt_id)
+			VALUES ($1, $2, $3, $4, $5)`, provisionTenant, limit, bucket, digest[:], f.firstID)
 		return err
 	}))
 }
@@ -402,8 +417,9 @@ func TestPostgresProvisionRevokedNodePreservesFenceAndBudget(t *testing.T) {
 					}))
 				}
 				if state == "lifted-stop" {
-					provisionMust(t, f.rows.Lift(f.ctx, provisionTenant, stop.ID,
-						authorityrows.WideningApproval{RequesterID: provisioner, ApproverID: provisionOwner}))
+					provisionMust(t, f.rows.InTenant(f.ctx, provisionTenant, func(tx *authorityrows.Tx) error {
+						return tx.Lift(f.ctx, stop.Scope, []uuid.UUID{stop.ID}, authorityrows.WideningApproval{RequesterID: provisioner, ApproverID: provisionOwner})
+					}))
 				}
 			}
 			version := f.scalar(`SELECT version FROM authority_mandates WHERE mandate_id = $1`, old)
@@ -451,17 +467,9 @@ func TestPostgresProvisionCarryOverWaitsForSettlement(t *testing.T) {
 	f.seedCounter(limit.ID, bucket, 13, 7)
 	f.seedCounter(limit.ID, bucket.Add(-24*time.Hour), 3, 2)
 	distinct := f.limit(old, "projects")
+	f.seeProject(distinct.ID, bucket, "project-one")
+	f.seeProject(distinct.ID, bucket, "project-two")
 	f.seedCounter(distinct.ID, bucket, 2, 0)
-	provisionMust(t, f.rows.InTenant(f.ctx, provisionTenant, func(tx *authorityrows.Tx) error {
-		for _, value := range []string{"project-one", "project-two"} {
-			digest := sha256.Sum256([]byte(value))
-			if _, err := tx.SQL().ExecContext(f.ctx, `INSERT INTO authority_distinct_values (tenant_id, limit_id, bucket_start, value_digest, attempt_id)
-				VALUES ($1, $2, $3, $4, $5)`, provisionTenant, distinct.ID, bucket, digest[:], f.firstID); err != nil {
-				return err
-			}
-		}
-		return nil
-	}))
 	effect := f.effect(f.plan(effectargs.AuthorityProvision, f.original.Digest, "v2", 200))
 	settlement, pid := f.begin()
 	defer settlement.Rollback()
@@ -582,6 +590,23 @@ func TestPostgresProvisionRollbackAndRestrictedTenantIsolation(t *testing.T) {
 	provisionMust(t, f.db.QueryRowContext(f.ctx, `SELECT rolsuper OR rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&bypass))
 	if bypass {
 		t.Fatal("proof ran as an RLS bypass role")
+	}
+}
+
+// What a plan applied before a stop is reported as applied when it is sent
+// again: the stop holds back only a plan that would still change something.
+func TestPostgresAStopLeavesAnAppliedPlan(t *testing.T) {
+	f := newProvisionFixture(t)
+	next := f.effect(f.plan(effectargs.AuthorityProvision, f.original.Digest, "v2", 200))
+	provisionMust(t, f.rows.InTenant(f.ctx, provisionTenant, func(tx *authorityrows.Tx) error {
+		_, err := tx.SQL().ExecContext(f.ctx, `INSERT INTO authority_stops (tenant_id, stop_id, scope_kind, scope_key, reason, issued_by)
+			VALUES ($1, gen_random_uuid(), 'tenant', $1, 'incident', $2)`, provisionTenant, provisionOwner)
+		return err
+	}))
+	f.wantSent(f.dispatch(f.effect(f.first)))
+	f.wantRefused(f.dispatch(next), contracts.ReasonEmergencyStopFenced)
+	if after := f.applied(); after.Revision != 1 || after.Digest != f.original.Digest {
+		t.Fatalf("the record changed: %+v", after)
 	}
 }
 

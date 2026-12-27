@@ -10,6 +10,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/crypto"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/custody"
 )
 
 // configWithSigner is an admission config holding the gateway's receipt signer.
@@ -57,7 +58,7 @@ func TestSandboxEffectsAreWiredFromTheConfigurationFile(t *testing.T) {
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := configWithSigner(t, githubStub{})
+	c := configWithSigner(t, custody.Router{"github": githubStub{}})
 	if err := sandboxFromEnv(getenvOf(map[string]string{envSandboxConfigFile: cfg}), &c); err != nil {
 		t.Fatal(err)
 	}
@@ -87,18 +88,6 @@ func TestSandboxEffectsAreWiredFromTheConfigurationFile(t *testing.T) {
 	got, err = c.Credentials.Token(ctx, "t", adapters.Effect{EffectType: "github.repository.get", Target: "github.com/o/r"})
 	if err != nil || got != "github-installation-token" {
 		t.Fatalf("github token = %q, %v", got, err)
-	}
-	// The GitHub activity trail still sees the GitHub credentials alone, and
-	// sees none when there is no GitHub App.
-	if _, ok := withoutSandboxRoute(c.Credentials).(githubStub); !ok {
-		t.Fatalf("the activity trail's credentials = %T", withoutSandboxRoute(c.Credentials))
-	}
-	bare := configWithSigner(t, nil)
-	if err := sandboxFromEnv(getenvOf(map[string]string{envSandboxConfigFile: cfg}), &bare); err != nil {
-		t.Fatal(err)
-	}
-	if withoutSandboxRoute(bare.Credentials) != nil {
-		t.Fatal("sandbox credentials were taken for GitHub App credentials")
 	}
 }
 

@@ -27,6 +27,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	testkit "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/testkit/github"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
@@ -77,7 +78,7 @@ func (g *fakeGitHub) Declarations() []adapters.Declaration {
 }
 
 func (g *fakeGitHub) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, adapters.Refuse(contracts.ReasonSchemaViolation, "not used")
+	return &adapters.Preparation{}, nil
 }
 
 func (g *fakeGitHub) Dispatch(ctx context.Context, creds adapters.TokenSource, effect adapters.Effect, digest []byte) adapters.DispatchResult {
@@ -140,15 +141,16 @@ func (g *fakeGitHub) Observe(ctx context.Context, creds adapters.TokenSource, ef
 	return adapters.ObserveResult{Outcome: adapters.OutcomeSucceeded, Observation: o}
 }
 
-// githubApp is the real custody against a fake GitHub App token endpoint.
-func githubApp(t *testing.T, installations ...[]byte) *custody.GitHubApp {
+// githubApp is the real custody against a fake GitHub App token endpoint, with
+// tenant-a connected to the Mindburn-Labs installation.
+func githubApp(t *testing.T) *custody.GitHubApp {
 	t.Helper()
-	return githubAppForTokens(t, nil, installations...)
+	return githubAppForTokens(t, nil, testkit.Installed(map[[2]string]int64{{"tenant-a", "mindburn-labs"}: 7}))
 }
 
 // Explicit fixture tokens connect real App custody to the shared HTTP GitHub
 // double; the original walking-skeleton callers retain minted credentials.
-func githubAppForTokens(t *testing.T, tokens map[string]string, installations ...[]byte) *custody.GitHubApp {
+func githubAppForTokens(t *testing.T, tokens map[string]string, installations custody.Installations) *custody.GitHubApp {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	must(t, err)
@@ -175,14 +177,7 @@ func githubAppForTokens(t *testing.T, tokens map[string]string, installations ..
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": token, "expires_at": time.Now().Add(time.Hour).UTC()})
 	}))
 	t.Cleanup(api.Close)
-	mapping := []byte(`{"installations":[{"tenant_id":"tenant-a","owner":"Mindburn-Labs","installation_id":7,"repositories":["Mindburn-Labs/example"]}]}`)
-	if len(installations) > 1 {
-		t.Fatal("the fixture accepts one explicit installation map")
-	}
-	if len(installations) == 1 {
-		mapping = installations[0]
-	}
-	app, err := custody.NewGitHubApp("1234", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), mapping, api.URL)
+	app, err := custody.NewGitHubApp("1234", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), installations, api.URL)
 	must(t, err)
 	return app
 }

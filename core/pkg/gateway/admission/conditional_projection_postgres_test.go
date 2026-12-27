@@ -54,6 +54,7 @@ func TestPostgresConditionalOwnerProjectedDraft(t *testing.T) {
 			svc, err := New(f.runtime, Config{ProjectionDirectory: dir, OwnerAssertionRequired: true, ReceiptSigner: testReceiptSigner,
 				Credentials: lifecycleGitHubCredentials{token: fake.Token()}, Adapters: []adapters.Adapter{f.adapter, githubadapter.New(githubadapter.WithBaseURL(counter.URL))}})
 			must(t, err)
+			must(t, svc.RequireOwnerPasskeys(ctx))
 			const head = "helm/public-threshold"
 			branch, _, err := svc.Propose(ctx, human, lifecycleWrite("public-threshold", 0, fake.BaseSHA()))
 			must(t, err)
@@ -120,9 +121,18 @@ func TestPostgresConditionalOwnerProjectedDraft(t *testing.T) {
 			_, _, err = svc.Propose(ctx, worker, in)
 			wantRefusal(t, "ordinary actor cannot supply a projection", err, CodeInvalidArgument, contracts.ReasonSchemaViolation)
 
+			// A refused proposal reads nothing from the provider.
+			if requests.Load() != requestsBefore {
+				t.Fatal("a refused proposal reached the provider")
+			}
 			before := len(f.chainRows(tenantA, workspace))
 			a, dup, err := svc.Propose(ctx, caller, in)
 			must(t, err)
+			// A denial reads nothing; an admitted slot is prepared first.
+			proposed := requests.Load()
+			if (a.State == "DENIED") != (proposed == requestsBefore) {
+				t.Fatalf("a %s slot made %d provider requests while proposed", a.State, proposed-requestsBefore)
+			}
 			if dup || a.MandateID == "" || a.RequesterPrincipalID != projectionPrincipal {
 				t.Fatalf("unbound scheduler proposal: %+v", a)
 			}
@@ -135,16 +145,18 @@ func TestPostgresConditionalOwnerProjectedDraft(t *testing.T) {
 			}
 
 			ordinary.MandateID = a.MandateID
+			// Neither does a denial, nor the replay of a stored attempt.
+			requestsAfter := requests.Load()
 			other, _, err := svc.Propose(ctx, worker, ordinary)
 			must(t, err)
 			wantState(t, "direct actor cannot use scheduler mandate", other, "DENIED", contracts.ReasonMandateInactive)
-			if requests.Load() != requestsBefore {
-				t.Fatal("admission reached the provider")
-			}
 			replayed, dup, err := svc.Propose(ctx, caller, in)
 			must(t, err)
 			if !dup || replayed.ID != a.ID {
 				t.Fatal("same slot produced a second attempt")
+			}
+			if requests.Load() != requestsAfter {
+				t.Fatal("a denial or a replay reached the provider")
 			}
 			permits := func(claimed bool) int {
 				q := "SELECT count(*) FROM authority_permits WHERE attempt_id=$1"
@@ -187,13 +199,13 @@ func TestPostgresConditionalOwnerProjectedDraft(t *testing.T) {
 				sent := requests.Load()
 				_, _, err = svc.Dispatch(ctx, caller, a.ID)
 				must(t, err)
-				if sent <= requestsBefore || requests.Load() != sent || fake.AppliedPull(head) != 1 || permits(true) != 1 {
+				if sent <= proposed || requests.Load() != sent || fake.AppliedPull(head) != 1 || permits(true) != 1 {
 					t.Fatal("expected exactly one claimed provider write")
 				}
 				return
 			}
-			if requests.Load() != requestsBefore || fake.AppliedPull(head) != 0 {
-				t.Fatal("an ineligible slot reached GitHub")
+			if requests.Load() != proposed || fake.AppliedPull(head) != 0 {
+				t.Fatal("an ineligible slot reached GitHub after it was proposed")
 			}
 		})
 	}

@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"slices"
 	"sort"
@@ -402,6 +403,8 @@ type ModelCallClaim struct {
 	Route, API string
 	// HeldMicros is the admitted quote in usd_micros.
 	HeldMicros int64
+	// Fence is when the call counts as lost, by the clock of this process.
+	Fence time.Time
 }
 
 // ClaimModelCall claims the permit of an ADMITTED model.inference attempt for
@@ -413,6 +416,12 @@ type ModelCallClaim struct {
 // a refused claim leaves it CANCELLED with the reason, and an attempt that is
 // not ADMITTED (already claimed by a concurrent request, or decided otherwise)
 // is unchanged. Either way the attempt is returned as stored.
+//
+// A stop or the end of the session that waited for the claim answers before the
+// call leaves. So both are read once more after the claim. A claim that comes with
+// an error must not be sent: the caller settles it as ModelCallNotSent, or its hold
+// stays. The error is an *Error for a stop or an ended session, and any other when
+// they could not be read.
 func (s *Service) ClaimModelCall(ctx context.Context, caller Caller, attemptID string, fence time.Duration) (*ModelCallClaim, Attempt, error) {
 	if err := checkCaller(caller); err != nil {
 		return nil, Attempt{}, err
@@ -424,6 +433,8 @@ func (s *Service) ClaimModelCall(ctx context.Context, caller Caller, attemptID s
 		return nil, Attempt{}, errors.New("admission: a model call needs a positive fence")
 	}
 	var claim *ModelCallClaim
+	var c *claimed
+	lost := time.Now().Add(fence)
 	err := s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
 		if err := requireWorkload(ctx, tx, caller); err != nil {
 			return err
@@ -442,7 +453,7 @@ func (s *Service) ClaimModelCall(ctx context.Context, caller Caller, attemptID s
 			return nil
 		}
 		a.fence = fence
-		c, err := s.claim(ctx, tx, a, caller)
+		c, err = s.claim(ctx, tx, a, caller)
 		if err != nil || c == nil {
 			return err
 		}
@@ -461,13 +472,33 @@ func (s *Service) ClaimModelCall(ctx context.Context, caller Caller, attemptID s
 			return err
 		}
 		claim = &ModelCallClaim{TenantID: a.tenantID, WorkspaceID: a.workspaceID, AttemptID: a.id,
-			PermitID: c.effect.Invocation.PermitID, ClaimID: c.claimID.String(), Route: *args.Route, API: *args.API, HeldMicros: held}
+			PermitID: c.effect.Invocation.PermitID, ClaimID: c.claimID.String(), Route: *args.Route, API: *args.API, HeldMicros: held, Fence: lost}
 		return nil
 	})
 	if err != nil {
 		return nil, Attempt{}, err
 	}
-	attempt, err := s.Get(ctx, caller, attemptID)
+	if claim == nil {
+		attempt, err := s.Get(ctx, caller, attemptID)
+		return nil, attempt, err
+	}
+	var attempt Attempt
+	err = s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) (err error) {
+		if err := requireOpenEpisode(ctx, tx, c.dispatcher); err != nil {
+			return err
+		}
+		stops, err := stopsOn(ctx, tx, c.tenantID, c.stopScopes)
+		if err != nil {
+			return err
+		}
+		if len(stops) > 0 {
+			return refuse(CodePermissionDenied, contracts.ReasonEmergencyStopFenced, "a stop came after the model call was claimed and before it was sent")
+		}
+		if attempt, err = loadAttempt(ctx, tx, caller, attemptID); err != nil {
+			return err
+		}
+		return s.discloseAttempt(ctx, tx, caller, attempt, attempt.LatestObservation != nil)
+	})
 	return claim, attempt, err
 }
 
@@ -488,8 +519,9 @@ const (
 	// generated is not known. The attempt is UNKNOWN with the hold counted as
 	// estimated, and it is never dispatched again.
 	ModelCallCut
-	// ModelCallNotSent: the provider refused the request before generating
-	// anything. The attempt is OBSERVED(FAILED) and the hold is released.
+	// ModelCallNotSent: the call did not leave, or the provider refused the
+	// request before generating anything. The attempt is OBSERVED(FAILED) and the
+	// hold is released.
 	ModelCallNotSent
 )
 
@@ -499,6 +531,9 @@ type ModelCallOutcome struct {
 	// ServingProvider is the downstream named by the router response. Empty for
 	// direct providers and routes that do not require downstream attribution.
 	ServingProvider *ModelServingProvider
+	// Model is the model the provider's completed response says it came from,
+	// which can be another than the route asked for. Empty when it names none.
+	Model string
 	// Reason is why a NotSent call failed, or why a Cut one is unknown.
 	Reason contracts.ReasonCode
 	// ConfirmedMicros is the consumption the provider reported, priced by the
@@ -534,6 +569,9 @@ type ModelServingProvider struct {
 	Name string `json:"name"`
 }
 
+// MaxModelNameBytes bounds the reported model name an outcome records.
+const MaxModelNameBytes = 256
+
 var (
 	servingProviderSlug = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 	servingProviderName = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9 ._-]{0,62}[A-Za-z0-9])?$`)
@@ -549,7 +587,25 @@ func (p ModelServingProvider) ObservationSource() string {
 	return modelObservationSource + "/openrouter/" + p.Slug + "/" + p.Name
 }
 
+// observationSource names where the call's answer came from: the gateway, the
+// provider behind a router, and the model the response named. The stored
+// observation and the signed outcome both carry it.
+func (o ModelCallOutcome) observationSource() string {
+	source := modelObservationSource
+	if o.ServingProvider != nil {
+		source = o.ServingProvider.ObservationSource()
+	}
+	if o.Model != "" {
+		source += "?model=" + url.QueryEscape(o.Model)
+	}
+	return source
+}
+
 func (o ModelCallOutcome) validate() error {
+	if o.Model != "" && (len(o.Model) > MaxModelNameBytes || len(o.EvidenceDigest) != 32 ||
+		(o.Result != ModelCallConfirmed && o.Result != ModelCallEstimated)) {
+		return errors.New("admission: a reported model requires a bounded name and a completed response digest")
+	}
 	if p := o.ServingProvider; p != nil && (!p.Valid() || len(o.EvidenceDigest) != 32 ||
 		(o.Result != ModelCallConfirmed && o.Result != ModelCallEstimated)) {
 		return errors.New("admission: serving provider requires bounded identifiers and a completed response digest")
@@ -657,15 +713,11 @@ func (s *Service) settleModelCallTx(ctx context.Context, tx *sql.Tx, a lockedAtt
 	// which the outcome's receipt binds.
 	var observationID int64
 	observe := func(outcome adapters.Outcome, trust string) error {
-		source := modelObservationSource
-		if out.ServingProvider != nil {
-			source = out.ServingProvider.ObservationSource()
-		}
 		var inserted sql.NullInt64
 		err := tx.QueryRowContext(ctx, `INSERT INTO authority_observations (tenant_id, attempt_id, source, trust_class, outcome, evidence_digest)
 			VALUES ($1, $2, $3, $4, $5, $6)
 			ON CONFLICT (tenant_id, attempt_id, evidence_digest) WHERE evidence_digest IS NOT NULL
-			DO NOTHING RETURNING observation_id`, tenantID, attemptID, source, trust, string(outcome), evidence).Scan(&inserted)
+			DO NOTHING RETURNING observation_id`, tenantID, attemptID, out.observationSource(), trust, string(outcome), evidence).Scan(&inserted)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

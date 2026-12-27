@@ -188,7 +188,7 @@ func (s *Service) FindRetainedWorkEffect(ctx context.Context, caller Caller, in 
 	if caller.Reassignment == nil {
 		return Attempt{}, false, nil
 	}
-	in, err := prepareWorkEffect(caller, in)
+	in, err := s.prepareWork(caller, in)
 	if err != nil {
 		return Attempt{}, false, err
 	}
@@ -199,24 +199,61 @@ func (s *Service) FindRetainedWorkEffect(ctx context.Context, caller Caller, in 
 			return err
 		}
 		var id string
+		digest := workEffectDigest(caller, in)
+		if in.identityEpisode != "" {
+			// A read's identity holds the episode that made it, so the grant's
+			// member is found under its own.
+			if digest, err = memberReadDigest(ctx, tx, caller, in); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRowContext(ctx, `SELECT m.attempt_id::text
 			FROM authority_reassignment_members m
 			JOIN authority_effect_attempts a ON a.tenant_id = m.tenant_id AND a.attempt_id = m.attempt_id
 			WHERE m.tenant_id = $1 AND m.grant_id = $2 AND a.workspace_id = $3
-			  AND a.case_id = $4 AND a.idempotency_key = $5`,
+			  AND a.case_id = $4 AND a.request_digest = $5 AND a.idempotency_key LIKE 'work:%'
+			  AND NOT a.certainly_failed AND a.state <> 'DENIED'`,
 			caller.TenantID, caller.Reassignment.GrantID, caller.WorkspaceID,
-			caller.Episode.WorkItemID, in.IdempotencyKey).Scan(&id)
+			caller.Episode.WorkItemID, digest).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		attempt, err = s.retainedAttemptChecked(ctx, tx, caller, id, workEffectDigest(caller, in))
+		attempt, err = s.retainedAttemptChecked(ctx, tx, caller, id, digest)
 		found = err == nil
 		return err
 	})
 	return attempt, found, err
+}
+
+// memberReadDigest is the digest that the read in has in the episode of a member
+// of the caller's grant, or in the caller's own episode when no member made it.
+func memberReadDigest(ctx context.Context, tx *sql.Tx, caller Caller, in ProposeInput) ([]byte, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT a.episode_id, a.request_digest
+		FROM authority_reassignment_members m
+		JOIN authority_effect_attempts a ON a.tenant_id = m.tenant_id AND a.attempt_id = m.attempt_id
+		WHERE m.tenant_id = $1 AND m.grant_id = $2 AND a.workspace_id = $3 AND a.case_id = $4 AND a.effect_type = $5
+		  AND a.episode_id IS NOT NULL AND NOT a.certainly_failed AND a.state <> 'DENIED'`,
+		caller.TenantID, caller.Reassignment.GrantID, caller.WorkspaceID, caller.Episode.WorkItemID, in.EffectType)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	digest := workEffectDigest(caller, in)
+	for rows.Next() {
+		var episode string
+		var stored []byte
+		if err := rows.Scan(&episode, &stored); err != nil {
+			return nil, err
+		}
+		in.identityEpisode = episode
+		if member := workEffectDigest(caller, in); bytes.Equal(member, stored) {
+			digest = member
+		}
+	}
+	return digest, rows.Err()
 }
 
 func (s *Service) retainedAttempt(ctx context.Context, tx *sql.Tx, caller Caller, attemptID string, workDigest []byte) (Attempt, error) {
@@ -244,7 +281,7 @@ func (s *Service) retainedAttemptChecked(ctx context.Context, tx *sql.Tx, caller
 	if a.Episode == nil || a.Episode.EpisodeID != sourceEpisode ||
 		a.RequesterPrincipalID != sourcePrincipal || a.RequesterActorID != sourceActor ||
 		a.Episode.OrganizationVersionID != caller.Episode.OrganizationVersionID ||
-		!strings.HasPrefix(a.IdempotencyKey, "work:") {
+		!strings.HasPrefix(a.IdempotencyKey, workKeyPrefix) {
 		return Attempt{}, errNotFound
 	}
 	if err := reassignmentStops(ctx, tx, caller, a); err != nil {

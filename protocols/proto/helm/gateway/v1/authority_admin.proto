@@ -11,20 +11,24 @@ syntax = "proto3";
 //     effect can be proposed (its requester is a registered service principal)
 //     and approved (its approver is a registered human principal) at all;
 //   - GetProvisioning reads what a provision effect applied;
-//   - GetProvisionBudget reads the applied node's native lifetime USD usage;
+//   - GetProvisionBudget reads the applied node's native USD usage;
 //   - GetCurrentWorkReassignment reads one work item's native grant generation;
 //   - ListEffectTypes reads the catalog of effect types the gateway performs,
-//     with their argument schemas.
+//     with their argument schemas;
+//   - CreateConnectLink, ListConnections and RevokeConnection connect and
+//     disconnect the provider accounts an owner grants
+//     (docs/architecture/gateway-connections.md).
 //
 // Wire rules, as for gateway.proto (rule R9, ADR-0005):
 //
 //   - Identity. The tenant comes only from the caller's token. No request
 //     message carries a tenant or a workspace.
-//   - Token scopes. EnsurePrincipals takes helm.gateway.provision, which the
-//     Control Plane's issuer mints for its service principal only, and which no
-//     other RPC takes. GetProvisioning, GetProvisionBudget,
-//     GetCurrentWorkReassignment and ListEffectTypes take helm.gateway.read.
-//     ADR-0005 allows one scope per token.
+//   - Token scopes. EnsurePrincipals, CreateConnectLink and RevokeConnection
+//     take helm.gateway.provision, which the Control Plane's issuer mints for
+//     its service principal only, and which no RPC of another service takes.
+//     GetProvisioning, GetProvisionBudget, GetCurrentWorkReassignment,
+//     ListEffectTypes and ListConnections take helm.gateway.read. ADR-0005
+//     allows one scope per token.
 //   - Errors carry one helm.errors.v1.ErrorDetail, as in gateway.proto.
 //
 // quantum_posture: this contract carries SHA-256 digests as opaque strings and
@@ -61,7 +65,8 @@ service AuthorityAdminService {
   // in one transaction. It creates the tenant's control row if it has none,
   // and each principal that is not registered, active. It changes nothing that
   // exists: a principal that is registered as the same kind, with the same
-  // external subject or none, is returned as it is.
+  // external subject or none, is returned as it is. Only the operator's own
+  // limits on the tenant follow the gateway's setting.
   //
   // It is idempotent by its nature and takes no idempotency key: repeating a
   // request answers the same principals.
@@ -114,7 +119,7 @@ service AuthorityAdminService {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
 
-  // GetProvisionBudget reads the lifetime USD model budget of an exact
+  // GetProvisionBudget reads the USD model budget of an exact
   // applied provision node. The caller must be an active service principal
   // with helm.gateway.read. Identity comes exclusively from the token.
   // A stale binding is failed_precondition. Incomplete history returns no
@@ -147,6 +152,58 @@ service AuthorityAdminService {
   rpc ListEffectTypes(ListEffectTypesRequest) returns (ListEffectTypesResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
   }
+
+  // CreateConnectLink opens a one-time link, valid for ten minutes, that
+  // connects one provider account to the token's tenant and workspace. The
+  // Control Plane sets the __Host-helm_connect cookie on the owner's browser,
+  // on the origin that serves /connect/callback, and sends that browser to the
+  // link. The provider returns it to the gateway, which keeps what was granted
+  // and redirects to return_url with connection=<id> or connect_error=<code>
+  // (denied, account_taken or failed). A workspace has one open link per
+  // provider: a new one replaces the last.
+  //
+  // It is failed_precondition when this gateway connects no accounts, and
+  // invalid_argument for a provider it does not connect, a return_url off the
+  // callback's origin or a browser_binding that is not a SHA-256 digest.
+  //
+  // An account joins a tenant by a person's own act (helm-tracker#433). An
+  // owner_assertion that is present is verified in the transaction that makes
+  // the link, and makes at most one. The person is whose passkey it is: an
+  // active human principal of the tenant, or the call is permission_denied
+  // [reason_code: INSUFFICIENT_PRIVILEGE], and neither the tenant nor the
+  // person nor the calling principal is stopped
+  // [reason_code: EMERGENCY_STOP_FENCED]. The same is checked of the tenant and
+  // the person when the provider has answered: a link whose tenant or person is
+  // stopped or disabled by then connects nothing (connect_error=failed). An
+  // assertion that is not accepted is permission_denied
+  // [reason_code: OWNER_ASSERTION_REQUIRED], and so is, with
+  // HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a request without one. A refused
+  // request uses nothing up. An assertion that made a link is refused
+  // afterwards, also when the answer was lost: the person signs a new one.
+  //
+  // Token scope: helm.gateway.provision, with an owner_assertion as without.
+  rpc CreateConnectLink(CreateConnectLinkRequest) returns (CreateConnectLinkResponse);
+
+  // ListConnections returns the token's workspace's connections, connected and
+  // disconnected, and its open links, which have no connected_at. No message
+  // carries a token or a link's URL.
+  //
+  // Token scope: helm.gateway.read.
+  rpc ListConnections(ListConnectionsRequest) returns (ListConnectionsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // RevokeConnection disconnects. From its commit the gateway gives no token
+  // for the connection; the admitted attempts that would act with it and have
+  // not been dispatched are cancelled; and the grant is revoked at the
+  // provider. While revoked_at_provider is false, call it again: it is
+  // idempotent. The workspace's open link to the same provider ends with it, so
+  // that the account comes back only by a new one. The connection_id of an open
+  // link ends that link. A connection the workspace does not hold is not_found.
+  // It only narrows, as Stop does, so it needs no owner_assertion.
+  //
+  // Token scope: helm.gateway.provision.
+  rpc RevokeConnection(RevokeConnectionRequest) returns (RevokeConnectionResponse);
 }
 
 // ProvisionBudgetBinding pins authority produced by the provisioning readback.
@@ -195,6 +252,11 @@ message GetProvisionBudgetResponse {
   bool enforcement_available = 8;
   // SHA-256 of the read snapshot; not a signed receipt or verifier verdict.
   bytes evidence_digest = 9;
+  // The day or month (UTC) the amounts are for, from its start up to its end.
+  // Absent for a lifetime limit. Holds of an earlier window that are still open
+  // are in set_aside, because admission counts them against this one.
+  google.protobuf.Timestamp window_start = 10;
+  google.protobuf.Timestamp window_end = 11;
 }
 
 // PrincipalKind is what a principal is. Only a human can approve
@@ -438,4 +500,70 @@ message EffectTypeDeclaration {
   // Whether a mandate may grant the effect type. False for the gateway's own
   // authority effects (helm.authority.*), which no mandate grants.
   bool grantable = 10;
+}
+
+message CreateConnectLinkRequest {
+  // A provider this gateway connects, such as "github".
+  string provider = 1;
+  // Where the browser lands afterwards: a URL on the origin of the gateway's
+  // callback.
+  string return_url = 2;
+  // The SHA-256 of the value of the __Host-helm_connect cookie the caller set
+  // on the owner's browser.
+  bytes browser_binding = 3;
+  // The WebAuthn assertion of the person who connects the account, verified as
+  // ApproveRequest.owner_assertion is, against the passkey that person enrolled.
+  // Required with HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on. Its clientDataJSON
+  // challenge is SHA-256 over, in order, the domain tag
+  // "helm.gateway.v1.connect-link.v1", the token's tenant and workspace, the
+  // person's principal id, provider, return_url, browser_binding and
+  // owner_assertion_expires_at, each prefixed with its length as a big-endian
+  // uint64. The time is its RFC 3339 UTC text in whole seconds with a "Z"
+  // suffix (2026-09-26T12:00:00Z). The caller computes the challenge from what
+  // it sends here; no other call is needed.
+  OwnerAssertion owner_assertion = 4;
+  // When owner_assertion stops being good, which it signs: later than the
+  // gateway's database time and at most ten minutes after it. A fraction of a
+  // second is dropped. Required with owner_assertion, and not read without it.
+  google.protobuf.Timestamp owner_assertion_expires_at = 5;
+}
+
+message CreateConnectLinkResponse {
+  // The connection this link makes.
+  string connection_id = 1;
+  // The provider page to send the browser to.
+  string url = 2;
+  google.protobuf.Timestamp expires_at = 3;
+}
+
+message ListConnectionsRequest {}
+
+message ListConnectionsResponse {
+  repeated Connection connections = 1;
+}
+
+message RevokeConnectionRequest {
+  string connection_id = 1;
+}
+
+message RevokeConnectionResponse {
+  Connection connection = 1;
+}
+
+// Connection is one provider account the workspace connected, or an open link to
+// connect one. It carries no credential.
+message Connection {
+  // An effect that acts with a connected account names it in its target, as
+  // "<family>/<connection_id>". GitHub effects keep their repository targets.
+  string connection_id = 1;
+  string provider = 2;
+  // The account's name at the provider, such as a GitHub login. Empty when
+  // the provider names none.
+  string account_name = 3;
+  // Not set for an open link: nobody has connected an account through it yet.
+  google.protobuf.Timestamp connected_at = 4;
+  // Set once the connection is disconnected or the link is ended.
+  google.protobuf.Timestamp revoked_at = 5;
+  // Whether the provider has dropped the grant too.
+  bool revoked_at_provider = 6;
 }

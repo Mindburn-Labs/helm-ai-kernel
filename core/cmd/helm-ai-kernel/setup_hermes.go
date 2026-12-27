@@ -94,12 +94,15 @@ func upsertHermesHookConfig(path, matcher, command, allowedRoot string) error {
 	pre := hermesPreToolCallEntries(hooks)
 	key := hookCommandKey(command)
 	updated := false
+	kept := make([]any, 0, len(pre)+1)
 	for _, item := range pre {
 		obj, ok := item.(map[string]any)
-		if !ok {
+		if !ok || hookCommandKey(yamlString(obj["command"])) != key {
+			kept = append(kept, item)
 			continue
 		}
-		if hookCommandKey(yamlString(obj["command"])) != key {
+		// One HELM hook stays: two would sign two receipts for one call.
+		if updated {
 			continue
 		}
 		obj["command"] = command
@@ -107,16 +110,17 @@ func upsertHermesHookConfig(path, matcher, command, allowedRoot string) error {
 		obj["fail_closed"] = true
 		obj["timeout"] = hermesHookTimeoutSeconds
 		updated = true
+		kept = append(kept, obj)
 	}
 	if !updated {
-		pre = append(pre, map[string]any{
+		kept = append(kept, map[string]any{
 			"matcher":     matcher,
 			"command":     command,
 			"fail_closed": true,
 			"timeout":     hermesHookTimeoutSeconds,
 		})
 	}
-	hooks[hermesHookEvent] = pre
+	hooks[hermesHookEvent] = kept
 	root["hooks"] = hooks
 	return writeYAMLObject(path, root, allowedRoot)
 }
@@ -160,24 +164,30 @@ func removeHermesHookConfig(path, command, allowedRoot string) error {
 	return writeYAMLObject(path, root, allowedRoot)
 }
 
+// hermesHookInstalled reports whether the HELM hook is there exactly once, with
+// the configuration of command.
 func hermesHookInstalled(path, command string) bool {
 	root, err := readYAMLObject(path)
 	if err != nil {
 		return false
 	}
 	hooks := hermesHooksMap(root)
-	key := hookCommandConfigKey(command)
+	identity, config, found := hookCommandKey(command), hookCommandConfigKey(command), 0
 	for _, item := range hermesPreToolCallEntries(hooks) {
 		obj, ok := item.(map[string]any)
 		if !ok {
 			continue
 		}
-		if hookCommandConfigKey(yamlString(obj["command"])) != key {
+		installed := yamlString(obj["command"])
+		if hookCommandKey(installed) != identity {
 			continue
 		}
-		return hermesFailClosed(obj) && hermesTimeoutOK(obj)
+		if hookCommandConfigKey(installed) != config || !hermesFailClosed(obj) || !hermesTimeoutOK(obj) {
+			return false
+		}
+		found++
 	}
-	return false
+	return found == 1
 }
 
 func hermesFailClosed(entry map[string]any) bool {

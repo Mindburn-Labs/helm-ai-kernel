@@ -151,11 +151,14 @@ GitHub owner/repository names are case-insensitive for identity; admission
 still evaluates the originally supplied target against the mandate.
 
 MCP request ids, legacy sessions, episode ids, seat changes and framework
-changes do not split the effect. After a lost tool response, replay returns
-the original attempt. A directly admitted attempt may dispatch or observe in
-the same original worker episode only. An earlier episode's attempt, an
-attempt proposed by another seat, or any attempt that required approval stays
-on the CP reconciliation/resume path under its original authority binding.
+changes do not split the effect. Two kinds of call hold the episode id too: a
+read, and an internal write that its adapter declares per episode. Each try
+makes its own; a successor whose signed grant names an earlier read gets that
+one. After a lost tool response, replay returns the original attempt. A directly
+admitted attempt may dispatch or observe in the same original worker episode
+only. An earlier episode's attempt, an attempt proposed by another seat, or any
+attempt that required approval stays on the CP reconciliation/resume path under
+its original authority binding.
 Neither the original episode nor organization version is rewritten.
 
 This exact-intent replay is private to tool admission. GetAttempt,

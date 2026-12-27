@@ -45,6 +45,7 @@ const (
 type issuer struct {
 	key    *rsa.PrivateKey
 	server *httptest.Server
+	actor  string // the workload that every token names
 }
 
 func newIssuer(t *testing.T) *issuer {
@@ -59,7 +60,7 @@ func newIssuer(t *testing.T) *issuer {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(body) }))
 	t.Cleanup(server.Close)
-	return &issuer{key: key, server: server}
+	return &issuer{key: key, server: server, actor: testActor}
 }
 
 type tokenClaims struct {
@@ -80,7 +81,7 @@ func (i *issuer) token(t *testing.T, audience, tenant, principal, scope string, 
 		Scope: scope, TenantID: tenant, WorkspaceID: "ws-a",
 		Act: &struct {
 			Sub string `json:"sub"`
-		}{Sub: testActor},
+		}{Sub: i.actor},
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer: testIssuer, Audience: jwt.ClaimStrings{audience}, Subject: principal,
 			IssuedAt: jwt.NewNumericDate(now), ExpiresAt: jwt.NewNumericDate(now.Add(2 * time.Minute)),

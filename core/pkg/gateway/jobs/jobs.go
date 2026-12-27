@@ -1,9 +1,10 @@
 // Package jobs runs the effect gateway's timers and polling as River jobs in
 // the gateway's own Postgres (target architecture §6.1-6.3, HELM-751 s3b):
 //
-//   - expire_escalation, enqueued in the transaction that escalates an
-//     attempt, due at its approval_expires_at: it writes EXPIRED, fenced
-//     against Approve by the attempt's row lock;
+//   - expire_escalation, enqueued in the transaction that escalates or admits
+//     an attempt, due at the end of its approval window or its permit: it ends
+//     an attempt that nobody approved or used by then, fenced against Approve
+//     and the claim by the attempt's row lock;
 //   - reconcile, enqueued in the dispatch claim's transaction: it reads the
 //     attempt back with backoff until it has an outcome, and hands it to a
 //     human (ESCALATED_TO_HUMAN) when the attempts run out. It never
@@ -33,15 +34,16 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 )
 
-// ExpireEscalationArgs is an expire_escalation job.
-type ExpireEscalationArgs struct {
+// ExpireArgs is an expire job. Its kind keeps the name it was first queued
+// under, when it ended escalations only.
+type ExpireArgs struct {
 	TenantID    string `json:"tenant_id"`
 	WorkspaceID string `json:"workspace_id"`
 	AttemptID   string `json:"attempt_id"`
 }
 
 // Kind implements river.JobArgs.
-func (ExpireEscalationArgs) Kind() string { return "helm_gateway_expire_escalation" }
+func (ExpireArgs) Kind() string { return "helm_gateway_expire_escalation" }
 
 // ReconcileArgs is a reconcile job.
 type ReconcileArgs struct {
@@ -88,7 +90,7 @@ func (c *Config) defaults() {
 
 // Service is what the workers drive: *admission.Service.
 type Service interface {
-	ExpireEscalation(ctx context.Context, tenantID, workspaceID, attemptID string) (time.Time, error)
+	Expire(ctx context.Context, tenantID, workspaceID, attemptID string) (time.Time, error)
 	Reconcile(ctx context.Context, tenantID, workspaceID, attemptID string, final bool) (bool, time.Time, error)
 }
 
@@ -165,8 +167,8 @@ func (r *Runner) EnqueueTx(ctx context.Context, tx *sql.Tx, job admission.Job) e
 	var args river.JobArgs
 	opts := &river.InsertOpts{ScheduledAt: job.RunAt}
 	switch job.Kind {
-	case admission.JobExpireEscalation:
-		args = ExpireEscalationArgs{TenantID: job.TenantID, WorkspaceID: job.WorkspaceID, AttemptID: job.AttemptID}
+	case admission.JobExpire:
+		args = ExpireArgs{TenantID: job.TenantID, WorkspaceID: job.WorkspaceID, AttemptID: job.AttemptID}
 	case admission.JobReconcile:
 		args = ReconcileArgs{TenantID: job.TenantID, WorkspaceID: job.WorkspaceID, AttemptID: job.AttemptID}
 		opts.MaxAttempts = r.cfg.MaxAttempts
@@ -182,13 +184,13 @@ func (r *Runner) EnqueueTx(ctx context.Context, tx *sql.Tx, job admission.Job) e
 
 // expireWorker writes EXPIRED once the window has passed.
 type expireWorker struct {
-	river.WorkerDefaults[ExpireEscalationArgs]
+	river.WorkerDefaults[ExpireArgs]
 	r *Runner
 }
 
-func (w *expireWorker) Work(ctx context.Context, job *river.Job[ExpireEscalationArgs]) error {
+func (w *expireWorker) Work(ctx context.Context, job *river.Job[ExpireArgs]) error {
 	a := job.Args
-	notBefore, err := w.r.service().ExpireEscalation(ctx, a.TenantID, a.WorkspaceID, a.AttemptID)
+	notBefore, err := w.r.service().Expire(ctx, a.TenantID, a.WorkspaceID, a.AttemptID)
 	if err != nil {
 		return err
 	}

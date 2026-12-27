@@ -567,20 +567,22 @@ func TestPostgresLostToolResponseNeedsSignedHandoffAcrossEpisodes(t *testing.T) 
 			e.callTool(t, tokenSeat1Ep1, "lost", "github_repository_get", getArgs(repoA))
 			var id string
 			must(t, e.owner.QueryRow(`SELECT attempt_id::text FROM authority_effect_attempts WHERE tenant_id = $1`, tenantA).Scan(&id))
-			observed := e.adapter.observed.Load()
+			seen := map[any]bool{id: true}
 			for _, token := range []string{tokenContinuation, tokenReassigned} {
+				// A read is each try's own: a new attempt, never the lost one.
 				got, failed := e.callTool(t, token, 901, "github_repository_get", getArgs(repoA)).structured(t)
-				if !failed || got["status"] != "not_found" || got["attempt_id"] != nil {
+				if got["attempt_id"] == nil || seen[got["attempt_id"]] {
 					t.Fatalf("unproven cross-episode replay = %v error=%v", got, failed)
 				}
+				seen[got["attempt_id"]] = true
 				// Knowing the retained id still grants no generic read access.
 				read, failed := e.callTool(t, token, "read", AttemptGetTool, map[string]any{"attempt_id": id}).structured(t)
 				if !failed || read["status"] != "not_found" {
 					t.Fatalf("continuation bypassed N1 read isolation: %v", read)
 				}
 			}
-			if e.adapter.dispatched.Load() != 1 || e.adapter.observed.Load() != observed || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 1 {
-				t.Fatalf("replay executed/reconciled again: dispatch=%d observe=%d", e.adapter.dispatched.Load(), e.adapter.observed.Load())
+			if e.adapter.dispatched.Load() != 3 || e.count(tenantA, `SELECT count(*) FROM authority_effect_attempts`) != 3 {
+				t.Fatalf("the reads of three tries: dispatch=%d observe=%d", e.adapter.dispatched.Load(), e.adapter.observed.Load())
 			}
 			original := e.attempt(tenantA, id)
 			if original.Episode.EpisodeID != "ep-1" || original.Episode.OrganizationVersionID != "ver-1" || original.RequesterPrincipalID != "agt:seat-1" {

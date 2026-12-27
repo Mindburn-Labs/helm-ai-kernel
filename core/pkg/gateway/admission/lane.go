@@ -3,7 +3,6 @@ package admission
 import (
 	"context"
 	"database/sql"
-	"sync"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/mandates"
 )
@@ -15,10 +14,8 @@ type lane struct {
 	opts sql.TxOptions
 	// enter takes the place. Nil stands in no queue and waits for nobody.
 	enter func(context.Context, *sql.Tx, string) error
-	// perTenant is how many connections one tenant may hold here, so that
-	// tenants whose transactions wait leave the others some. 0 is no limit.
-	perTenant int
-	held      sync.Map // tenant ID -> chan struct{}
+	// slots is how many connections one tenant may hold here.
+	slots mandates.TenantSlots
 }
 
 // newLanes returns the lanes of a Service. What ends acts is checked over the
@@ -26,24 +23,8 @@ type lane struct {
 func newLanes(db, fences *sql.DB) (acts, fence, reads, checks *lane) {
 	write := sql.TxOptions{Isolation: sql.LevelReadCommitted}
 	read := sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true}
-	return &lane{db: db, opts: write, enter: mandates.SharePlace, perTenant: 16},
-		&lane{db: fences, opts: write, enter: mandates.TakePlace, perTenant: 1},
+	return &lane{db: db, opts: write, enter: mandates.SharePlace, slots: mandates.TenantSlots{Each: 16}},
+		&lane{db: fences, opts: write, enter: mandates.TakePlace, slots: mandates.TenantSlots{Each: 1}},
 		&lane{db: db, opts: read},
 		&lane{db: fences, opts: read}
-}
-
-// hold waits until the tenant may have one more connection. release gives it
-// back.
-func (l *lane) hold(ctx context.Context, tenantID string) (release func(), err error) {
-	if l.perTenant == 0 {
-		return func() {}, nil
-	}
-	v, _ := l.held.LoadOrStore(tenantID, make(chan struct{}, l.perTenant))
-	slots := v.(chan struct{})
-	select {
-	case slots <- struct{}{}:
-		return func() { <-slots }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }

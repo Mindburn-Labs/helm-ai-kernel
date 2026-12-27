@@ -39,9 +39,10 @@ func TestClaimRefusal(t *testing.T) {
 			in.Stops = []string{"stop-1"}
 			in.Current[1].Version++
 		}, contracts.ReasonEmergencyStopFenced},
-		"an expired permit":      {func(in *claimInput) { in.Expired = true }, contracts.ReasonPermitExpired},
-		"a bumped version":       {func(in *claimInput) { in.Current[2].Version++ }, contracts.ReasonAuthorityChanged},
-		"a row no longer locked": {func(in *claimInput) { in.Current = in.Current[:3] }, contracts.ReasonAuthorityChanged},
+		"an approver who is gone": {func(in *claimInput) { in.ApproverGone = true }, contracts.ReasonPrincipalInactive},
+		"an expired permit":       {func(in *claimInput) { in.Expired = true }, contracts.ReasonPermitExpired},
+		"a bumped version":        {func(in *claimInput) { in.Current[2].Version++ }, contracts.ReasonAuthorityChanged},
+		"a row no longer locked":  {func(in *claimInput) { in.Current = in.Current[:3] }, contracts.ReasonAuthorityChanged},
 		"a row newly locked": {func(in *claimInput) {
 			in.Current = append(in.Current, AuthorityVersion{Kind: "limit", Key: "l1", Version: 1})
 		}, contracts.ReasonAuthorityChanged},
@@ -150,7 +151,7 @@ func TestMayExecute(t *testing.T) {
 
 // Authority changes always escalate, and a lift is blocked by every stop but
 // the one it lifts (HELM-751 s3b, M2 of its review).
-func TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops(t *testing.T) {
+func TestDecideEscalatesAuthorityChanges(t *testing.T) {
 	lift := func(t *testing.T) Input {
 		in := decideBase(t)
 		in.EffectType, in.Target, in.RiskClass = effectargs.AuthorityLift, "stop:x", mandates.RiskLow
@@ -161,17 +162,9 @@ func TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops(t *testing.T) {
 		t.Fatalf("a low-risk lift = %+v, want an escalation", d)
 	}
 	stopped := lift(t)
-	stopped.ActiveStops, stopped.LiftsStop = []string{"s"}, "s"
-	if d := Decide(stopped); d.Verdict != Escalate {
-		t.Fatalf("a lift under the stop it lifts = %+v, want it escalated, not fenced", d)
-	}
-	stopped.ActiveStops = []string{"s", "requester-stop"}
+	stopped.ActiveStops = []string{"tenant-stop"}
 	if d := Decide(stopped); d.Verdict != Deny || d.Reason != contracts.ReasonEmergencyStopFenced {
-		t.Fatalf("a lift under another stop too = %+v, want it fenced", d)
-	}
-	stopped.ActiveStops, stopped.LiftsStop = []string{"s"}, ""
-	if d := Decide(stopped); d.Verdict != Deny {
-		t.Fatalf("a lift naming no stop under a stop = %+v, want it fenced", d)
+		t.Fatalf("a lift under a stop that applies to it = %+v, want it fenced", d)
 	}
 	other := decideBase(t)
 	other.ActiveStops = []string{"s"}

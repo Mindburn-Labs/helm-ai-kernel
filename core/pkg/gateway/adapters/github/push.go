@@ -23,7 +23,8 @@ func (c *client) preparePush(ctx context.Context, info repoInfo, args branchArgs
 		return err
 	}
 	if head != args.BaseSHA {
-		return adapters.Refuse(contracts.ReasonPreconditionFailed, "refs/heads/%s is at %s, not the approved base_sha %s", args.Head, head, args.BaseSHA)
+		// As dispatchPush: a head that is this very push is not a refusal.
+		return heldByThis(c.observePush(ctx, args), "refs/heads/%s is at %s, not the approved base_sha %s", args.Head, head, args.BaseSHA)
 	}
 	return nil
 }

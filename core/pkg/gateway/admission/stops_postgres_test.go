@@ -147,13 +147,15 @@ func TestPostgresLiftNeedsADistinctStepUpApprover(t *testing.T) {
 	_, _, err = svc.Lift(ctx, operator, stopToken(), LiftInput{IdempotencyKey: "lift-3", StopID: "01a0e2e5-0000-7000-8000-000000000000"})
 	wantRefusal(t, "an unknown stop", err, CodeNotFound, "")
 
-	// The requester cannot approve it; a distinct human needs step-up, which
-	// fails closed until the passkey slice.
+	// The requester cannot approve it; a distinct human needs their own passkey,
+	// and no proof that the issuer mints is one.
 	selfApprover := Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-c", ActorID: actor}
 	_, _, err = svc.Approve(ctx, selfApprover, decideToken("helm.gateway.decide"), approval(lift, ""))
 	wantRefusal(t, "self-approval of a lift", err, CodePermissionDenied, contracts.ReasonApproverNotDistinct)
-	_, _, err = svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), approval(lift, ""))
-	wantRefusal(t, "a lift approved without step-up", err, CodePermissionDenied, contracts.ReasonStepUpRequired)
+	for name, proof := range map[string]*StepUp{"nothing": nil, "a step-up proof": stepUpProof()} {
+		_, _, err = svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), withProof(approval(lift, ""), proof))
+		wantRefusal(t, "a lift approved with "+name, err, CodePermissionDenied, contracts.ReasonOwnerAssertionRequired)
+	}
 	got, err := svc.Get(ctx, human, lift.ID)
 	must(t, err)
 	if got.State != "ESCALATED" {
@@ -228,9 +230,10 @@ func TestPostgresAStoppedApproverCannotApprove(t *testing.T) {
 	wantState(t, "an unstopped approver", approved, "ADMITTED", "")
 }
 
-// M2 and M3 of the s3b review: a lift is blocked by every stop but its own,
-// is created only through Lift, and spends no limit.
-func TestPostgresLiftIsBlockedByEveryStopButItsOwn(t *testing.T) {
+// A lift waits only for a stop on the whole tenant, and that one for none: not
+// for the asker's, the carrying workload's or the lift's own. It is created only
+// through Lift, and spends no limit.
+func TestPostgresOnlyATenantStopBlocksALift(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
 	must(t, f.rows.CreateEffectType(ctx, tenantA, effectargs.AuthorityLift, authorityrows.RiskLow))
@@ -241,24 +244,69 @@ func TestPostgresLiftIsBlockedByEveryStopButItsOwn(t *testing.T) {
 	// authority changes spend no resource.
 	_, err := f.rows.CreateLimit(ctx, tenantA, authorityrows.LimitSpec{MandateID: &liftMandate.ID, Unit: "notes", Measure: "sum", Window: "day", Value: 1, Span: 1})
 	must(t, err)
-	stop, _, err := f.svc.Stop(ctx, operator, stopToken(), tenantStop("tenant-stop"))
-	must(t, err)
-	lift, _, err := f.svc.Lift(ctx, operator, stopToken(), LiftInput{IdempotencyKey: "lift-1", StopID: stop.ID})
-	must(t, err)
-	wantState(t, "a lift under its own stop and a sum limit", lift, "ESCALATED", contracts.ReasonApprovalRequired)
-	// A stop on the operator is not the one being lifted: it applies.
 	byB := Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "human-b", ActorID: actor}
-	_, _, err = f.svc.Stop(ctx, byB, stopToken(), StopInput{IdempotencyKey: "stop-c", ScopeKind: "principal", ScopeKey: "human-c", Reason: "x"})
-	must(t, err)
-	fenced, _, err := f.svc.Lift(ctx, operator, stopToken(), LiftInput{IdempotencyKey: "lift-2", StopID: stop.ID})
-	must(t, err)
-	wantState(t, "a lift by a stopped operator", fenced, "DENIED", contracts.ReasonEmergencyStopFenced)
+	stops := map[string]string{}
+	for _, in := range []StopInput{
+		tenantStop("tenant"),
+		{IdempotencyKey: "asker", ScopeKind: "principal", ScopeKey: "human-c", Reason: "x"},
+		{IdempotencyKey: "workload", ScopeKind: "principal", ScopeKey: actor, Reason: "x"},
+		{IdempotencyKey: "lifts", ScopeKind: "effect_type", ScopeKey: effectargs.AuthorityLift, Reason: "x"},
+	} {
+		stop, _, err := f.svc.Stop(ctx, byB, stopToken(), in)
+		must(t, err)
+		stops[in.IdempotencyKey] = stop.ID
+	}
+	for name, stopID := range stops {
+		lift, _, err := f.svc.Lift(ctx, operator, stopToken(), LiftInput{IdempotencyKey: "lift-" + name, StopID: stopID})
+		must(t, err)
+		if name == "tenant" {
+			wantState(t, "the lift of the tenant's stop under every other", lift, "ESCALATED", contracts.ReasonApprovalRequired)
+		} else {
+			wantState(t, "the lift of the "+name+" stop under the tenant's", lift, "DENIED", contracts.ReasonEmergencyStopFenced)
+		}
+	}
 	// Propose cannot create a lift.
-	in := proposal("lift-by-propose", effectargs.AuthorityLift, "stop:"+stop.ID,
-		[]byte(`{"schema":"helm.authority.lift.v1","stop_id":"`+stop.ID+`"}`))
+	in := proposal("lift-by-propose", effectargs.AuthorityLift, "stop:"+stops["tenant"],
+		[]byte(`{"schema":"helm.authority.lift.v1","stop_id":"`+stops["tenant"]+`"}`))
 	in.CommitmentID = ""
 	_, _, err = f.svc.Propose(ctx, operator, in)
 	wantRefusal(t, "a lift through Propose", err, CodeInvalidArgument, contracts.ReasonSchemaViolation)
+}
+
+// An operator lifts a small stop while another stops the tenant, and an expired
+// token waits for its purge. The database ends one of the two as a deadlock. The
+// stop is recorded all the same.
+func TestPostgresAStopSurvivesALift(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
+	defer cancel()
+	must(t, f.rows.CreateEffectType(ctx, tenantA, effectargs.AuthorityLift, authorityrows.RiskLow))
+	f.rootMandate(tenantA, "human-c", authorityrows.Terms{
+		EffectTypes: []string{effectargs.AuthorityLift}, ValidFrom: f.now.Add(-time.Hour), ValidUntil: f.now.Add(24 * time.Hour),
+	})
+	small, _, err := f.svc.Stop(ctx, operator, stopToken(), StopInput{IdempotencyKey: "small", ScopeKind: "effect_type", ScopeKey: noteType, Reason: "review"})
+	must(t, err)
+	f.exec(tenantA, `INSERT INTO authority_token_replay (tenant_id, issuer, jti, scope, expires_at) VALUES ('tenant-a', 'i', 'old', 's', now() - interval '1 hour')`)
+
+	hold, err := f.owner.BeginTx(ctx, nil) // keeps the lift waiting, with the tenant locked
+	must(t, err)
+	defer func() { _ = hold.Rollback() }()
+	_, err = hold.ExecContext(ctx, `SELECT 1 FROM authority_effect_types WHERE effect_type = $1 FOR UPDATE`, effectargs.AuthorityLift)
+	must(t, err)
+	lifted, stopped := make(chan struct{}), make(chan error, 1)
+	go func() {
+		defer close(lifted)
+		_, _, _ = f.svc.Lift(ctx, operator, stopToken(), LiftInput{IdempotencyKey: "lift", StopID: small.ID})
+	}()
+	f.waitForLock("authority_effect_types")
+	go func() { _, _, err := f.svc.Stop(ctx, operator, stopToken(), tenantStop("all")); stopped <- err }()
+	f.waitForLock("pg_advisory_xact_lock(")
+	must(t, hold.Commit())
+	<-lifted
+	must(t, <-stopped)
+	if n := f.count(tenantA, `SELECT count(*) FROM authority_stops WHERE scope_kind = 'tenant'`); n != 1 {
+		t.Fatalf("%d tenant stops are recorded", n)
+	}
 }
 
 // L2 of the s3b review: concurrent Stops under one key make one stop.
@@ -334,4 +382,22 @@ func TestPostgresFinalReconcileHandsOffWhateverTheReadBackError(t *testing.T) {
 			t.Fatalf("%s: the last try left %s (resolved=%v)", name, got.State, resolved)
 		}
 	}
+}
+
+// Work that an agent does in an episode never asks to start anything again.
+func TestPostgresAnEpisodeAsksForNoLift(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	must(t, f.rows.CreatePrincipal(ctx, tenantA, "svc-org", authorityrows.PrincipalService))
+	stop, err := f.rows.Stop(ctx, tenantA, authorityrows.StopSpec{Scope: authorityrows.Scope{Kind: authorityrows.ScopePrincipal, Key: "agent-a"}, Reason: "stop", IssuedBy: "human-a"})
+	must(t, err)
+	service := Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "svc-org", ActorID: actor}
+	in := LiftInput{IdempotencyKey: "lift", StopID: stop.ID.String(), AsService: true}
+	episode := service
+	episode.Episode = &Episode{EpisodeID: "ep-1", WorkItemID: "work-1", OrganizationVersionID: "ver-1"}
+	_, _, err = f.svc.Lift(ctx, episode, Token{Scope: scopePropose}, in)
+	wantRefusal(t, "a lift asked for inside an episode", err, CodeInvalidArgument, contracts.ReasonSchemaViolation)
+	a, _, err := f.svc.Lift(ctx, service, Token{Scope: scopePropose}, in)
+	must(t, err)
+	wantState(t, "the same service outside an episode", a, "ESCALATED", contracts.ReasonApprovalRequired)
 }

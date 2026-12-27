@@ -317,7 +317,7 @@ func (a *Adapter) Dispatch(ctx context.Context, creds adapters.TokenSource, effe
 		}
 		var err error
 		if secret, err = creds.Token(ctx); err != nil || secret == "" || strings.ContainsAny(secret, "\x00\r\n") {
-			return notSent(adapters.Refuse(contracts.ReasonProviderCredentialRejected, "the gateway holds no testnet wallet for this tenant and wallet_ref"))
+			return notSent(adapters.NoCredential(err, "the gateway holds no testnet wallet for this tenant and wallet_ref"))
 		}
 		env = append(env, WalletSecretEnv+"="+secret)
 	}

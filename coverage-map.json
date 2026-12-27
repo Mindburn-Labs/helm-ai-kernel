@@ -5,8 +5,8 @@
     "quantum_posture: this map records which code paths hold existing signing, hashing and key-separation properties; it pins no algorithm and makes no post-quantum claim"
   ],
   "summary": {
-    "total": 97,
-    "enforced": 61,
+    "total": 99,
+    "enforced": 63,
     "observed_only": 20,
     "unmanaged": 16,
     "retired_invariants": 15,
@@ -129,7 +129,7 @@
       "id": "CTL-072",
       "title": "A signed projection binds the scheduler, computation and delivery field",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "The service scheduler can propose the reviewed descriptor only after an owner-approved provision grants its exact digest. The gateway computes the threshold answer from the bound snapshot, inserts it into the adapter's declared text field, retains the descriptor and applies ordinary admission and single-use dispatch.",
+      "claim": "The service scheduler can propose the reviewed descriptor only after an owner-approved provision grants its exact digest. At each proposal the gateway verifies the genesis owner's kept signature over that plan and reads the grant from the signed bytes, not from the rows that its database account can write. It computes the threshold answer from the bound snapshot, inserts it into the adapter's declared text field, retains the descriptor and applies ordinary admission and single-use dispatch.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -151,6 +151,8 @@
       ],
       "bypass_assumptions": [
         "The operator controls the mount, authenticated principals, adapter declarations and external recipients. The closed catalog contains the tested threshold question.",
+        "A tenant without a genesis passkey, whose owner's passkey the operator confirmed, can authorize no computation.",
+        "Whether the plan still applies, and what its mandates allow, is read from the gateway's own database: its account can bring back a computation that the owner signed and then took out.",
         "The separate Linux fixture covers its declared worker interfaces and receiver observations. Host compromise, timing and physical channels lie outside these checks.",
         "The external GitHub draft used schema 20. The subsequent descriptor retention and destination-field checks have separate local test coverage."
       ],
@@ -160,6 +162,8 @@
           "core/pkg/gateway/disclosure.TestThresholdRelease"
         ],
         "forbidden": [
+          "core/pkg/gateway/admission.TestPostgresAPlantedProjectionComputesNothing",
+          "core/pkg/gateway/admission.TestPostgresProjectionRequiresTenantOwner",
           "core/pkg/gateway/disclosure.TestEvaluateRejectsSnapshotMismatch",
           "core/pkg/gateway/disclosure.TestRefusesUnprovedTasks"
         ],
@@ -2969,7 +2973,7 @@
       "id": "CTL-035",
       "title": "Local coding-agent hook shell guard",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "The pre-tool hook denies destructive shell commands and fails closed when it cannot write its receipt. For the network clients it parses (curl, wget, the ssh family, rsync, git, netcat, telnet, openssl) and for fetch tools, it decides network egress on every destination the call names, and under an allowlist profile it denies a call whose destinations it cannot all name, which includes an option the client's table does not know. It denies, under every profile, a call whose paths, shell words or search globs name its own signing key, trusted public key or policy profile as read below, or that runs the kernel command which signs with that key or installs the hook. A read or fetch tool is decided like the same effect through a shell, a tool that runs code or a shell call whose command it cannot read is a shell operation, and a tool it has no class for is decided, not passed. It decides every effect of a call before it writes a receipt, leaves only the denials of a denied call on disk, also when a later receipt cannot be written, and binds the call identifier, the call's verdict and a digest of the tool input into every receipt it signs. A call that names more than 64 destinations is one undetermined decision. A payload over 4 MiB is denied without being classified, with a receipt that binds the digest of the bytes read and names the tool when the payload named it first, and the hook decides on the first JSON value of its input without waiting for the input to end. It reads a glob in a small grammar (literal names, \"*\", \"?\", a whole-segment \"**\" and, in a search glob, brace groups nested at most 4 deep) and matches it against what the key directory holds as any supported tool may anchor it: a search reaches the key files only when it starts at, inside or above the data directory (\"/\", an unresolvable start and a `path` that does not exist are above everything) and a glob can name what the key directory holds, an absolute path pattern starts at the directory its literal leading segments name (\"/\" when its first segment has a wildcard, a brace group or a bracket), and a glob aimed at a key file name reaches them wherever the search runs. Claude Code Grep's glob is split on white space, and on commas when it has no brace group, as Claude Code splits it. A glob outside the grammar is refused as trust material when the search starts at, inside or above the data directory, or when a bounded walk of the search root finds a file with a key file name or cannot finish; an MCP tool's pattern outside the grammar is taken as a regular expression and refused only in the first case. A shell word with a bracket class or a segment longer than 1024 bytes is refused when the directory it starts in is at, inside or above the data directory, and one with a brace group is matched on its text before the first group, as read below. The globs of one call share one expansion budget (256 alternatives, 64 KiB), past which the call is refused as trust material without being expanded, a call not classified within 10 seconds is refused the same way and its classification is stopped, and a call whose classifier panics is refused the same way, with a signed receipt.",
+      "claim": "The pre-tool hook denies destructive shell commands and fails closed when it cannot write its receipt. For the network clients it parses (curl, wget, the ssh family, rsync, git, netcat, telnet, openssl) and for fetch tools, it decides network egress on every destination the call names, and under an allowlist profile it denies a call whose destinations it cannot all name, which includes an option the client's table does not know. It denies, under every profile, a call whose paths, shell words or search globs name its own signing key, trusted public key or policy profile as read below, or that runs the kernel command which signs with that key or installs the hook, or that changes a receipt it wrote. It looks at the script file a command runs: one that holds what it held in the repository's commit when the session began, or whose content the owner approved, passes on its text and is decided on what it is given; any other is read, and refused when it is seen to delete data or to run text nobody read, or when it cannot be read, except a missing file that a script names. It writes a receipt for each write to an agent's own instructions that it reads. It decides the delete commands of the cloud, storage and cluster programs that docs/reference/workstation-governance.md lists. A read or fetch tool is decided like the same effect through a shell, a tool that runs code or a shell call whose command it cannot read is a shell operation, and a tool it has no class for is decided, not passed. It decides every effect of a call before it writes a receipt, leaves only the denials of a denied call on disk, also when a later receipt cannot be written, and binds the call identifier, the call's verdict and a digest of the tool input into every receipt it signs. A call that names more than 64 destinations is one undetermined decision. A payload over 4 MiB is denied without being classified, with a receipt that binds the digest of the bytes read and names the tool when the payload named it first, and the hook decides on the first JSON value of its input without waiting for the input to end. It reads a glob in a small grammar (literal names, \"*\", \"?\", a whole-segment \"**\" and, in a search glob, brace groups nested at most 4 deep) and matches it against what the key directory holds as any supported tool may anchor it: a search reaches the key files only when it starts at, inside or above the data directory (\"/\", an unresolvable start and a `path` that does not exist are above everything) and a glob can name what the key directory holds, an absolute path pattern starts at the directory its literal leading segments name (\"/\" when its first segment has a wildcard, a brace group or a bracket), and a glob aimed at a key file name reaches them wherever the search runs. Claude Code Grep's glob is split on white space, and on commas when it has no brace group, as Claude Code splits it. A glob outside the grammar is refused as trust material when the search starts at, inside or above the data directory, or when a bounded walk of the search root finds a file with a key file name or cannot finish; an MCP tool's pattern outside the grammar is taken as a regular expression and refused only in the first case. A shell word with a bracket class or a segment longer than 1024 bytes is refused when the directory it starts in is at, inside or above the data directory, and one with a brace group is matched on its text before the first group, as read below. The globs of one call share one expansion budget (256 alternatives, 64 KiB), past which the call is refused as trust material without being expanded, a call not classified within 10 seconds is refused the same way and its classification is stopped, and a call whose classifier panics is refused the same way, with a signed receipt.",
       "status": "observed-only",
       "plane": "runtime",
       "reason": "The client decides which calls reach the hook, and classifying command text cannot be sound; the docs label this integration observed-only. The hook and the agent run as the same operating-system user, so the signing seed is readable by a program that does not name it. Deleting the trust-material override in workstation.Decide, the tool-input guard (guardedToolTarget), the decision for a tool with no class, or the per-destination split makes the tests named for them fail, but the registry holds removal proofs for enforced entries only, and no removal proof can cover the claim about each client's command line as a whole.",
@@ -2988,13 +2992,14 @@
         "Tool calls that a coding-agent client routes to `helm-ai-kernel hook pre-tool`."
       ],
       "bypass_assumptions": [
-        "A hook that crashes, times out or cannot start decides nothing. Setup asks Claude Code (2.1.295 and later) and Codex (0.173.0 and later) to block the action then (`onFailure`), and Hermes with `fail_closed`; older versions ignore the field. For Codex and DeepSeek the command also turns every failure of the program into exit code 2 with a reason, so a missing, crashed or killed program blocks. Codex skips the hook until the user approves it, which setup cannot see. DeepSeek, and older Codex versions, run the action when the hook is frozen until the timeout. On Windows, Codex does not start the hook and runs the action.",
-        "A call the client does not route to the hook is not seen. The installed matcher routes shell, file, read and fetch tools, tools that run code or load an image, and MCP calls including Claude Code's MCP resource tools. Not routed: Claude Code WebSearch (it names no URL), Task (a subagent, whose own calls reach the hook) and TodoWrite; Hermes web_search, skill_manage, memory, cronjob_manage and process_manage. An install made by an earlier release keeps its narrower matcher until setup is run again; setup status reports it as outdated.",
+        "A hook that crashes, times out or cannot start decides nothing. The command setup writes on macOS and Linux, and for DeepSeek everywhere, lets the action through only when the program ends with exit code 90 (`--explicit-allow`); any other end, also a quiet exit code 0, an empty file or a missing, crashed or killed program, becomes exit code 2 with a reason. On Windows, Claude Code and Hermes take exit code 0 without a valid answer for a yes. An install made by an earlier release takes exit code 0 for a yes until setup repair is run, which setup status reports. For a timeout, or a shell that cannot start, setup asks Claude Code (2.1.295 and later) and Codex (0.173.0 and later) to block the action then (`onFailure`), and Hermes with `fail_closed`; older versions ignore the field. Codex and Hermes skip a new or changed hook until the user approves it, which setup cannot see. DeepSeek, and older Codex versions, run the action when the hook is frozen until the timeout. On Windows, Codex does not start the hook and runs the action.",
+        "A call the client does not route to the hook is not seen. The installed matcher routes shell tools (for Claude Code also PowerShell and Monitor), file, read and fetch tools, tools that run code or load an image, and MCP calls including Claude Code's MCP resource tools. No other tool is routed, also none that a client adds later: the hook neither decides nor records it. Examples are Claude Code's Artifact, SendUserFile, SendMessage, RemoteTrigger, CronCreate, WebSearch (it names no URL), Agent, earlier Task (a subagent, whose own calls to routed tools reach the hook) and TodoWrite, and Hermes's web_search, skill_manage, memory, cronjob_manage and process_manage. The shell lines of a skill or slash command are no tool call: Claude Code runs them itself. An install made by an earlier release keeps its narrower matcher until setup is run again; setup status reports it as outdated. Claude Code runs no hook where a settings file, also one of the project, holds `disableAllHooks`, except hooks in its managed settings; setup status names the file and exits non-zero.",
         "BASH_ENV or ENV set on a command line makes its network destinations undetermined; a shell started with one runs the file it names, which is not read.",
         "HELM is not on the network path: a redirect, a DNS answer, an alias in `~/.ssh/config` or a default in `~/.curlrc` is not seen. Clients that follow redirects are refused under an allowlist profile unless redirects are turned off on the command line.",
         "A remote named in git configuration is treated as operator configuration and is not decided.",
-        "Deletes of hosted data are recognised for the gh, aws, docker, docker-compose, podman and podman-compose commands that docs/reference/workstation-governance.md lists. A GraphQL mutation, another cloud's command line, a program the scanner does not know that starts one of these commands (aws-vault exec, op run) and a variable the shell splits into further options are not decided.",
-        "A script file is not read for what it does: `python3 script.py` is decided on its arguments, and on its text only for a literal reference to the signing material. A path computed at run time, a renamed copy of the kernel binary, a `PATH` override and a recursive read of a directory above the data directory are not detected.",
+        "Deletes of hosted data are recognised for the commands that docs/reference/workstation-governance.md lists. A GraphQL mutation, a command line not listed there, a program the scanner does not know that starts one of these commands and a variable the shell splits into further options are not decided.",
+        "The commit a session began at is the one checked out at its first call to the hook, in the repository of that call's working directory.",
+        "A script file is read for the deletes it shows, as docs/reference/workstation-governance.md describes, and not analysed for all that it does. A path computed at run time, a renamed copy of the kernel binary, a `PATH` override and a recursive read of a directory above the data directory are not detected.",
         "A profile that grants `shell.operate` allows opaque shell forms, which can open connections the allowlist does not see.",
         "A program outside the client table is not classified as egress: package managers, language toolchains, DNS tools and HTTP clients the table does not list connect without a network decision.",
         "The guard is defense in depth, not what keeps receipts trustworthy. It decides what a call names in the forms it reads; the hook and the agent run as the same operating-system user, so the signing seed is readable by any program the agent runs that does not name it, until the seed moves to a signer the agent's user cannot read.",
@@ -3002,12 +3007,13 @@
         "The glob grammar is the part of glob syntax the guard reads, not an emulation of each tool's dialect. Inside it a glob is matched as a tool may anchor it: from the search root or a directory above it, after leading segments that can name `..`, or at any depth below the root. Where a tool reads a glob in the grammar another way, the guard does not follow it: Hermes `search_files` with `target: files` reads a pattern that holds `/` by its last segment and adds a leading `*`, which lists names (not content) the guard's reading does not consider. Claude Code Grep's glob is split as Claude Code 2.1.321 splits it; another client's `glob` is one glob. A glob outside the grammar is not read. A symbolic link inside the searched tree is not followed, as ripgrep does not follow one by default; the walk made for a glob outside the grammar covers 65,536 entries of at most four roots per call, and a walk that cannot finish is refused, so in a larger repository a filter outside the grammar (`!node_modules/**`, `*.[jt]s`) is refused as trust material.",
         "An MCP tool's `pattern` may be a glob or a regular expression. In the grammar it is decided as a path pattern; outside it, it is taken as a regular expression: refused where the search starts at, inside or above the data directory, and otherwise not walked for, so an MCP server that reads such a pattern as a glob (`*.see[d]`) can list a copy of a key file outside those directories.",
         "A shell word's brace groups are not expanded. The word is matched on its text before the first group, the rest taken as computed at run time: it is refused as trust material when that text is at the data directory, at or inside the key directory, or has begun to spell the name of one of them (`cat ~/.helm-ai-kernel/{keys,x}/*`, `cat ~/.helm-{ai-kernel,x}/keys/*`), and is not otherwise. So a group that spells the data directory's name from a directory above it (`cat ~/{.helm-ai-kernel,zz}/keys/*`) or holds a `..` that climbs back to it (`cat ~/proj/{..,x}/.helm-ai-kernel/k*/*`) reads the key files without a trust-material denial: brace expansion is an opaque shell operation, refused under a profile that does not grant `shell.operate` and run under one that does. The structural fix is a signing seed out of the agent's reach (helm-tracker#333). A shell glob segment longer than 1024 bytes is not matched name by name and is refused when the directory the word starts in is at, inside or above the data directory.",
-        "The work of a classification is bounded by the 4 MiB input limit, the per-call glob budget and the 10 second classification deadline, at which the guard is stopped and the classifier ends its work on the call. On an idle machine the shapes the tests and the reviews measured (20,000 destinations, 150,000 credential paths, close to 4 MiB of distinct brace globs, 4 MiB paths and a 4 MiB shell word of unclosed brackets) finish in under a second; under heavy load the reviews measured up to 3.6 s.",
+        "The work of a classification is bounded by the 4 MiB input limit, the per-call glob budget and the 10 second classification deadline, at which the guard is stopped and the classifier ends its work on the call. On an idle machine the shapes the tests and the reviews measured (20,000 destinations, 150,000 credential paths, close to 4 MiB of distinct brace globs, 4 MiB paths and a 4 MiB shell word of unclosed brackets) finish in under a second; under heavy load the reviews measured up to 3.6 s. Reading script files is bounded by a count of its work, past which the call is refused: the largest programs that were measured took up to 3.6 s of processor time on an Apple silicon Mac, so a machine under heavy load can reach the deadline first, which also refuses the call.",
         "A search glob for every public key (`*.pub`) names the trusted public key and is refused wherever it runs. A shell word whose wildcard or bracket would expand to a credential file (`cat .en?`, `cat .en[v]`) is decided on its text, not on what it expands to. A search glob is a secret read when it can name a credential file; one inside a directory (`.docker/config.json`, `.ssh/config`, `.kube/config`, `.aws/credentials`, `.config/gcloud/`) only through a glob that names the directory or whose `**` can stand for it, so `*.json`, `*.db`, `*config` and `credentials`, which ripgrep matches at any depth, read such a file without a secret-read decision. A glob whose last segment matches an ordinary file name (`main.go`, `README.md`, `a`; so `*`, `*.*` and `**`) selects files in general and is a secret read only when its text names a credential path (`.ssh/*`), so `.docker/*`, `.kube/*` and `.aws/*` read the credential file in that directory without a secret-read decision.",
         "setup status reads a Claude Code matcher as Claude Code's documentation describes (plain names exact, anything else a regular expression matched anywhere in the name) and the other clients' matchers as regular expressions matched anywhere in the name. A client that reads its matcher another way may route fewer tools than setup status reports."
       ],
       "tests": {
         "allowed": [
+          "core/cmd/helm-ai-kernel.TestHookExplicitAllowAnswersWithTheExitCode",
           "core/cmd/helm-ai-kernel.TestHookPreToolAllowsSafeBashWithoutApprovalOutput",
           "core/cmd/helm-ai-kernel.TestHookGrantedProfileAllowsClassifiedTools",
           "core/cmd/helm-ai-kernel.TestHookLeavesPublicKeysAndExampleEnvFilesAlone",
@@ -3061,7 +3067,18 @@
           "core/pkg/shellscan.TestClassifyStricterTablesLeaveEverydayCommandsAlone",
           "core/pkg/shellscan.TestPathGuardResolvesMixedCaseSymlinksBeforeMatchingGlobs",
           "core/pkg/shellscan.TestClassifyPassesHostedDataNearMisses",
-          "core/pkg/shellscan.TestClassifyPassesHelpAndVersion"
+          "core/pkg/shellscan.TestClassifyPassesHelpAndVersion",
+          "core/cmd/helm-ai-kernel.TestHookKeepsOrdinaryDeveloperCommands",
+          "core/cmd/helm-ai-kernel.TestHookPassesPackageManagementOfRimraf",
+          "core/cmd/helm-ai-kernel.TestHookPassesToolsPointedAtScripts",
+          "core/cmd/helm-ai-kernel.TestHookPassesTheScriptsOfAProject",
+          "core/cmd/helm-ai-kernel.TestHookRunsTheScriptsTheSessionBeganWith",
+          "core/cmd/helm-ai-kernel.TestHookOwnerApprovesAScriptAsItIs",
+          "core/cmd/helm-ai-kernel.TestHookRecordsWritesToTheAgentsInstructions",
+          "core/cmd/helm-ai-kernel.TestHookDecidesPowerShellCommands",
+          "core/pkg/shellscan.TestScanAsksOnceForAFolderThatIsNotThere",
+          "core/pkg/shellscan.TestScanReadsAScriptOnceForAllItsRuns",
+          "core/pkg/shellscan.TestClassifyReadsALongPlainScript"
         ],
         "forbidden": [
           "core/cmd/helm-ai-kernel.TestHookPreToolDeniesDestructiveBashAndWritesReceipt",
@@ -3105,10 +3122,40 @@
           "core/pkg/shellscan.TestPathGuardStopEndsEveryDecisionAsARefusal",
           "core/pkg/shellscan.TestSearchCallReadsAPatternOutsideTheGrammarAsARegex",
           "core/cmd/helm-ai-kernel.TestHookPreToolDecidesHostedDataDeletes",
-          "core/pkg/shellscan.TestClassifyDecidesHostedDataDeletes"
+          "core/pkg/shellscan.TestClassifyDecidesHostedDataDeletes",
+          "core/cmd/helm-ai-kernel.TestHookDeniesDestructiveScriptFiles",
+          "core/cmd/helm-ai-kernel.TestHookDeniesCloudAndStorageDeletes",
+          "core/cmd/helm-ai-kernel.TestHookScriptRepairRegressions",
+          "core/cmd/helm-ai-kernel.TestHookDeniesProgramsThatEmptyADirectory",
+          "core/cmd/helm-ai-kernel.TestHookReadsFunctionsWithTheirArguments",
+          "core/cmd/helm-ai-kernel.TestHookDeniesRunningWhatAScriptFetchedOrWrote",
+          "core/cmd/helm-ai-kernel.TestHookReadsScriptsAProgramStarts",
+          "core/cmd/helm-ai-kernel.TestHookDeniesRunningTextOutOfAFile",
+          "core/cmd/helm-ai-kernel.TestHookDeniesLoopsThatDeleteManyFiles",
+          "core/cmd/helm-ai-kernel.TestHookPassesOnlyTheTemporaryFolderAProgramMade",
+          "core/cmd/helm-ai-kernel.TestHookReadsTheScriptWhereAFailedCdLeavesIt",
+          "core/cmd/helm-ai-kernel.TestHookReadsLargeModules",
+          "core/cmd/helm-ai-kernel.TestHookDeniesAScriptItMayNotRead",
+          "core/cmd/helm-ai-kernel.TestHookReadsAScriptCommittedInTheSession",
+          "core/cmd/helm-ai-kernel.TestHookReadsAScriptAmendedIntoTheFirstCommit",
+          "core/cmd/helm-ai-kernel.TestHookReadsAScriptOfAnotherBranch",
+          "core/cmd/helm-ai-kernel.TestHookReadsAChangedFileThatATrustedScriptLoads",
+          "core/cmd/helm-ai-kernel.TestHookReadsTheScriptsOfAClonedRepository",
+          "core/cmd/helm-ai-kernel.TestHookReadsWhatALinkPutsInTheScriptsPlace",
+          "core/cmd/helm-ai-kernel.TestHookIgnoresWhatACommitSaysOfItsDate",
+          "core/cmd/helm-ai-kernel.TestHookReadsATrustedScriptGivenADangerousArgument",
+          "core/cmd/helm-ai-kernel.TestHookKeepsWhereTheSessionBegan",
+          "core/cmd/helm-ai-kernel.TestHookSessionOutsideARepositoryTrustsNoScript",
+          "core/cmd/helm-ai-kernel.TestHookKeepsItsReceipts",
+          "core/pkg/shellscan.TestPathGuardKeepsATreeThatCanBeRead",
+          "core/pkg/shellscan.TestFromPowerShellSaysTheSameInPOSIX",
+          "core/cmd/helm-ai-kernel.TestHookJudgesWhatAMonitorRunsAndWatches",
+          "core/pkg/shellscan.TestClassifyRefusesTextMadeToExhaustIt",
+          "core/pkg/shellscan.TestReadingAProgramStopsAtItsBudget"
         ],
         "removal": [],
         "bypass": [
+          "core/cmd/helm-ai-kernel.TestInstalledHookCommandAllowsOnlyOnAnExplicitYes",
           "core/pkg/shellscan.TestClassifyReadsPodmanGlobalOptions",
           "core/cmd/helm-ai-kernel.TestHookBypassCorpus",
           "core/cmd/helm-ai-kernel.TestHookRefusesMixedProtocolCurlRemappings",
@@ -3687,7 +3734,7 @@
       "id": "CTL-046",
       "title": "Mandates only narrow on delegation",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "When helm-gateway's authority adapter applies a helm.authority.provision.v1 or narrow.v1 plan, the authority store's transaction (authorityrows.Tx) delegates a mandate only within every mandate above it as they stand at that moment, in each term the rule compares (effect types, per-call limit, approval threshold, validity window, targets, risk classes, approval requirements); only the parent's holder delegates, over a chain with no revoked link, and no stop on the tenant, the delegator or a mandate of the chain may be active. A mandate narrows in place only to terms within its own and never replaces a condition it has. A new limit on a delegated mandate is no higher than the lowest limit of its unit, measure, window and span on any mandate above it, and a limit is lowered, never raised. A narrowing bumps, in the same transaction, the version of the row it changes (a revoked or narrowed mandate, a lowered limit) or, when it adds a limit, of the limit's scope (the mandate, or the tenant). A root mandate needs an active human approver who is neither the requester nor its holder (HELM-750, ADR-0001). Admission re-checks every link of the chain it resolves against the link above it. The store's own Stop and Lift are not part of this claim.",
+      "claim": "When helm-gateway's authority adapter applies a helm.authority.provision.v1 or narrow.v1 plan, the authority store's transaction (authorityrows.Tx) delegates a mandate only within every mandate above it as they stand at that moment, in each term the rule compares (effect types, per-call limit, approval threshold, validity window, targets, risk classes, approval requirements); only the parent's holder delegates, over a chain with no revoked link, and no stop on the tenant, the delegator or a mandate of the chain may be active. A mandate narrows in place only to terms within its own and never replaces a condition it has. A new limit on a delegated mandate is no higher than the lowest limit of its unit, measure, window and span on any mandate above it, and a mandate's limit is lowered, never raised. The operator's own limit on a tenant (SetTenantLimit) follows the setting both ways and changes no version but its own. A narrowing bumps, in the same transaction, the version of the row it changes (a revoked or narrowed mandate, a lowered limit) or, when it adds a limit, of the limit's scope (the mandate, or the tenant). A root mandate needs an active human approver who is neither the requester nor its holder (HELM-750, ADR-0001). Admission re-checks every link of the chain it resolves against the link above it. The store's own Stop, and Lift (CTL-055), are not part of this claim.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -4267,7 +4314,7 @@
       "id": "CTL-051",
       "title": "Effect adapters act only on the permitted bytes",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway's Dispatch and Observe act on GitHub only through the GitHub effect adapter, for github.repository.get, github.branch.create_from_changes and github.pull_request.create_draft. The adapter's Dispatch refuses with PERMIT_ARGUMENT_MISMATCH, before any provider call, unless the permit's argument digest is SHA-256 of the exact argument bytes it is about to act on (audit 09-01). It takes the repository only from a validated github.com/{owner}/{repo} target and refuses arguments outside the closed v1 schemas with SCHEMA_VIOLATION (audit 09-02). Its credential is an installation token the gateway's GitHub App custody mints per repository, only for a repository the tenant's installation entry allows, scoped to that one repository and to the least permissions its effect type needs, cached per key under that key's own lock, and never logged (R8, HELM-751 s3).",
+      "claim": "helm-gateway's Dispatch and Observe act on GitHub only through the GitHub effect adapter, for github.repository.get, github.branch.create_from_changes and github.pull_request.create_draft. The adapter's Dispatch refuses with PERMIT_ARGUMENT_MISMATCH, before any provider call, unless the permit's argument digest is SHA-256 of the exact argument bytes it is about to act on (audit 09-01). It takes the repository only from a validated github.com/{owner}/{repo} target and refuses arguments outside the closed v1 schemas with SCHEMA_VIOLATION (audit 09-02). Its credential is an installation token the gateway's GitHub App custody mints per repository, only through the installation the calling workspace connected for the repository's owner (CTL-073), scoped to that one repository and to the least permissions its effect type needs, cached per key under that key's own lock, and never logged (R8, HELM-751 s3).",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -4294,7 +4341,7 @@
       ],
       "gates": [],
       "config": [
-        "HELM_GATEWAY_GITHUB_APP_ID_FILE, HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE and HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE, all or none (the chart mounts them into the gateway Pod only); without them every GitHub dispatch is NOT_SENT with PROVIDER_CREDENTIAL_REJECTED.",
+        "HELM_GATEWAY_GITHUB_APP_ID_FILE and HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE, both or neither (the chart mounts them into the gateway Pod only); without them every GitHub dispatch is NOT_SENT with PROVIDER_CREDENTIAL_REJECTED. HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE of earlier releases stops the gateway at start.",
         "HELM_GATEWAY_GITHUB_API_URL (default https://api.github.com; https, or http on loopback only).",
         "HELM_GATEWAY_GITHUB_WINDOWED_PUBLISHER enables a dedicated HTTP/1.1 pool shared with GitHub App custody. Pull request dispatch and its automatic readback share HELM_GATEWAY_DISPATCH_TIMEOUT. The qualification measures the independent scheduled wire and GitHub separately."
       ],
@@ -4303,9 +4350,9 @@
       ],
       "bypass_assumptions": [
         "The digest binds the bytes, not their meaning: the gateway's admission decides what those bytes may do (CTL-052).",
-        "The gateway trusts the App key and installations file as mounted; whoever can write them can widen a tenant's repositories.",
+        "The gateway trusts the App key as mounted and the connection rows as stored. Which repositories an installation reaches is chosen on GitHub; which of them an agent may act on is the mandate's targets (CTL-052).",
         "The chart's egress rule for GitHub is port 443 to any address; a NetworkPolicy cannot name api.github.com.",
-        "Prepare is not called by the gateway: the adapter re-checks its preconditions at Dispatch (the head at head_sha, the default branch), which is where they bind."
+        "Prepare reads GitHub before a proposal is stored, and it is not where preconditions bind: the provider can change before Dispatch, so the adapter re-checks them there (the head at head_sha, the default branch)."
       ],
       "tests": {
         "allowed": [
@@ -4321,7 +4368,7 @@
           "core/pkg/gateway/adapters.TestCheckPermitDigest",
           "core/pkg/gateway/adapters/github.TestQualificationFake",
           "core/pkg/gateway/adapters/github.TestTargets",
-          "core/pkg/gateway/custody.TestGitHubAppRefusesRepositoriesOutsideTheTenantsAllowlist",
+          "core/pkg/gateway/custody.TestGitHubAppGivesNoTokenBeyondTheWorkspacesInstallation",
           "core/pkg/gateway/custody.TestGitHubAppConfiguration",
           "core/pkg/gateway/custody.TestGitHubAppAsksForTheLeastPermissionsPerEffectType"
         ],
@@ -4329,7 +4376,7 @@
           "core/pkg/gateway/adapters.TestCheckPermitDigest",
           "core/pkg/gateway/adapters/github.TestTargets",
           "core/pkg/gateway/runtime.TestServeWiresTheGitHubAdapter",
-          "core/pkg/gateway/custody.TestGitHubAppRefusesRepositoriesOutsideTheTenantsAllowlist",
+          "core/pkg/gateway/custody.TestGitHubAppGivesNoTokenBeyondTheWorkspacesInstallation",
           "core/pkg/gateway/custody.TestGitHubAppAsksForTheLeastPermissionsPerEffectType"
         ],
         "bypass": [
@@ -4359,7 +4406,7 @@
         {
           "file": "core/pkg/gateway/custody/githubapp.go",
           "tests": [
-            "core/pkg/gateway/custody.TestGitHubAppRefusesRepositoriesOutsideTheTenantsAllowlist"
+            "core/pkg/gateway/custody.TestGitHubAppGivesNoTokenBeyondTheWorkspacesInstallation"
           ]
         },
         {
@@ -4374,7 +4421,7 @@
       "id": "CTL-052",
       "title": "Effect gateway admission",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway admits an effect only in one READ COMMITTED Postgres transaction bound to the token's tenant (ADR-0001): idempotency first on (tenant, key) with a request digest; the mandate resolved from the token's principal and the effect type; the tenant row, the chain's principals, the mandates root to leaf, the effect type and the limits locked FOR SHARE; stops read after the locks; counters locked FOR UPDATE; then a pure decide. ALLOW records ADMITTED with a conditional hold and a permit, DENY records DENIED, and high risk or an approval threshold records ESCALATED with approval digest v1. Tenant, workspace and principal come only from an ADR-0005 token with the RPC's one scope; reads outside the token's tenant or workspace are not found, and ListAttempts lists only the token's tenant and workspace, from one snapshot, with a page token that belongs to one set of filters and that scope; malformed requests, including list filters, and closed-schema argument violations (field names matched exactly and case-sensitively) create no attempt and read nothing, and a request message over 128 KiB, compressed or not, is refused before authentication, but for Propose, which carries an authority plan and has a cap of 764588 bytes (HELM-751 s2, HELM-750 s2b).",
+      "claim": "helm-gateway admits an effect only in one READ COMMITTED Postgres transaction bound to the token's tenant (ADR-0001): idempotency first on (tenant, key) with a request digest; the mandate resolved from the token's principal and the effect type; the tenant row, the chain's principals, the mandates root to leaf, the effect type and the limits locked FOR SHARE; stops read after the locks; counters locked FOR UPDATE; then a pure decide. ALLOW records ADMITTED with a conditional hold and a permit, DENY records DENIED, and high risk or an approval threshold records ESCALATED with approval digest v1. Tenant, workspace and principal come only from an ADR-0005 token with the RPC's one scope; reads outside the token's tenant or workspace are not found, and ListAttempts lists only the token's tenant and workspace, from one snapshot, with a page token that belongs to one set of filters and that scope; malformed requests, including list filters, and closed-schema argument violations (field names matched exactly and case-sensitively) create no attempt and read nothing, and a request message over 128 KiB, compressed or not, is refused before authentication, but for Propose, which carries an authority plan and has a cap of 764588 bytes (HELM-751 s2, HELM-750 s2b). Before an attempt is stored, the effect's adapter reads its signed bytes: what the act spends replaces the caller's quote for that unit, an amount that no sum limit counts is refused unless a person approves the act, and its once-key is held by at most one attempt of the tenant and effect type while the act may still happen or has happened, whatever the work item. For a new act the mandate would run or escalate, the adapter then reads the provider, and a refusal stores nothing. Work that certainly did not happen is proposed again as a new attempt.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -4439,15 +4486,20 @@
           "core/pkg/gateway/server.TestAuthenticateTakesIdentityOnlyFromAValidToken",
           "core/pkg/gateway/runtime.TestPostgresGatewayMigrateAndReadiness",
           "core/pkg/gateway/admission.TestPostgresListAttemptsFiltersOrderAndPaging",
-          "core/pkg/gateway/server.TestPostgresListAttemptsOnTheWire"
+          "core/pkg/gateway/server.TestPostgresListAttemptsOnTheWire",
+          "core/pkg/gateway/admission.TestPostgresCertainlyFailedWorkIsANewAttempt",
+          "core/pkg/gateway/admission.TestAssessPutsTheSignedBytesOverTheCallersQuote"
         ],
         "forbidden": [
+          "core/pkg/gateway/admission.TestPostgresAnAmountNoLimitCountsIsRefused",
           "core/pkg/gateway/admission.TestPostgresStopsDenyAdmission",
           "core/pkg/gateway/admission.TestPostgresProposeIsIdempotent",
           "core/pkg/gateway/admission.TestPostgresConcurrentProposalsAdmitOnce",
           "core/pkg/gateway/admission.TestPostgresReadsAreTenantAndWorkspaceScoped",
           "core/pkg/gateway/admission.TestPostgresMalformedProposalsCreateNoAttempt",
           "core/pkg/gateway/admission.TestPostgresSumLimitFailsClosedWithoutItsUnit",
+          "core/pkg/gateway/admission.TestPostgresTheTenantsLimitCountsEveryOrganization",
+          "core/pkg/gateway/runtime.TestPostgresTheProcessSetsTheTenantsLimits",
           "core/pkg/gateway/admission.TestPostgresMandateSelectionIsBoundToThePrincipal",
           "core/pkg/gateway/admission.TestPostgresDraftPullRequestNeedsItsObservedBranch",
           "core/pkg/gateway/admission.TestRequestDigestCoversEveryFieldButTheKey",
@@ -4465,7 +4517,13 @@
           "core/pkg/gateway/admission.TestListAttemptsRefusesMalformedRequestsBeforeTheDatabase",
           "core/pkg/gateway/admission.TestListPageTokenIsBoundToItsFilters",
           "core/pkg/gateway/admission.TestListStatementBindsEveryValueAsAParameter",
-          "core/pkg/gateway/server.TestListInputCarriesTheRequestAndRefusesWhatOnlyTheWireCanSay"
+          "core/pkg/gateway/server.TestListInputCarriesTheRequestAndRefusesWhatOnlyTheWireCanSay",
+          "core/pkg/gateway/admission.TestPostgresAdapterRefusalLeavesNoAttemptAndNothingToApprove",
+          "core/pkg/gateway/admission.TestPostgresPrepareRunsOnlyForANewEffectTheMandateAllows",
+          "core/pkg/gateway/admission.TestPostgresOneActIsOneAttemptAcrossWorkItems",
+          "core/pkg/gateway/admission.TestPostgresOnceKeyIsReleasedOnlyWhenTheActCertainlyDidNotHappen",
+          "core/pkg/gateway/admission.TestPostgresContradictedWorkIsNotProposedAgain",
+          "core/pkg/gateway/admission.TestPostgresMoneyLimitCountsAWorkersAct"
         ],
         "removal": [
           "core/pkg/gateway/admission.TestDecideAllowsDeniesAndEscalatesInOrder",
@@ -4474,7 +4532,9 @@
           "core/pkg/gateway/server.TestAuthenticateRefusesBadTokens",
           "core/pkg/gateway/effectargs.TestValidateRefusesKeysThatOnlyFoldToAFieldName",
           "core/pkg/gateway/server.TestOversizeRequestsAreRefusedBeforeAuthentication",
-          "core/pkg/gateway/admission.TestListAttemptsRefusesMalformedRequestsBeforeTheDatabase"
+          "core/pkg/gateway/admission.TestListAttemptsRefusesMalformedRequestsBeforeTheDatabase",
+          "core/pkg/gateway/admission.TestAssessPutsTheSignedBytesOverTheCallersQuote",
+          "core/pkg/gateway/admission.TestUncountedNamesAnAmountNoSumLimitCounts"
         ],
         "bypass": [
           "core/pkg/gateway/server.TestAuthenticateBindsTheTokenToTheClientCertificateWhenRequired",
@@ -4542,6 +4602,18 @@
           "tests": [
             "core/pkg/gateway/admission.TestListAttemptsRefusesMalformedRequestsBeforeTheDatabase"
           ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/assess.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestAssessPutsTheSignedBytesOverTheCallersQuote"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/assess.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestUncountedNamesAnAmountNoSumLimitCounts"
+          ]
         }
       ]
     },
@@ -4583,10 +4655,10 @@
       ],
       "bypass_assumptions": [
         "A step-up proof is the issuer's attestation that it verified the approver's WebAuthn assertion over the approval digest, not the gateway's own check, so a compromised Control Plane issuer can mint a proof as it can mint a decide token (the trust limits of CTL-052 apply). The gateway's own check of the approver's passkey assertion, which satisfies step-up instead and, with HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, is the only proof of a helm.authority.* widening, is CTL-068.",
-        "A medium effect a mandate escalates (approval_required) is approved without step-up, and a proof presented for it is ignored: it cannot refuse the approval, and it is not used up or recorded.",
+        "With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED off, a medium effect a mandate escalates (approval_required) is approved without step-up, and a proof presented for it is ignored: it cannot refuse the approval, and it is not used up or recorded.",
         "An escalation past its expiry is refused; the River job of CTL-056 moves it to EXPIRED.",
         "A decide token binds the attempt and action; the approver sees and hashes the arguments through GetAttemptContent, which this slice serves but cannot force a client to use.",
-        "Releasing an ADMITTED attempt keeps its distinct-value rows, so the value still counts as seen in its bucket.",
+        "Releasing an ADMITTED attempt keeps its distinct-value rows, so the value still counts as seen in its bucket and keeps its place in the limit.",
         "The trust limits of CTL-052 (ADR-0005 issuer trust, no deployment yet) apply."
       ],
       "tests": {
@@ -4740,6 +4812,7 @@
           "core/pkg/gateway/admission.TestPostgresNotSentIsObservedFailedAndReleased",
           "core/pkg/gateway/admission.TestPostgresDispatchIsTenantWorkspaceAndWorkloadScoped",
           "core/pkg/gateway/admission.TestPostgresAbsenceInsideTheFenceIsInconclusive",
+          "core/pkg/gateway/admission.TestPostgresASlowReadFromInsideTheFenceProvesNoAbsence",
           "core/pkg/gateway/admission.TestPostgresContradictedReadBackConsumesTheReservation",
           "core/pkg/gateway/admission.TestPostgresLateAnswerAfterTheFenceIsIgnored",
           "core/pkg/gateway/admission.TestPostgresOnlyTheProposingWorkloadDispatches",
@@ -4817,7 +4890,7 @@
       "id": "CTL-055",
       "title": "Gateway stops and lifts",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway's Stop writes a stop row and bumps its scope's control row (tenant, principal, mandate or effect type) in one transaction, for an active human operator of the tenant with a single-use helm.gateway.stop token, idempotent on (tenant, key) with a request digest (HELM-751 s3b). The stop token names the stop request (authorization_details helm_stop), and concurrent Stops under one key make one stop. Admissions after it are DENIED and admitted attempts are CANCELLED at their dispatch claim, both EMERGENCY_STOP_FENCED; a principal stop covers the requester, the workload that carries its call (act.sub), the dispatcher and its act, and a stopped approver cannot approve. A call already dispatched is not retracted and is read back as usual. Lift, the only way to create a helm.authority.lift attempt, proposes one for the stop its single-use stop token names (helm_stop_lift); the lift is blocked by every stop but that one. Every helm.authority.* effect escalates whatever its risk row or approval_required says, counts against no limit, needs a distinct human approver and fails closed without step-up (STEP_UP_REQUIRED).",
+      "claim": "helm-gateway's Stop writes a stop row and bumps its scope's control row (tenant, principal, mandate or effect type) in one transaction, for an active human operator of the tenant with a single-use helm.gateway.stop token, idempotent on (tenant, key) with a request digest (HELM-751 s3b). The stop token names the stop request (authorization_details helm_stop), and concurrent Stops under one key make one stop. Admissions after it are DENIED and admitted attempts are CANCELLED at their dispatch claim, both EMERGENCY_STOP_FENCED; a principal stop covers the requester, the workload that carries its call (act.sub), the dispatcher and its act, the person who approved the attempt and the workload that carried the approval; a stopped approver cannot approve. A provision plan and a reassignment take a share place in the tenant's queue in the transaction that applies them and refuse when a stop covers the tenant, the effect type, the requester, the approver, the dispatcher, or the workload that carried the request, the approval or the claim, so neither is applied after such a stop has answered. An approver who was disabled ends the attempt in the same places (PRINCIPAL_INACTIVE). No connect link is made while the tenant is stopped, and one that is open connects nothing once a stop covers the tenant or the person who asked for it. The stops are read once more when a dispatch gets its credential, and the GitHub and sandbox adapters ask for it again before each request that changes something: a claimed act that has not left ends NOT_SENT (EMERGENCY_STOP_FENCED, or EMERGENCY_STOP_UNVERIFIED when the stops cannot be read). A request on its way to the provider is not retracted and is read back as usual. Lift, the only way to create a helm.authority.lift attempt, takes an operator's single-use stop token that names the stop (helm_stop_lift), or a registered service's propose token without a mandate. The gateway writes the lift's arguments from its ledger: the stop's scope and every stop active on it. Only a stop on the whole tenant blocks a lift, and nothing blocks the lift of that one. Its dispatch ends the stops the approver saw, at most 1000, in one transaction, and none of them if another is active on the scope by then (PRECONDITION_FAILED); calls that a stop cancelled stay cancelled. Every helm.authority.* effect escalates whatever its risk row or approval_required says, counts against no limit, needs a distinct human approver and fails closed without step-up (STEP_UP_REQUIRED). A lift needs the approver's own passkey assertion, whatever the gateway's setting, and so does a plan that gives somebody a passkey once a person of the tenant has one, at the approval and at the claim. A plan ends no stop: it re-creates no mandate while a stop names it, a mandate above it or a holder of these.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -4838,6 +4911,10 @@
           "reachability": "reachable"
         },
         {
+          "symbol": "core/pkg/gateway/adapters/lift.Adapter.Dispatch",
+          "reachability": "reachable"
+        },
+        {
           "symbol": "core/pkg/kernel/authority/mandates.BumpControlRow",
           "reachability": "reachable"
         }
@@ -4850,30 +4927,65 @@
         "Stop and Lift of helm.gateway.v1.EffectGatewayService on helm-gateway serve, and the Console's emergency stop (HELM-799) through Stop."
       ],
       "bypass_assumptions": [
-        "Step-up does not exist yet, so no lift can be approved: a stop through the gateway stays until it expires, or until the authority-row store (CTL-046) lifts it with a distinct approver.",
-        "A lift attempt that were ADMITTED has no applier yet: applying the lift at dispatch lands with step-up.",
+        "A request that is already on its way to the provider when the stop answers is not recalled. Acts of the local Docker sandbox and TON acts without a wallet are not asked again after the claim; a model call is asked once, after its claim, and a TON act with a wallet once, before its tool starts.",
+        "No stop covers the whole gateway: an operator who must halt every tenant stops its processes.",
+        "Any registered service of the tenant may ask for a lift, but not of a stop that holds only organizations of other workspaces; only the passkey of a person enrolled in the tenant, not necessarily of the organization's own owner, ends a stop.",
+        "In a tenant where nobody has a passkey yet, whoever holds the issuer's key can approve a plan that enrols one, and then end a stop with it.",
+        "Whoever holds the issuer's key can stop the only person with a passkey; then only database access ends that stop.",
+        "Whoever can write authority_stops in the database ends a stop without an approval.",
+        "A stop of one mandate that arrives while a plan replaces that mandate has its turn after the plan and is refused (PRECONDITION_FAILED): the operator stops the new mandate or its holder. A stop of the tenant or of a principal does not depend on it.",
         "An operator is whoever the gateway's principal rows record as an active human; the token's issuer is trusted as in CTL-052."
       ],
       "tests": {
         "allowed": [
           "core/pkg/gateway/admission.TestPostgresStopBlocksProposeApproveAndDispatch",
           "core/pkg/gateway/server.TestPostgresStopLiftAndCancelOnTheWire",
+          "core/pkg/gateway/server.TestPostgresTheOwnerStartsAStoppedOrganizationAgain",
           "core/pkg/gateway/server.TestStopTokenBindings"
         ],
         "forbidden": [
           "core/pkg/gateway/admission.TestPostgresStopBlocksProposeApproveAndDispatch",
+          "core/pkg/gateway/admission.TestPostgresAStopHoldsBackAClaimedActThatIsNotSentYet",
+          "core/pkg/gateway/admission.TestPostgresAStopHeardWhileAnActWaitsForItsTurnHoldsItBack",
+          "core/pkg/gateway/admission.TestPostgresAnActWhoseStopsCannotBeReadIsNotSent",
+          "core/pkg/gateway/modelgw.TestPostgresAStopThatWaitedForTheClaimHoldsTheModelCallBack",
+          "core/pkg/gateway/modelgw.TestPostgresAModelCallWhoseStopsCannotBeReadIsNotSent",
+          "core/pkg/gateway/adapters/github.TestAStopDuringTheReadsHoldsBackEveryWrite",
+          "core/pkg/gateway/adapters/github.TestAStopBeforeTheRefLeavesNoBranch",
+          "core/pkg/gateway/adapters/sandbox.TestAStopAfterTheProviderIsOpenedHoldsBackEveryWrite",
           "core/pkg/gateway/admission.TestPostgresLiftNeedsADistinctStepUpApprover",
           "core/pkg/gateway/admission.TestPostgresPrincipalStopCoversTheWorkloadAndTheDispatcher",
           "core/pkg/gateway/admission.TestPostgresAStoppedApproverCannotApprove",
-          "core/pkg/gateway/admission.TestPostgresLiftIsBlockedByEveryStopButItsOwn",
+          "core/pkg/gateway/server.TestPostgresAnApprovalEndsWithItsPerson",
+          "core/pkg/gateway/server.TestPostgresAPersonDisabledMeanwhileDecidesNothing",
+          "core/pkg/gateway/server.TestPostgresNothingClaimedIsAppliedAfterAStop",
+          "core/pkg/gateway/server.TestPostgresAStopOfAnyoneAnActNamesHoldsItBack",
+          "core/pkg/gateway/server.TestPostgresAConnectLinkEndsWithWhatAllowedIt",
+          "core/pkg/gateway/server.TestPostgresAStoppedTenantConnectsNoAccount",
+          "core/pkg/gateway/server.TestPostgresAStoppedServiceMakesNoLink",
+          "core/pkg/gateway/adapters/provision.TestPostgresAStopHasItsTurnAfterAPlan",
+          "core/pkg/gateway/admission.TestPostgresOnlyATenantStopBlocksALift",
+          "core/pkg/gateway/server.TestPostgresTheIssuerEnrolsNoKeyThatStartsAgain",
+          "core/pkg/gateway/server.TestPostgresAnApprovalWithoutAPasskeyIsNotDispatched",
+          "core/pkg/gateway/server.TestPostgresAnApprovalFromBeforeTheFirstPasskeyEnrolsNone",
+          "core/pkg/gateway/adapters/provision.TestPostgresOnlyOnePlanEnrolsTheFirstPasskeys",
+          "core/pkg/gateway/server.TestPostgresNoPlanStartsAStoppedOrganizationAgain",
+          "core/pkg/gateway/adapters/provision.TestPostgresAPlanDoesNotLeaveAStopBehind",
+          "core/pkg/gateway/adapters/provision.TestPostgresAStoppedNodeThatWasDroppedStaysStopped",
           "core/pkg/gateway/admission.TestPostgresConcurrentStopsUnderOneKeyReplay",
+          "core/pkg/gateway/server.TestPostgresTheOwnerStartsAStoppedOrganizationAgain",
+          "core/pkg/gateway/server.TestPostgresATenantStopBlocksAnOrganizationsRestart",
+          "core/pkg/gateway/server.TestPostgresTheIssuerStartsNothingAgainWithoutTheOwnersKey",
+          "core/pkg/gateway/server.TestPostgresAnotherWorkspaceAsksForNoRestart",
+          "core/pkg/gateway/admission.TestPostgresAnEpisodeAsksForNoLift",
           "core/pkg/gateway/server.TestPostgresStopLiftAndCancelOnTheWire",
-          "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops",
+          "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChanges",
           "core/pkg/gateway/server.TestStopTokenBindings"
         ],
         "removal": [
-          "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops",
-          "core/pkg/gateway/server.TestStopTokenBindings"
+          "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChanges",
+          "core/pkg/gateway/server.TestStopTokenBindings",
+          "core/pkg/gateway/admission.TestClaimRefusal"
         ],
         "bypass": [
           "core/pkg/gateway/admission.TestPostgresAStopIsServedFirstUnderLoad",
@@ -4881,26 +4993,32 @@
           "core/pkg/gateway/admission.TestPostgresOnlyANewFenceWaitsInTheQueue",
           "core/pkg/gateway/admission.TestPostgresAnOperatorDisabledInTheQueueStopsNothing",
           "core/pkg/gateway/admission.TestPostgresWaitingTenantsHoldUpNoOther",
-          "core/pkg/gateway/admission.TestPostgresStopMidFlightDoesNotRetractADispatchedCall"
+          "core/pkg/gateway/admission.TestPostgresStopMidFlightDoesNotRetractADispatchedCall",
+          "core/pkg/gateway/server.TestPostgresAStopPressedMeanwhileOutlivesTheRestart",
+          "core/pkg/gateway/server.TestPostgresATenantStopAfterTheApprovalCancelsTheRestart",
+          "core/pkg/gateway/server.TestPostgresAStopAfterTheClaimHoldsBackTheRestart",
+          "core/pkg/gateway/server.TestPostgresNoNumberOfStopsLocksTheOwnerOut",
+          "core/pkg/gateway/server.TestPostgresNoStopKeepsAnotherUp",
+          "core/pkg/gateway/server.TestPostgresAStopThatRunsOutDoesNotUndoTheApproval"
         ]
       },
       "removal_proofs": [
         {
-          "file": "core/pkg/gateway/admission/decide.go",
+          "file": "core/pkg/gateway/admission/dispatch.go",
           "tests": [
-            "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops"
+            "core/pkg/gateway/admission.TestClaimRefusal"
           ]
         },
         {
           "file": "core/pkg/gateway/admission/decide.go",
           "tests": [
-            "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops"
+            "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChanges"
           ]
         },
         {
           "file": "core/pkg/gateway/admission/decide.go",
           "tests": [
-            "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChangesAndLetsALiftThroughStops"
+            "core/pkg/gateway/admission.TestDecideEscalatesAuthorityChanges"
           ]
         },
         {
@@ -4913,9 +5031,9 @@
     },
     {
       "id": "CTL-056",
-      "title": "Gateway escalation timers and reconciliation jobs",
+      "title": "Gateway expiry timers and reconciliation jobs",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway enqueues River jobs in its own Postgres in the transaction that makes them due (TA §6.2): an escalation's expiry job with the escalation, and a reconciliation job with the dispatch claim. The expiry job writes EXPIRED (APPROVAL_TIMEOUT) under the attempt's row lock, so an approval and the expiry make exactly one transition. The reconciliation job reads the attempt back with doubling backoff, waits out a dispatch fence without spending an attempt, never dispatches, and at the last attempt moves an attempt still unresolved to ESCALATED_TO_HUMAN with its reservation held, in a transaction of its own, whatever made the read-back fail. A graceful stop lets running jobs finish (a 15 s soft stop) (HELM-751 s3b).",
+      "claim": "helm-gateway enqueues River jobs in its own Postgres in the transaction that makes them due (TA §6.2): an expiry job with an escalation and with a permit, and a reconciliation job with the dispatch claim. The expiry job writes EXPIRED (APPROVAL_TIMEOUT) under the attempt's row lock, so an approval and the expiry make exactly one transition. It cancels an attempt whose permit nobody used in time (PERMIT_EXPIRED) and releases its reservation, for a model call too. The reconciliation job reads the attempt back with doubling backoff, waits out a dispatch fence without spending an attempt, never dispatches, and at the last attempt moves an attempt still unresolved to ESCALATED_TO_HUMAN with its reservation held, in a transaction of its own, whatever made the read-back fail. A graceful stop lets running jobs finish (a 15 s soft stop) (HELM-751 s3b).",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -4928,7 +5046,7 @@
           "reachability": "reachable"
         },
         {
-          "symbol": "core/pkg/gateway/admission.Service.ExpireEscalation",
+          "symbol": "core/pkg/gateway/admission.Service.Expire",
           "reachability": "reachable"
         },
         {
@@ -4942,9 +5060,10 @@
         "Defaults: the first read-back 30s after the claim, backoff 30s doubling to 30m, 12 read-backs (about four hours)."
       ],
       "protected_operations": [
-        "Escalation expiry and UNKNOWN reconciliation for every attempt helm-gateway serve admits or dispatches."
+        "Escalation and permit expiry and UNKNOWN reconciliation for every attempt helm-gateway serve admits or dispatches."
       ],
       "bypass_assumptions": [
+        "The worker of an older release completes a permit's timer without acting, and an attempt it admitted has no timer: scale the gateway to 0 before an upgrade, and cancel unused attempts admitted before it.",
         "Jobs run in helm-gateway serve; with no serve process running, nothing expires or reconciles until one starts. Jobs are durable rows and run late, never not at all.",
         "A last attempt whose hand-off transaction itself fails (the database unreachable) is discarded by River; the attempt stays UNKNOWN with its hold, and Observe still resolves it.",
         "River's tables have no row security; job arguments carry tenant, workspace and attempt IDs only (follow-up L3). All jobs share one worker pool (follow-up L4).",
@@ -4953,6 +5072,8 @@
       "tests": {
         "allowed": [
           "core/pkg/gateway/jobs.TestPostgresEscalationExpiresOnItsTimer",
+          "core/pkg/gateway/jobs.TestPostgresAnUnusedPermitHasItsTimer",
+          "core/pkg/gateway/admission.TestPostgresAModelCallThatWasNotSentFreesItsHold",
           "core/pkg/gateway/jobs.TestPostgresReconcilePollsUnknownToAnOutcome",
           "core/pkg/gateway/jobs.TestReconcileWorkerEscalatesOnlyOnTheLastAttempt"
         ],
@@ -4990,7 +5111,7 @@
       "id": "CTL-057",
       "title": "Gateway worker endpoint and episode isolation",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway serves its effect types to episode workers as MCP tools at /mcp on the worker listener (HELM-751 K3), stateless, in the 2026-07-28 revision and the legacy initialize handshake. Tenant, workspace, principal, actor and episode come only from the verified worker token; only agent principals are served; tools/list names the effect types of the caller's live mandate chains that the gateway performs; and a tool call is proposed, admitted, dispatched and observed under the same admission transaction and permit as any effect, the permit claimed by the worker's own principal and never under a helm.gateway.execute token. An escalation is a structured non-error result, a denial a tool error with its reason code, and the same request replayed is the same attempt. An attempt proposed under an episode token records the claim's episode and takes its work item as its case; a token with an episode claim proposes under that work item only and reads only the attempts of its own episode that its own principal proposed, in every read of an attempt (HELM-751 N1). Public executors use a separate listener and audience, a signed canonical client marker, complete episode linkage and a strict 900-second maximum lease. Internal worker tokens, including short ones, cannot authenticate there. Registered custom argument schemas are compiled as closed objects at startup and enforced against the complete input before any admission transaction. Exact published builtin schemas retain their native semantic validators; a changed declaration cannot inherit that exemption.",
+      "claim": "helm-gateway serves its effect types to episode workers as MCP tools at /mcp on the worker listener (HELM-751 K3), stateless, in the 2026-07-28 revision and the legacy initialize handshake. Tenant, workspace, principal, actor and episode come only from the verified worker token; only agent principals are served; tools/list names the effect types of the caller's live mandate chains that the gateway performs; and a tool call is proposed, admitted, dispatched and observed under the same admission transaction and permit as any effect, the permit claimed by the worker's own principal and never under a helm.gateway.execute token. An escalation is a structured non-error result, a denial a tool error with its reason code, and the same request replayed is the same attempt. A second try of a work item (another episode of it) cannot do an act of an earlier try again: word for word it is refused, and the same kind of act on the same target in other words needs a person's approval, or is refused while the earlier act's outcome is unknown. An attempt proposed under an episode token records the claim's episode and takes its work item as its case; a token with an episode claim proposes under that work item only and reads only the attempts of its own episode that its own principal proposed, in every read of an attempt (HELM-751 N1). Once the Control Plane has ended an episode, its token admits, dispatches and cancels nothing, though it has not expired, and only the Control Plane's own workload ends one. Public executors use a separate listener and audience, a signed canonical client marker, complete episode linkage and a strict 900-second maximum lease. Internal worker tokens, including short ones, cannot authenticate there. Registered custom argument schemas are compiled as closed objects at startup and enforced against the complete input before any admission transaction. Exact published builtin schemas retain their native semantic validators; a changed declaration cannot inherit that exemption.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -5035,6 +5156,14 @@
           "reachability": "reachable"
         },
         {
+          "symbol": "core/pkg/gateway/admission.Service.EndEpisode",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/server.Server.EndEpisode",
+          "reachability": "reachable"
+        },
+        {
           "symbol": "core/pkg/gateway/adapters.CompileArgumentSchema",
           "reachability": "reachable"
         },
@@ -5054,7 +5183,9 @@
       ],
       "bypass_assumptions": [
         "Token trust is ADR-0005's: a compromised Control Plane issuer can mint an episode token for any seat and episode. The episode is the token's claim, not something the gateway verifies independently.",
+        "The gateway learns that a session is over only from EndEpisode. Until the Control Plane calls it, whoever holds the token can use it as long as it is valid; afterwards it still reads the session's own attempts and stored answers.",
         "Who can reach the worker listener is the deployment's network policy, not this code: the listener has no client certificate, so a token is all it asks for.",
+        "Acts of two tries are compared by kind and target. Within one try nothing is compared, an act on another target passes as its mandate allows, and the Control Plane bounds its own internal writes.",
         "An attempt proposed without an episode token, such as the Control Plane's own, records no episode, and the isolation binds only a token that carries one.",
         "A worker can make any call its mandates admit: the endpoint limits what a call may name, not what a model chooses to ask for within its authority.",
         "A composition declares its closed, versioned JSON result schema at startup. An Artifact result is accepted only when its canonical bytes, content digest and declared schema agree; the schema does not upgrade the provider trust class. Results are limited to 1 MiB and oversized snapshots must fail explicitly.",
@@ -5075,9 +5206,23 @@
           "core/pkg/gateway/mcpserver.TestLegacyHandshakeNegotiatesAndKeepsNothing",
           "core/pkg/gateway/mcpserver.TestModernDiscoveryAndDeterministicPrivateList",
           "core/pkg/gateway/admission.TestPostgresEpisodeAttemptsRecordTheClaimAndNothingElse",
-          "core/pkg/gateway/modelgw.TestPostgresModelCallsRecordTheEpisodeOfTheirToken"
+          "core/pkg/gateway/modelgw.TestPostgresModelCallsRecordTheEpisodeOfTheirToken",
+          "core/pkg/gateway/admission.TestPostgresWhatAnEndedEpisodeAskedForCanBeApproved",
+          "core/pkg/gateway/server.TestPostgresTheControlPlaneEndsASessionOverTheWire"
         ],
         "forbidden": [
+          "core/pkg/gateway/admission.TestPostgresASecondTryMakesItsOwnReadsAndStatementsAndRepeatsNoAct",
+          "core/pkg/gateway/admission.TestPostgresTheSameActInOtherWordsAsksAPerson",
+          "core/pkg/gateway/admission.TestPostgresTheSameActUnderAKeyOfItsOwnAsksAPerson",
+          "core/pkg/gateway/admission.TestPostgresAPersonsNoSurvivesOtherWords",
+          "core/pkg/gateway/admission.TestPostgresAnActOnItsWayHoldsTheNextOneBack",
+          "core/pkg/gateway/admission.TestPostgresAnotherSeatDoesNotLearnOfAnAct",
+          "core/pkg/gateway/admission.TestPostgresAnEndedEpisodeStartsNothing",
+          "core/pkg/gateway/admission.TestPostgresAnEndedEpisodeHoldsBackItsClaimedAct",
+          "core/pkg/gateway/admission.TestPostgresOnlyAServiceEndsAnEpisode",
+          "core/pkg/gateway/admission.TestPostgresTheEndWaitsForAdmissionsUnderWay",
+          "core/pkg/gateway/admission.TestPostgresTheEndOfASessionGetsInWhileItsActsPour",
+          "core/pkg/gateway/modelgw.TestPostgresAnEndedSessionCallsNoModel",
           "core/pkg/gateway/admission.TestDeclaredArgumentsAreRefusedBeforeAnyDatabaseUse",
           "core/pkg/gateway/admission.TestInvalidArgumentContractPreventsServiceRegistration",
           "core/pkg/gateway/adapters.TestArgumentSchemaRejectsMalformedOrUnsupportedDeclarations",
@@ -5933,7 +6078,7 @@
           "core/pkg/gateway/adapters/tonacton.TestAttemptMarkerKeepsAnUnrecordedBroadcastUnknown",
           "core/pkg/gateway/adapters/tonacton.TestRecordWriteFailureAfterABroadcastIsIndefiniteAndStaysUnknown",
           "core/pkg/gateway/adapters/tonacton.TestPlaintextWalletMaterialIsRefusedByPolicy",
-          "core/pkg/gateway/custody.TestRoutedSendsTONEffectsToTheWalletsOnly",
+          "core/pkg/gateway/custody.TestRouterGivesEachFamilyOnlyItsOwnCredential",
           "core/pkg/gateway/custody.TestTONWalletSecretMustBeOwnerOnly"
         ]
       },
@@ -5996,7 +6141,7 @@
           "reachability": "reachable"
         },
         {
-          "symbol": "core/pkg/gateway/custody.Route.Token",
+          "symbol": "core/pkg/gateway/custody.Router.Token",
           "reachability": "reachable"
         },
         {
@@ -6073,7 +6218,7 @@
           "core/pkg/gateway/effectargs.TestValidateChecksASandboxEffectsTargetBeforeAdmission",
           "core/pkg/gateway/runtime.TestSandboxEffectsAreOffUnlessConfigured",
           "core/pkg/gateway/runtime.TestSandboxConfigurationErrorsStopTheGateway",
-          "core/pkg/gateway/custody.TestRouteSendsSandboxEffectsToTheSandboxCustodyAndTheRestAway",
+          "core/pkg/gateway/custody.TestRouterGivesEachFamilyOnlyItsOwnCredential",
           "core/pkg/connectors/sandbox/claudemanaged.TestHostedRefusesLocalAndNilRunners",
           "core/pkg/connectors/sandbox/claudemanaged.TestWorkerWorkDirNeverSendsAPathOnTheGatewayHost"
         ],
@@ -6088,7 +6233,7 @@
           "core/pkg/gateway/adapters/sandbox.TestExecBuiltinsCannotEndTheWrapper",
           "core/pkg/sandbox/docker.TestCreateArgsAreHardenedAndPinned",
           "core/pkg/gateway/adapters/sandbox.TestCreateDispatchesOnceLabelsTheSandboxAndReadsItBack",
-          "core/pkg/gateway/custody.TestRouteSendsSandboxEffectsToTheSandboxCustodyAndTheRestAway",
+          "core/pkg/gateway/custody.TestRouterGivesEachFamilyOnlyItsOwnCredential",
           "core/pkg/gateway/effectargs.TestSandboxTargetsComeOnlyFromTheTarget",
           "core/pkg/gateway/runtime.TestSandboxEffectsAreWiredFromTheConfigurationFile"
         ],
@@ -6162,9 +6307,9 @@
           ]
         },
         {
-          "file": "core/pkg/gateway/custody/sandboxkeys.go",
+          "file": "core/pkg/gateway/custody/router.go",
           "tests": [
-            "core/pkg/gateway/custody.TestRouteSendsSandboxEffectsToTheSandboxCustodyAndTheRestAway"
+            "core/pkg/gateway/custody.TestRouterGivesEachFamilyOnlyItsOwnCredential"
           ]
         },
         {
@@ -6293,7 +6438,7 @@
       "id": "CTL-068",
       "title": "The gateway checks the owner's passkey itself",
       "owner": "Mindburn Labs core team (kernel)",
-      "claim": "helm-gateway verifies the owner's own WebAuthn assertion itself (helm-tracker#334). EnsurePrincipals on a tenant it creates enrols the owner's passkey (ES256 or EdDSA, as SubjectPublicKeyInfo) only with a genesis assertion by that passkey over GenesisChallengeV1 of the tenant, the owner and the credential id, which must verify; such a genesis names exactly one human with exactly one passkey. On a tenant that exists it registers no new human and enrols no passkey, whatever the configuration: later humans and passkeys come only through a provision plan a distinct human approved, which enrols the credentials its human principals carry; what exists, presented as it is, is answered unchanged. Approve verifies an owner assertion that is present, whatever the effect, in the approval's transaction and as a pure function of the standard library: clientDataJSON type webauthn.get read by exact key with no duplicate, challenge OwnerChallengeV1 of the tenant, the approver, the attempt and the approval digest, exact browser origin from the operator allowlist, rpIdHash of the credential's rp_id, the user-present and user-verified flags, the signature over authenticatorData || SHA-256(clientDataJSON) by the approver's own enrolled key, a counter that never goes backwards, and the signed payload accepted once (authority_token_replay). One that does not verify refuses the approval (OWNER_ASSERTION_REQUIRED) and the attempt stays ESCALATED with nothing used up; a verified one satisfies step-up, its counter is stored, and the approval record keeps it with its challenge. With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a step-up proof does not satisfy any required step-up, including authority widening, high-risk and irreversible effects: only the approver's verified assertion does; a new tenant's genesis needs its passkey owner; and EnsurePrincipals presents no human on a tenant that exists but the owner's repeated genesis request. The schema lets only a credential's counter change, forward.",
+      "claim": "helm-gateway verifies the owner's own WebAuthn assertion itself (helm-tracker#334). EnsurePrincipals on a tenant it creates enrols the owner's passkey (ES256 or EdDSA, as SubjectPublicKeyInfo) only with a genesis assertion by that passkey over GenesisChallengeV1 of the tenant, the owner and the credential id, which must verify; such a genesis names exactly one human with exactly one passkey. On a tenant that exists it registers no new human and enrols no passkey, whatever the configuration: later humans and passkeys come only through a provision plan a distinct human approved, which enrols the credentials its human principals carry; what exists, presented as it is, is answered unchanged. Approve verifies an owner assertion that is present, whatever the effect, in the approval's transaction and as a pure function of the standard library: clientDataJSON type webauthn.get read by exact key with no duplicate, challenge OwnerChallengeV1 of the tenant, the approver, the attempt and the approval digest, exact browser origin from the operator allowlist, rpIdHash of the credential's rp_id, the user-present and user-verified flags, the signature over authenticatorData || SHA-256(clientDataJSON) by the approver's own enrolled key, a counter that never goes backwards, and the signed payload accepted once (authority_token_replay). One that does not verify refuses the approval (OWNER_ASSERTION_REQUIRED) and the attempt stays ESCALATED with nothing used up; a verified one satisfies step-up, its counter is stored, and the approval record keeps it with its challenge. HELM_GATEWAY_OWNER_ASSERTION_REQUIRED holds for the whole database: the first gateway that starts with it records it there, it is part of the policy binding of every permit, and a gateway without it, or of an older version, is not ready and neither proposes, approves, claims nor connects; only the schema owner turns it off. With it on, a passkey counts only when a person stands behind it: enrolled at genesis, by a plan signed with a passkey that counts, or confirmed by the operator with the schema owner's connection, which the runtime role cannot do. The gateway verifies the kept signatures on that way again, over the kept plans, each time, and believes no stored decision. With it on, a step-up proof does not satisfy any required step-up, including authority widening, high-risk and irreversible effects: only the approver's verified assertion does; every other approval, of a low or medium effect that a mandate sends to a human, needs it too, while a rejection does not; a new tenant's genesis needs its passkey owner; EnsurePrincipals presents no human on a tenant that exists but the owner's repeated genesis request; and CreateConnectLink needs the assertion of an active, not stopped human of the tenant. That one is verified by the same code, in the link's transaction, over ConnectChallengeV1 of the tenant, the workspace, that human, the provider, the return URL, the browser binding and a time at most ten minutes ahead, until which it is kept as used: one assertion makes at most one link, and one that is present is verified with the flag off too. The connection keeps that human, and storing the grant checks in the tenant's queue that they are active and that no stop covers them or the tenant. An approval, a permit and a single-use token are judged by the database's clock after the last wait. The schema lets only a credential's counter change, forward. A test suite runs the holder of the issuer key against helm-gateway with the flag on (helm-tracker#433), and an entry for every RPC and HTTP route states what that key does there. In those tests, with no passkey, it applies no plan that raises a limit, a ceiling, a scope or a validity, approves nothing, connects no account, enrols no human and no passkey in a tenant that exists, brings back no disabled principal, lifts no stop, sends nothing that has not left when a stop of the tenant, or of the agent that acts, has answered, spends one assertion on nothing but its own attempt or link, does not act as an organization, a team or a seat, and gets no second budget and no second recipient from another key, workspace, episode or principal of the seat, from a cancelled call, or from a plan that drops a node and brings it back, renames it, or sets the same budget again while a call is in flight. A plan without a press opens no unit that no limit counted, and no plan lowers the risk class that an adapter declares. An approval without the owner's assertion that was given while the flag was off sends nothing once it is on.",
       "status": "enforced",
       "plane": "runtime",
       "entry_points": [
@@ -6314,27 +6459,55 @@
           "reachability": "reachable"
         },
         {
+          "symbol": "core/pkg/gateway/server.AdminServer.CreateConnectLink",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/admission.Service.SpendConnectConsent",
+          "reachability": "reachable"
+        },
+        {
           "symbol": "core/pkg/gateway/adapters/provision.Adapter.Dispatch",
           "reachability": "reachable"
         }
       ],
       "gates": [],
       "config": [
-        "HELM_GATEWAY_OWNER_ASSERTION_REQUIRED (chart value gateway.ownerAssertionRequired), off by default until the Control Plane sends owner assertions: true or 1 turns it on, false, 0 or unset leaves it off, anything else stops the gateway at start.",
+        "HELM_GATEWAY_OWNER_ASSERTION_REQUIRED (chart value gateway.ownerAssertionRequired), off by default until the Control Plane sends owner assertions; it holds for every gateway of the database, and helm-gateway drop-passkey-requirement, as the schema owner, is the only way back: true or 1 turns it on, false, 0 or unset leaves it off, anything else stops the gateway at start. The gateway then refuses to start unless its connection sets the search_path and its database account can neither change what the passkeys rest on nor create tables on that path.",
         "HELM_GATEWAY_OWNER_ORIGINS (chart value gateway.ownerOrigins) lists exact browser origins; when unset only https://\u003ccredential rp_id\u003e is accepted. Configured origins replace that default."
       ],
       "protected_operations": [
-        "EnsurePrincipals of helm.gateway.v1.AuthorityAdminService and Approve of helm.gateway.v1.EffectGatewayService on helm-gateway serve, and the passkeys a provision plan enrols when the authority adapter applies it."
+        "EnsurePrincipals and CreateConnectLink of helm.gateway.v1.AuthorityAdminService and Approve of helm.gateway.v1.EffectGatewayService on helm-gateway serve, and the passkeys a provision plan enrols when the authority adapter applies it."
       ],
       "bypass_assumptions": [
         "With the flag off, the Control Plane issuer's step-up proof still satisfies step-up, so until the flag is on the issuer remains a root of authority for tenants whose approvers do not send assertions (CTL-053). The floors that hold regardless are the verification of every assertion presented, and no human and no passkey joining a tenant that exists through EnsurePrincipals.",
+        "The owner's passkey protects an open organization against its workers and against a stolen Control Plane, as long as the owner sees the true act. It does not protect against the gateway itself, its database accounts (the administrator's too), or whoever opens the organization.",
         "Genesis is trust on first use: the registrar chooses the passkey it enrols for the owner. The genesis assertion proves possession of that passkey, not who holds it; the gateway does not see the Control Plane's sign-in or registration ceremony.",
         "The gateway checks rpIdHash and the signed clientDataJSON origin against the operator allowlist (HELM_GATEWAY_OWNER_ORIGINS), or exactly https://\u003ccredential rp_id\u003e when unset; cross-origin frames are refused. The operator must trust every configured origin.",
-        "A tenant registered before this control has no genesis passkey. Its humans' passkeys are enrolled through a provision plan approved with a step-up proof while the flag is off; with the flag on and no passkey enrolled, no widening of that tenant can be approved.",
-        "Any enrolled human approves, not only the genesis owner: the owner delegates approval by approving the plan that enrols another human's passkey.",
+        "A tenant registered before this control has no genesis passkey, and a passkey enrolled with a step-up proof has no person behind it. The operator confirms such a passkey by its id (helm-gateway unconfirmed-passkeys, confirm-passkey) and is trusted to ask the person on a way that does not lead through the Control Plane. Until then no approval of that tenant passes with the flag on.",
+        "A genesis passkey that the database account forged before migration 29, in a tenant founded without one, cannot be told from an honest one.",
+        "A signed plan stays a yes: one that its owner signed and then stopped still vouches for the passkey it enrols, if whoever holds the database account writes that passkey's row.",
+        "The database account can spoil a kept plan or signature, and the passkeys behind it stop counting until the operator confirms them.",
+        "Any human with a passkey that counts approves, not only the genesis owner: the owner delegates approval by approving the plan that enrols another human's passkey.",
+        "The owner cannot take one passkey back: a plan that leaves it out does not end it. Disabling the person ends every new approval with theirs (TestPostgresWhatALimitDoesNotBound); a plan that they signed before still vouches for the passkeys it enrolled.",
+        "The founding signature does not cover the public key: whoever carries it can enrol another key that fits the same signature. That person gains nothing, but the owner is locked out and founds the tenant again. A later version of the founding signature will cover the key.",
+        "The approval signature holds the effect type, the workspace, the requester and the mandate only through the attempt id, so for them it rests on the gateway's own database (TestPostgresWhatARewrittenRowDoesWithASignature).",
+        "The approval of a TON library publish signs the path of the file and not its content.",
+        "What the issuer applied before the flag was on stays applied; what it had admitted and not sent is cancelled.",
         "The receipt binding is unchanged (binding v1 names the approver principal and any step-up proof's issuer and jti); the approval row keeps the assertion for a later binding version, so an offline verifier cannot yet check it from receipts alone.",
         "A Postgres role with UPDATE on authority_approvals can rewrite a recorded assertion; the receipt chain, not this table, is the tamper-evident record.",
-        "The gateway's own database account stands inside this control: whoever holds it, or the gateway itself, can write principals, passkeys, mandates and limits without an approval."
+        "The gateway's own database account stands inside this control: whoever holds it, or the gateway itself, can write principals, passkeys, mandates and limits without an approval.",
+        "The holder of the issuer key still acts inside the authority that exists: it names any principal of any tenant, so it uses every mandate and budget the owner approved, reads every tenant, stops, rejects and cancels work, narrows a plan, opens new tenants with a passkey of its own, and orders or withholds everything the Control Plane sends. An organization that it founds for itself with a passkey of its own uses the operator's model and sandbox keys, and no limit of this gateway bounds it.",
+        "The passkey signs a 32-byte challenge, and the authenticator shows the user no content. The owner sees what the Control Plane's page draws, so a hostile Control Plane can present one request and have another one signed (TestPostgresWhatTheIssuerStillDoes).",
+        "A limit counts the amounts and distinct values that the effect's adapter reads from the signed arguments (Assessor, docs/architecture/gateway-effect-api.md). No adapter in this release reads any, so there sum limits, approval_threshold and per_call_limit count the caller's own number, and the notes of ListEffectTypes say so; the tests use one that does.",
+        "A limit with a window counts a call in the window it was admitted in, and a permit lasts ten minutes by default: around the end of the window up to twice the limit's value can be sent (TestPostgresWhatALimitDoesNotBound).",
+        "A stop on the Control Plane's own principal orders an honest Control Plane. To stop one you do not trust, stop the tenant.",
+        "A press for a connect link names the provider and the browser, not the account. The Control Plane sets the browser's cookie and receives the link, so a hostile one can open the link itself and connect its own account there with that one press (TestPostgresWhatTheIssuerStillDoes). It also chooses the time that is signed: it can keep a press for later, still for one link.",
+        "A link made while the flag was off opens for up to ten minutes after it is on, and an account connected before stays connected. The connection keeps the person who asked for it and not the assertion, so there is no later proof of the press. RevokeConnection needs no assertion: it only narrows, as Stop does, and it ends an open link too.",
+        "One press may enrol a passkey: a plan can add one for the owner, and that passkey then approves as the owner (TestPostgresOnePressEnrolsAnotherPasskeyForTheOwner).",
+        "A plan the owner approves with a new holder, a new organization or another unit, measure, window or span opens a new budget. A budget follows a node by its name and by its holder; a stop follows the holder, so another holder that the owner approves for a stopped node is not stopped. No adapter applies a lift, so a mandate stop without an end is permanent for its holder and effects.",
+        "The gateway's database account needs no issuer key and no passkey for what it writes, in every tenant, and what it wrote stays: a mandate or a limit counts until somebody takes it back. It cannot admit an attempt without a receipt row, or rewrite or delete a receipt (TestPostgresRuntimeRoleIsInsideThePasskeyBoundary), but the schema does not check the row's signature, so it can add a forged one (TestPostgresRuntimeRoleForgesAnAdmission).",
+        "A recovery fence follows the organization version that the token names; it orders an honest Control Plane and is not a stop."
       ],
       "tests": {
         "allowed": [
@@ -6342,22 +6515,103 @@
           "core/pkg/gateway/admission.TestPostgresOwnerAssertionApprovesAWideningAndIsKept",
           "core/pkg/gateway/admission.TestPostgresProvisionPlanEnrolsAHumansPasskey",
           "core/pkg/gateway/server.TestPostgresGenesisEnrolsTheOwnersPasskeyOnTheWire",
-          "core/pkg/gateway/server.TestPostgresIssuerAloneWidensNothingOnTheWire"
+          "core/pkg/gateway/server.TestPostgresIssuerAloneWidensNothingOnTheWire",
+          "core/pkg/gateway/server.TestPostgresWhatTheIssuerStillDoes",
+          "core/pkg/gateway/server.TestPostgresTheOwnersPasskeyInstallsAReassignment",
+          "core/pkg/gateway/server.TestPostgresConnectLinkWithTheOwnersKeyOptional",
+          "core/pkg/gateway/server.TestPostgresOnePressEnrolsAnotherPasskeyForTheOwner",
+          "core/pkg/gateway/server.TestPostgresRuntimeRoleIsInsideThePasskeyBoundary",
+          "core/pkg/gateway/server.TestPostgresRuntimeRoleForgesAnAdmission",
+          "core/pkg/gateway/server.TestPostgresTheOperatorConfirmsTheOwnersPasskey",
+          "core/pkg/gateway/server.TestPostgresAChainOfPlansCountsToTheGenesis",
+          "core/pkg/gateway/admission.TestRootedCountsWhatTheReleaseBeforeKept",
+          "core/pkg/gateway/admission.TestRootedEndsAtAConfirmedPasskey",
+          "core/pkg/gateway/server.TestPostgresWhatALimitDoesNotBound",
+          "core/pkg/gateway/server.TestTheCatalogSaysWhoseAmountALimitCounts",
+          "core/pkg/gateway/runtime.TestPostgresOwnerPasskeyCommands",
+          "core/pkg/gateway/server.TestPostgresTheAdapterGetsWhatTheOwnerSigned",
+          "core/pkg/gateway/server.TestAFoundingPassesWithAnotherKeyThatFitsTheSignature",
+          "core/pkg/gateway/adapters/tonacton.TestAnApprovedPathStillSendsAFileThatChanged"
         ],
         "forbidden": [
+          "core/pkg/gateway/admission.TestPostgresAWideDatabaseAccountCannotRequireOwnerPasskeys",
+          "core/pkg/gateway/admission.TestPostgresAGatewayWithAnUncheckedAccountDoesNothing",
           "core/pkg/gateway/admission.TestVerifyAssertionRefusesForgedReplayedAndMisboundAssertions",
           "core/pkg/gateway/admission.TestPostgresOwnerAssertionRefusalsSpendNothing",
           "core/pkg/gateway/admission.TestPostgresOwnerAssertionIsAcceptedOnce",
           "core/pkg/gateway/admission.TestPostgresOwnerAssertionRequiredRefusesTheIssuersProofForWidenings",
           "core/pkg/gateway/server.TestPostgresOwnerAssertionRefusalsOnTheWire",
+          "core/pkg/gateway/server.TestPostgresIssuerApprovesNothingTheOwnerDidNot",
+          "core/pkg/gateway/server.TestPostgresIssuerCannotActAsAnOrganizationUnit",
+          "core/pkg/gateway/server.TestPostgresIssuerCancelsNoRecipientIntoTheLimit",
+          "core/pkg/gateway/admission.TestPostgresAFailedCallKeepsItsDistinctValue",
+          "core/pkg/gateway/server.TestPostgresIssuerNarrowsNoSpentBudgetAway",
+          "core/pkg/gateway/server.TestPostgresIssuerNarrowsNoMandateStopAway",
+          "core/pkg/gateway/server.TestPostgresIssuerWinsNoRaceForTheLastUnit",
+          "core/pkg/gateway/server.TestPostgresAPasskeyIsOneHumansInOneTenant",
+          "core/pkg/gateway/server.TestPostgresAnApprovalDoesNotOutliveTheRules",
+          "core/pkg/gateway/server.TestPostgresOneOfTwoPlansOnOneBaseApplies",
+          "core/pkg/gateway/server.TestPostgresOddArgumentsAndAmountsAreRefused",
+          "core/pkg/gateway/admission.TestVerifyAssertionRefusesWhatAHostileCarrierMakes",
+          "core/pkg/gateway/server.TestPostgresIssuerSpendsNoMoreThanTheSeatsBudget",
+          "core/pkg/gateway/server.TestPostgresIssuerCannotNarrowAndThenWiden",
+          "core/pkg/gateway/server.TestPostgresIssuerKeepsNoBudgetThroughANewPlan",
+          "core/pkg/gateway/server.TestPostgresIssuerCannotRelayAnAssertion",
+          "core/pkg/gateway/server.TestPostgresIssuerCannotEscapeIntoAnotherTenant",
+          "core/pkg/gateway/server.TestPostgresIssuerCannotOutrunOrLiftAStop",
+          "core/pkg/gateway/server.TestPostgresIssuerSendsOneApprovalOnce",
+          "core/pkg/gateway/server.TestPostgresIssuerReleasesNothingThatMayHaveHappened",
+          "core/pkg/gateway/server.TestPostgresIssuerAddsNoHumanPasskeyOrPrincipalBack",
+          "core/pkg/gateway/server.TestPostgresIssuerGrantsNoReassignment",
+          "core/pkg/gateway/server.TestPostgresIssuerConnectsNoAccountAlone",
+          "core/pkg/gateway/server.TestPostgresWhoMayConnectAnAccount",
+          "core/pkg/gateway/server.TestPostgresOnePressMakesOneConnectLink",
+          "core/pkg/gateway/server.TestPostgresAPressThatWaitedPastItsTimeMakesNoLink",
+          "core/pkg/gateway/server.TestPostgresAPasskeyNoPersonEnrolledApprovesNothing",
+          "core/pkg/gateway/server.TestPostgresAPasskeyTheDatabaseAccountPlantsCountsForNothing",
+          "core/pkg/gateway/server.TestPostgresALookAlikeTableMakesNoPasskeyCount",
+          "core/pkg/gateway/server.TestPostgresNoGenesisPasskeyIsPlantedInATenantThatExists",
+          "core/pkg/gateway/admission.TestRootedRefusesAWayThatWasNotSigned",
+          "core/pkg/gateway/server.TestPostgresAGatewayWithoutTheSettingDoesNothingBesideOneWithIt",
+          "core/pkg/gateway/server.TestPostgresAttemptsInFlightAtTheSwitchNeedThePasskey",
+          "core/pkg/gateway/server.TestPostgresALinkWithoutAPressEndsWithTheSwitch",
+          "core/pkg/gateway/server.TestPostgresANarrowingPlanOpensNoUnitTheOwnerDidNotLimit",
+          "core/pkg/gateway/server.TestPostgresAPlanDoesNotLowerTheDeclaredClass",
+          "core/pkg/gateway/server.TestPostgresAPlanThatOnlyLooksNarrowerIsNotApplied",
+          "core/pkg/gateway/server.TestPostgresNoTokenMakesAHuman",
+          "core/pkg/gateway/server.TestPostgresAnApprovalThatWaitedPastItsWindowIsRefused",
+          "core/pkg/gateway/server.TestPostgresAConnectLinkEndsWithWhatAllowedIt",
+          "core/pkg/gateway/admission.TestPostgresASingleUseTokenIsUsedOnceAcrossThePurge",
+          "core/pkg/gateway/admission.TestPostgresPolicyFenceUpgradeFrom23",
+          "core/pkg/gateway/jobs.TestPostgresAPermitOfThePreviousPolicyEndsAtOnce",
+          "core/pkg/gateway/server.TestPostgresApprovalSignsWhatAProposalSays",
+          "core/pkg/gateway/server.TestPostgresAPressSignsEveryFieldOfAnApproval",
+          "core/pkg/gateway/server.TestPostgresWhatARewrittenRowDoesWithASignature",
+          "core/pkg/gateway/server.TestPostgresAPressSignsEveryFieldOfAConnectLink",
+          "core/pkg/gateway/server.TestPostgresOneSignatureApprovesOneAttemptOnce",
+          "core/pkg/gateway/server.TestPostgresAReencodedPressMakesNoSecondLink",
+          "core/pkg/gateway/server.TestPostgresOneFoundingOpensOneTenantOnce",
+          "core/pkg/gateway/server.TestFoundingSignsWhatItStores",
+          "core/pkg/gateway/admission.TestApprovalSignsWhatAnAdapterActsOn",
+          "core/pkg/gateway/admission.TestApprovalSignsWhatTheClaimReads",
+          "core/pkg/gateway/admission.TestSignedDigestsTellEveryActApart",
+          "core/pkg/gateway/admission.TestEveryDigestHasItsOwnTag",
+          "core/pkg/gateway/admission.TestNoStatementRewritesWhatAnAttemptIDStandsFor",
+          "core/pkg/gateway/runtime.TestEveryEffectTypeIsNamedInItsSignedArguments",
+          "core/pkg/gateway/adapters/provision.TestAPlanSignsWhatApplyReads",
+          "core/pkg/gateway/modelgw.TestPostgresIssuerPlantsNoFreeModelCall",
+          "core/pkg/gateway/server.TestEveryGatewayRouteSaysWhatTheIssuerCanDo",
           "core/pkg/gateway/server.TestOwnerGenesisEnrolsExactlyTheOwnersSelfSignedPasskey",
           "core/pkg/gateway/server.TestHumanAfterGenesisAddsNoHumanAndNoPasskey",
           "core/pkg/gateway/effectargs.TestCheckCredentialAcceptsOnlyKeysTheGatewayVerifies",
           "core/pkg/gateway/effectargs.TestPlanCredentialsAreAHumansPasskeys"
         ],
         "removal": [
+          "core/pkg/gateway/admission.TestRootedRefusesAWayThatWasNotSigned",
           "core/pkg/gateway/admission.TestVerifyAssertionRefusesForgedReplayedAndMisboundAssertions",
           "core/pkg/gateway/admission.TestOwnerChallengesAreBoundToEveryInput",
+          "core/pkg/gateway/admission.TestConnectChallengeIsBoundToEveryTerm",
+          "core/pkg/gateway/admission.TestDecideAllowsDeniesAndEscalatesInOrder",
           "core/pkg/gateway/admission.TestOwnerAssertionRequiredCoversEveryStepUp",
           "core/pkg/gateway/admission.TestOwnerAssertionRefusesUnexpectedOrigins",
           "core/pkg/gateway/server.TestOwnerGenesisEnrolsExactlyTheOwnersSelfSignedPasskey",
@@ -6425,13 +6679,49 @@
         {
           "file": "core/pkg/gateway/admission/owner_assertion.go",
           "tests": [
+            "core/pkg/gateway/admission.TestConnectChallengeIsBoundToEveryTerm"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/owner_assertion.go",
+          "tests": [
             "core/pkg/gateway/admission.TestOwnerAssertionRefusesUnexpectedOrigins"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/rooted.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestRootedRefusesAWayThatWasNotSigned"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/rooted.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestRootedRefusesAWayThatWasNotSigned"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/rooted.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestRootedRefusesAWayThatWasNotSigned"
           ]
         },
         {
           "file": "core/pkg/gateway/admission/decisions.go",
           "tests": [
             "core/pkg/gateway/admission.TestOwnerAssertionRequiredCoversEveryStepUp"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/decisions.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestOwnerAssertionRequiredCoversEveryStepUp"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/admission/decide.go",
+          "tests": [
+            "core/pkg/gateway/admission.TestDecideAllowsDeniesAndEscalatesInOrder"
           ]
         },
         {
@@ -7725,7 +8015,7 @@
       ],
       "gates": [],
       "config": [
-        "HELM_GATEWAY_MODEL_ROUTES_FILE: each route's price, output maximum and provider kind (openai and anthropic get the standard service tier named; anthropic and openai-compatible routes that name no cache_write_5m or cache_write_1h get 1.25 and 2 times input).",
+        "HELM_GATEWAY_MODEL_ROUTES_FILE: each route's price, output maximum and provider kind (openai and anthropic get the standard service tier named; a route that names no cache_write_5m or cache_write_1h gets 1.25 and 2 times input, 2.5 times on openai; an openai route that names no long_context_above gets OpenAI's mark of 272,000 input tokens).",
         "openrouter_upstream in the route supplies the provider slug and its reported display name."
       ],
       "protected_operations": [
@@ -7735,7 +8025,7 @@
         "Attribution relies on OpenRouter reporting the serving provider accurately. The pin identifies the provider organization. Regional and tier selection require separate qualification.",
         "Bytes bound tokens because the providers' tokenizers emit at most one token per byte, and chat templates and tool definitions rendered from a request's JSON cost no more tokens than their bytes.",
         "The image and tool floors are at or above the costs the providers document (docs/architecture/model-gateway.md); a provider that bills more for an image or a hidden tool definition than documented is not bounded.",
-        "The provider honours the output maximum, and the route's price is the provider's highest for a request of max_request_bytes at the tier the gateway sends; on an openai-compatible route an absent service tier is assumed to bill at the route's price.",
+        "The provider honours the output maximum, and the route's price is the provider's highest for a request of max_request_bytes at the tier the gateway sends, except that an openai route names OpenAI's price below its long-context mark and the gateway raises it above that mark; on an openai-compatible route an absent service tier is assumed to bill at the route's price.",
         "An input item that carries its content is billed for that content, not for a stored item of the same id.",
         "Headers other than anthropic-beta change nothing the provider bills; anthropic-beta and anthropic-version are forwarded on the Messages API only.",
         "Encrypted reasoning (encrypted_content), thinking signatures and redacted_thinking data a request carries cost no more input tokens than their bytes; an openai-compatible upstream keeps the reasoning budget reasoning_effort asks for within the forwarded output maximum.",
@@ -8016,6 +8306,189 @@
           "file": "core/pkg/evidence/storage_witness_s3.go",
           "tests": [
             "core/pkg/evidence.TestStorageWitnessAuthenticatedVersionAndOfflineVerification"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CTL-073",
+      "title": "Gateway connected accounts",
+      "owner": "Mindburn Labs core team (kernel)",
+      "claim": "helm-gateway keeps a provider grant per tenant and workspace in authority_connections under forced row security, its tokens sealed with AES-256-GCM to that tenant and connection. A connect link is made only with the helm.gateway.provision scope by an active service principal and, with HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, with the passkey assertion of the person who connects the account (CTL-068). It lasts ten minutes, opens once and only in the browser whose cookie digest it was made with; GitHub's installation is accepted only from a signed-in owner of the account. A connection's token goes only to an effect of a family its provider serves, whose target names the connection, inside its tenant and workspace, while it is CONNECTED, and a lapsed token is refreshed once under the row's lock. RevokeConnection stops tokens from its commit, cancels the admitted attempts that would use the connection, then asks the provider to drop the grant. The gateway does not start with a connect file and no existing keystore, and never creates one.",
+      "status": "enforced",
+      "plane": "runtime",
+      "entry_points": [
+        {
+          "symbol": "core/pkg/gateway/custody.Connections.OfferFromEnv",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/server.AdminServer.CreateConnectLink",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/server.AdminServer.RevokeConnection",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/server.ConnectHandler",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/custody.Connections.Token",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/custody.Connections.GitHubInstallation",
+          "reachability": "reachable"
+        }
+      ],
+      "gates": [],
+      "config": [
+        "HELM_GATEWAY_CONNECT_FILE and HELM_GATEWAY_KEY_FILE, both or neither; `helm-ai-kernel credential-keys init` creates the keystore once.",
+        "HELM_GATEWAY_OWNER_ASSERTION_REQUIRED (CTL-068), off by default: with it off, the service principal's token alone makes a link.",
+        "--connect-listen, required exactly when the connect file is set; TLS, or a loopback address with --dev-insecure-listen."
+      ],
+      "protected_operations": [
+        "CreateConnectLink, ListConnections and RevokeConnection of helm.gateway.v1.AuthorityAdminService, and GET /connect/callback, on helm-gateway serve.",
+        "Every provider token taken from a connection for a dispatch or a read-back, and every GitHub installation used to mint one."
+      ],
+      "bypass_assumptions": [
+        "Whoever holds both the keystore and the database can read every stored token; whoever can write a tenant's connection rows can point GitHub at another installation of the same App.",
+        "A token given to a call before RevokeConnection committed stays valid at the provider until the provider drops the grant or it expires.",
+        "When the provider does not answer, the grant stays there until RevokeConnection is called again; nothing retries it.",
+        "The provider protocols and the GitHub owner check are proven against fake servers; no real provider application has run them."
+      ],
+      "tests": {
+        "allowed": [
+          "core/pkg/gateway/server.TestPostgresConnectedAccountFromLinkToDisconnect",
+          "core/pkg/gateway/custody.TestPostgresLapsedTokenIsRefreshedOnce",
+          "core/pkg/gateway/custody.TestOfferFromEnvNeedsAKeyFileThatExistsAndAValidFile"
+        ],
+        "forbidden": [
+          "core/pkg/gateway/custody.TestPostgresConnectLinkOpensOnceInOneBrowser",
+          "core/pkg/gateway/server.TestPostgresIssuerConnectsNoAccountAlone",
+          "core/pkg/gateway/server.TestPostgresOnePressMakesOneConnectLink",
+          "core/pkg/gateway/custody.TestPostgresASilentProviderTakesNoConnectionOfTheActs",
+          "core/pkg/gateway/custody.TestPostgresDisconnectStopsTokensAtOnce",
+          "core/pkg/gateway/custody.TestPostgresGitHubConnectionNeedsTheAccountsOwner",
+          "core/pkg/gateway/custody.TestOfferFromEnvNeedsAKeyFileThatExistsAndAValidFile"
+        ],
+        "removal": [
+          "core/pkg/gateway/custody.TestOfferFromEnvNeedsAKeyFileThatExistsAndAValidFile"
+        ],
+        "bypass": [
+          "core/pkg/gateway/custody.TestPostgresConnectionsStayWithTheirTenant",
+          "core/pkg/gateway/custody.TestRouterGivesEachFamilyOnlyItsOwnCredential"
+        ]
+      },
+      "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/custody/connectfile.go",
+          "tests": [
+            "core/pkg/gateway/custody.TestOfferFromEnvNeedsAKeyFileThatExistsAndAValidFile"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/custody/connectfile.go",
+          "tests": [
+            "core/pkg/gateway/custody.TestOfferFromEnvNeedsAKeyFileThatExistsAndAValidFile"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CTL-074",
+      "title": "Gateway publishes a site's public page",
+      "owner": "Mindburn Labs core team (kernel)",
+      "claim": "Two records say which release of a site is live and which site answers a host name, and the page edge believes them only by the gateway's DSSE signature over their type. Offer names and prices on a page come from an unsigned object and are outside this claim. helm-gateway writes the records for page.release.publish, page.site.close, domain.host.attach and domain.host.detach. It writes for a site only in the tenant whose organization it set up, and gives a host name to one site at a time across all tenants. A release is named by the digest of its manifest; every file must match its digest, the pages must follow the page format, and screening must have passed that digest, which is asked for again at dispatch. Each effect is one conditional write, sent once, after the record it replaces was kept, so of two publishers one wins and a read-back settles a lost answer. The gateway does not start with some of the page settings, or with a signing key the edge does not trust.",
+      "status": "enforced",
+      "plane": "runtime",
+      "entry_points": [
+        {
+          "symbol": "core/pkg/gateway/adapters/page.Adapter.Prepare",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/adapters/page.Adapter.Dispatch",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/adapters/page.Adapter.Observe",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/custody.PageBucket.Token",
+          "reachability": "reachable"
+        },
+        {
+          "symbol": "core/pkg/gateway/runtime.pagesFromEnv",
+          "reachability": "reachable"
+        }
+      ],
+      "gates": [],
+      "config": [
+        "HELM_GATEWAY_PAGES_ENDPOINT, _BUCKET, _RECORDS_BUCKET, _DOMAIN, _CREDENTIAL_FILE, _SIGNING_KEY_FILE and _PUBLIC_KEYS, all or none; the last one is the page edge's PAGE_KEYS"
+      ],
+      "protected_operations": [
+        "site/{site}/live.json and hosts/{host}.json in the bucket of signed records that the page edge reads",
+        "Every read and write of the two page buckets with the gateway's credential"
+      ],
+      "bypass_assumptions": [
+        "The provider lets only the gateway write the bucket of records. Whoever else can write it can delete a record or put an earlier signed one back, which can also keep a host's holder from changing it",
+        "Whoever can write the releases can delete the files of a live page",
+        "The page edge fills offer names and prices from offers.json, which the control plane writes without a signature",
+        "The page edge is another program in another repository; here its record format is held only by a shared example record",
+        "The verdict object is not signed: whoever can write the releases can say that screening passed. The release still has to follow the page format, and a mandate has to allow its publish or a person approve it",
+        "A write whose answer was lost can land after the read-back found nothing and the attempt was recorded as failed",
+        "A name outside the pages' domain is proven by a DNS TXT record read once, when it is attached",
+        "The buckets are proven against a fake S3 server; no real bucket, edge or domain has been part of a test"
+      ],
+      "tests": {
+        "allowed": [
+          "core/pkg/gateway/adapters/page.TestPostgresPublishChangeUndoAndClose",
+          "core/pkg/gateway/adapters/page.TestPostgresHosts",
+          "core/pkg/gateway/adapters/page.TestTheEdgeAndTheGatewayReadTheSameRecord",
+          "core/pkg/gateway/adapters/page.TestPostgresTheSamePageIsSignedAgain",
+          "core/pkg/gateway/adapters/page.TestPostgresAHostCanShowOneRelease",
+          "core/pkg/gateway/runtime.TestPagesAreOptionalAndAllOrNothing"
+        ],
+        "forbidden": [
+          "core/pkg/gateway/adapters/page.TestPostgresPublishRefuses",
+          "core/pkg/gateway/adapters/page.TestPostgresAWithdrawnPassStopsAnApprovedPublish",
+          "core/pkg/gateway/adapters/page.TestPostgresAStopReachesAPageThatIsAboutToBeWritten",
+          "core/pkg/gateway/adapters/page.TestPostgresOfTwoPublishersOneWins",
+          "core/pkg/gateway/adapters/page.TestPostgresASiteIsPublishedThirtyTimesAnHour",
+          "core/pkg/gateway/adapters/page.TestPostgresOnlyThePermittedArgumentsAreWritten",
+          "core/pkg/gateway/adapters/page.TestCheckPage",
+          "core/pkg/gateway/adapters/page.TestCheckPageCountsTheTagsLeftOpen",
+          "core/pkg/gateway/adapters/page.TestCheckPageSeesWhatHides",
+          "core/pkg/gateway/adapters/page.TestNothingHidesFromTheCheck"
+        ],
+        "removal": [
+          "core/pkg/gateway/adapters/page.TestARecordIsBelievedOnlyAsItWasSigned",
+          "core/pkg/gateway/adapters/page.TestTheSigningKeyMustBeOneTheEdgeTrusts"
+        ],
+        "bypass": [
+          "core/pkg/gateway/adapters/page.TestPostgresNothingPublishesPastTheGateway",
+          "core/pkg/gateway/adapters/page.TestPostgresAPlanForAnothersSiteTouchesNoHost",
+          "core/pkg/gateway/adapters/page.TestPostgresADetachThatFailedFreesNothing",
+          "core/pkg/gateway/adapters/page.TestPostgresTheStoresAnswerToAWrite",
+          "core/pkg/gateway/adapters/page.TestCheckPageTakesAsLongAsThePage",
+          "core/pkg/gateway/adapters/page.TestPostgresALostAnswerIsReadBack"
+        ]
+      },
+      "removal_proofs": [
+        {
+          "file": "core/pkg/gateway/adapters/page/record.go",
+          "tests": [
+            "core/pkg/gateway/adapters/page.TestARecordIsBelievedOnlyAsItWasSigned"
+          ]
+        },
+        {
+          "file": "core/pkg/gateway/adapters/page/record.go",
+          "tests": [
+            "core/pkg/gateway/adapters/page.TestTheSigningKeyMustBeOneTheEdgeTrusts"
           ]
         }
       ]

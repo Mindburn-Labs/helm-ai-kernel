@@ -24,7 +24,7 @@ import (
 
 const (
 	maxBudgetMembers  = 256
-	maxBudgetAttempts = 10000
+	maxBudgetAttempts = 100000
 )
 
 var (
@@ -65,6 +65,10 @@ type BudgetSnapshot struct {
 	OverageDetected      bool           `json:"overage_detected"`
 	EnforcementAvailable bool           `json:"enforcement_available"`
 	EvidenceDigest       []byte         `json:"evidence_digest,omitempty"`
+	// The day or month the amounts are for, from its start up to its end. A
+	// lifetime limit has neither.
+	WindowStart *time.Time `json:"window_start,omitempty"`
+	WindowEnd   *time.Time `json:"window_end,omitempty"`
 }
 
 func (b BudgetBinding) valid() bool {
@@ -120,7 +124,23 @@ func GetProvisionBudget(ctx context.Context, store *authorityrows.Store, tenant,
 		if limit.Version != binding.LimitVersion || limit.Spec.MandateID == nil || limit.Spec.MandateID.String() != binding.MandateID {
 			return ErrBudgetBinding
 		}
-		if limit.Spec.Unit != "usd_micros" || limit.Spec.Measure != "sum" || limit.Spec.Window != "none" || limit.Spec.Span != 1 {
+		spec := limit.Spec
+		if spec.Unit != "usd_micros" || spec.Measure != "sum" || spec.Span != 1 {
+			out.Reason = "unsupported_budget_window"
+			return nil
+		}
+		switch spec.Window {
+		case "none":
+		case "day", "month":
+			// The bucket that admission counts in now (its bucketStart, in UTC).
+			var start, end time.Time
+			if err := tx.SQL().QueryRowContext(ctx, `SELECT s AT TIME ZONE 'UTC', (s + ('1 ' || $1)::interval) AT TIME ZONE 'UTC'
+				FROM (SELECT date_trunc($1, transaction_timestamp() AT TIME ZONE 'UTC') AS s) t`, spec.Window).Scan(&start, &end); err != nil {
+				return err
+			}
+			start, end = start.UTC(), end.UTC()
+			out.WindowStart, out.WindowEnd = &start, &end
+		default:
 			out.Reason = "unsupported_budget_window"
 			return nil
 		}
@@ -137,15 +157,32 @@ func GetProvisionBudget(ctx context.Context, store *authorityrows.Store, tenant,
 			out.Reason = "incomplete_budget_lineage"
 			return nil
 		}
-		members, reason, err := budgetMembers(ctx, tx, workspace, binding)
+		members, reason, err := budgetMembers(ctx, tx, workspace, binding, spec.Window, out.WindowStart)
 		if err != nil || reason != "" {
 			out.Reason = reason
 			return err
 		}
-		amounts, active, overage, reason, err := budgetUsage(ctx, tx, workspace, members)
+		amounts, active, overage, reason, err := budgetUsage(ctx, tx, workspace, members, out.WindowStart)
 		if err != nil || reason != "" {
 			out.Reason = reason
 			return err
+		}
+		// The page never shows less than the gateway counts. A release that did not
+		// record what a new limit takes over copied an estimated call into the
+		// spent amount, and the next plan counts that call again.
+		var counted int64
+		if err := tx.SQL().QueryRowContext(ctx, `SELECT COALESCE(sum(amount), 0)::bigint FROM (
+				SELECT used + reserved AS amount FROM authority_counters
+				WHERE tenant_id=$1 AND limit_id=$2 AND ($3::timestamptz IS NULL OR bucket_start=$3)
+				UNION ALL
+				SELECT amount FROM authority_exposures
+				WHERE tenant_id=$1 AND limit_id=$2 AND bucket_start<$3 AND kind IN ('held','estimated')) counted`,
+			tenant, binding.LimitID, out.WindowStart).Scan(&counted); err != nil {
+			return err
+		}
+		if !overage && counted > amounts.SpentFinal+amounts.SetAside {
+			out.Reason = "incomplete_budget_lineage"
+			return nil
 		}
 		amounts.Cap = limit.Spec.Value
 		out.Amounts, out.CoverageComplete = amounts, true
@@ -172,44 +209,77 @@ func GetProvisionBudget(ctx context.Context, store *authorityrows.Store, tenant,
 	return out, nil
 }
 
-func budgetMembers(ctx context.Context, tx *authorityrows.Tx, workspace string, b BudgetBinding) ([]string, string, error) {
-	rows, err := tx.SQL().QueryContext(ctx, `SELECT h.limit_id, h.mandate_id, l.mandate_id, a.workspace_id,
-		l.measure, l.window_kind, l.span
-		FROM authority_provision_limits h
+// budgetMembers returns every limit whose spending the bound one counts: those
+// of its node, and those of a node it was made from under another name.
+//
+// A mandate may have limits of several windows at once. One of another window is
+// left out when this window's limit has counted every call that it has, or when
+// the bound limit is older than this window (from) and counted all of it.
+func budgetMembers(ctx context.Context, tx *authorityrows.Tx, workspace string, b BudgetBinding, current string, from *time.Time) ([]string, string, error) {
+	rows, err := tx.SQL().QueryContext(ctx, `WITH RECURSIVE lineage AS (
+			SELECT limit_id, continues FROM authority_provision_limits
+			WHERE tenant_id=$1 AND org_ref=$2 AND node=$3 AND first_revision <= $4
+			UNION
+			SELECT p.limit_id, p.continues FROM authority_provision_limits p JOIN lineage n ON p.limit_id = ANY(n.continues)
+			WHERE p.tenant_id=$1)
+		SELECT h.limit_id, h.mandate_id, l.mandate_id, a.workspace_id,
+		l.measure, l.window_kind, l.span, h.first_revision, COALESCE(h.recorded_at <= $6, false)
+		FROM lineage JOIN authority_provision_limits h ON h.tenant_id=$1 AND h.limit_id=lineage.limit_id
 		JOIN authority_limits l ON l.tenant_id=h.tenant_id AND l.limit_id=h.limit_id
 		JOIN authority_effect_attempts a ON a.tenant_id=h.tenant_id AND a.attempt_id=h.attempt_id
-		WHERE h.tenant_id=$1 AND h.org_ref=$2 AND h.node=$3 AND h.first_revision <= $4
-		AND l.unit='usd_micros'
-		ORDER BY h.limit_id LIMIT $5`, tx.TenantID(), b.OrgRef, b.Node, b.Revision, maxBudgetMembers+1)
+		WHERE l.unit='usd_micros'
+		ORDER BY h.limit_id LIMIT $5`, tx.TenantID(), b.OrgRef, b.Node, b.Revision, maxBudgetMembers+1, from)
 	if err != nil {
 		return nil, "", err
 	}
 	defer rows.Close()
 	var ids []string
-	found := false
+	read, found, whole := 0, false, false
+	since := map[string]int64{}  // a mandate's first limit of this window, by its revision
+	others := map[string]int64{} // and its first limit of another one
+	first := func(of map[string]int64, mandate string, revision int64) {
+		if at, ok := of[mandate]; !ok || revision < at {
+			of[mandate] = revision
+		}
+	}
 	for rows.Next() {
 		var id, memberMandate, actualMandate, originWorkspace string
 		var measure, window string
 		var span int
-		if err := rows.Scan(&id, &memberMandate, &actualMandate, &originWorkspace, &measure, &window, &span); err != nil {
+		var revision int64
+		var older bool
+		if err := rows.Scan(&id, &memberMandate, &actualMandate, &originWorkspace, &measure, &window, &span, &revision, &older); err != nil {
 			return nil, "", err
 		}
+		read++
 		if originWorkspace != workspace || memberMandate != actualMandate {
 			return nil, "incomplete_budget_lineage", nil
 		}
-		// A window change does not erase earlier spend. This lifetime read
-		// cannot claim a complete cohort by filtering incompatible history.
-		if measure != "sum" || window != "none" || span != 1 {
-			return nil, "unsupported_budget_history", nil
+		if measure != "sum" || window != current || span != 1 {
+			first(others, memberMandate, revision)
+			continue
 		}
+		first(since, memberMandate, revision)
 		ids = append(ids, id)
-		found = found || id == b.LimitID
+		if id == b.LimitID {
+			found, whole = true, older
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", err
 	}
-	if !found || len(ids) > maxBudgetMembers {
+	if !found || read > maxBudgetMembers {
 		return nil, "incomplete_budget_lineage", nil
+	}
+	if whole {
+		return ids, "", nil
+	}
+	// A window change does not erase earlier spend: what only the other limit
+	// counted would be missing here.
+	for mandate, revision := range others {
+		if at, ok := since[mandate]; !ok || at > revision {
+			return nil, "unsupported_budget_history", nil
+		}
 	}
 	return ids, "", nil
 }
@@ -217,10 +287,19 @@ func budgetMembers(ctx context.Context, tx *authorityrows.Tx, workspace string, 
 // UNION deduplicates historical exposures and permits before joining model
 // calls. Permit versions deliberately need not equal today's limit version:
 // narrowing a limit must not erase earlier activity, including zero quotes.
+//
+// With a window ($4), the cohort is what admission counts against it now: the
+// calls in its bucket, and the holds of an earlier one that are still open. A
+// call settles in the bucket it was admitted in, so a closed one stays there. A
+// call without an exposure had a zero quote and belongs to the window it was
+// proposed in. An act without an exposure that is no model call was free.
 const budgetUsageSQL = `WITH cohort AS (
 	SELECT attempt_id FROM authority_exposures WHERE tenant_id=$1 AND limit_id=ANY($2::uuid[])
+		AND ($4::timestamptz IS NULL OR bucket_start=$4 OR kind IN ('held','estimated') AND amount>0)
 	UNION
-	SELECT p.attempt_id FROM authority_permits p WHERE p.tenant_id=$1 AND EXISTS (
+	SELECT p.attempt_id FROM authority_permits p
+	JOIN authority_effect_attempts q ON q.tenant_id=p.tenant_id AND q.attempt_id=p.attempt_id
+	WHERE p.tenant_id=$1 AND q.effect_type=$5 AND ($4::timestamptz IS NULL OR q.created_at>=$4) AND EXISTS (
 		SELECT 1 FROM jsonb_array_elements(p.authority_versions) v
 		WHERE v->>'kind'='limit' AND v->>'key'=ANY($2::text[]))
 )
@@ -243,8 +322,8 @@ type budgetCall struct {
 	exposures                                      int64
 }
 
-func budgetUsage(ctx context.Context, tx *authorityrows.Tx, workspace string, members []string) (*BudgetAmounts, bool, bool, string, error) {
-	rows, err := tx.SQL().QueryContext(ctx, budgetUsageSQL, tx.TenantID(), pq.Array(members), maxBudgetAttempts+1)
+func budgetUsage(ctx context.Context, tx *authorityrows.Tx, workspace string, members []string, from *time.Time) (*BudgetAmounts, bool, bool, string, error) {
+	rows, err := tx.SQL().QueryContext(ctx, budgetUsageSQL, tx.TenantID(), pq.Array(members), maxBudgetAttempts+1, from, effectargs.ModelInference)
 	if err != nil {
 		return nil, false, false, "", err
 	}
@@ -279,9 +358,12 @@ func budgetUsage(ctx context.Context, tx *authorityrows.Tx, workspace string, me
 }
 
 func (c budgetCall) amounts() (spent, held int64, overage, ok bool) {
-	// This API reports native model spend only. An unrecognized financial
-	// effect in this cohort is missing evidence, not a free operation.
-	if c.effectType != effectargs.ModelInference || c.minKind != c.maxKind || c.min != c.max {
+	// This API reports native model spend only. Another act that costs money is
+	// missing evidence, not a free operation.
+	if c.effectType != effectargs.ModelInference {
+		return 0, 0, false, false
+	}
+	if c.minKind != c.maxKind || c.min != c.max {
 		return 0, 0, false, false
 	}
 	if !c.state.Valid {

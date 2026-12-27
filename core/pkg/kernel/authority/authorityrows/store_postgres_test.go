@@ -7,6 +7,7 @@ package authorityrows
 // both migrate commands run.
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"math/rand/v2"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -347,14 +349,27 @@ func TestPostgresStopExpiresAndLiftNeedsApproval(t *testing.T) {
 		{WideningApproval{RequesterID: "agent-a", ApproverID: "ghost"}, ErrApproverNotEligible},
 		{WideningApproval{RequesterID: "ghost", ApproverID: "human-a"}, ErrApproverNotEligible},
 	} {
-		wantErr(t, fmt.Sprintf("lift with %+v", refused.approval), s.Lift(ctx, tenantA, standing.ID, refused.approval), refused.want)
+		wantErr(t, fmt.Sprintf("lift with %+v", refused.approval), lift(ctx, s, tenantA, refused.approval, standing), refused.want)
 	}
 	sameIDs("after refused lifts", active(now), expiring.ID, standing.ID)
 	if version() != before {
 		t.Fatal("a refused lift changed the mandate's version")
 	}
 
-	must(t, s.Lift(ctx, tenantA, standing.ID, WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"}))
+	approved := WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"}
+	twin, err := s.Stop(ctx, tenantA, StopSpec{Scope: standing.Scope, Reason: "the same, pressed twice", IssuedBy: "human-b"})
+	must(t, err)
+	before = version()
+	for name, stops := range map[string][]Stop{"one of two active stops": {standing}, "the other one": {twin}, "none of the active stops": {{Scope: standing.Scope, ID: uuid.New()}}} {
+		wantErr(t, "lift "+name, lift(ctx, s, tenantA, approved, stops...), ErrInactive)
+	}
+	wantErr(t, "lift no stop", lift(ctx, s, tenantA, approved, Stop{Scope: standing.Scope}), ErrInvalid)
+	sameIDs("after lifts that name other stops", active(now), expiring.ID, standing.ID, twin.ID)
+	if version() != before {
+		t.Fatal("a refused lift changed the mandate's version")
+	}
+	// A stop on another scope is not this lift's to end, whoever names it.
+	must(t, lift(ctx, s, tenantA, approved, standing, twin, expiring))
 	sameIDs("after the approved lift", active(now), expiring.ID)
 	if version() != before+1 {
 		t.Fatalf("lift did not bump the scope's control row: %d -> %d", before, version())
@@ -366,13 +381,19 @@ func TestPostgresStopExpiresAndLiftNeedsApproval(t *testing.T) {
 	if requester != "agent-a" || approver != "human-b" {
 		t.Fatalf("lift recorded requester %q and approver %q", requester, approver)
 	}
-	wantErr(t, "lift twice", s.Lift(ctx, tenantA, standing.ID, WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"}), ErrInactive)
+	wantErr(t, "lift twice", lift(ctx, s, tenantA, approved, standing, twin), ErrInactive)
 	humanStop, err := s.Stop(ctx, tenantA, StopSpec{Scope: Scope{Kind: ScopePrincipal, Key: "human-b"}, Reason: "on leave", IssuedBy: "human-a"})
 	must(t, err)
 	wantErr(t, "a stopped principal approves its own lift",
-		s.Lift(ctx, tenantA, humanStop.ID, WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"}), ErrApproverNotDistinct)
-	must(t, s.Lift(ctx, tenantA, humanStop.ID, WideningApproval{RequesterID: "human-b", ApproverID: "human-a"}))
-	wantErr(t, "lift a missing stop", s.Lift(ctx, tenantA, uuid.New(), WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"}), ErrNotFound)
+		lift(ctx, s, tenantA, approved, humanStop), ErrApproverNotDistinct)
+	must(t, lift(ctx, s, tenantA, WideningApproval{RequesterID: "human-b", ApproverID: "human-a"}, humanStop))
+	own, err := s.CreateMandate(ctx, tenantA, "human-b", m.Terms, WideningApproval{RequesterID: "agent-a", ApproverID: "human-a"})
+	must(t, err)
+	mandateStop, err := s.Stop(ctx, tenantA, StopSpec{Scope: Scope{Kind: ScopeMandate, Key: own.ID.String()}, Reason: "too much", IssuedBy: "human-a"})
+	must(t, err)
+	wantErr(t, "the holder of a stopped mandate approves its lift",
+		lift(ctx, s, tenantA, approved, mandateStop), ErrApproverNotDistinct)
+	wantErr(t, "lift on a missing principal", lift(ctx, s, tenantA, approved, Stop{ID: uuid.New(), Scope: Scope{Kind: ScopePrincipal, Key: "nobody"}}), ErrNotFound)
 
 	// The schema refuses a lift or a root mandate that carries no approval,
 	// whatever code writes it.
@@ -485,7 +506,7 @@ func TestPostgresEveryNarrowingBumpsItsControlRowVersion(t *testing.T) {
 		}, true},
 		{"revoke a mandate", func() row { return childRow }, func() error { return s.Revoke(ctx, tenantA, child.ID) }, true},
 		{"lift a stop (widening, approved)", func() row { return principalRow }, func() error {
-			return s.Lift(ctx, tenantA, liftable.ID, WideningApproval{RequesterID: "agent-b", ApproverID: "human-a"})
+			return lift(ctx, s, tenantA, WideningApproval{RequesterID: "agent-b", ApproverID: "human-a"}, liftable)
 		}, true},
 
 		// Refused transitions leave the control row alone.
@@ -618,7 +639,7 @@ func TestPostgresAuthorityRowsIsolateTenantsForARestrictedRole(t *testing.T) {
 	wantErr(t, "B stops A's mandate", err, ErrNotFound)
 	_, err = s.Stop(ctx, b, StopSpec{Scope: Scope{Kind: ScopeTenant, Key: tenantA}, Reason: "b", IssuedBy: "human-a"})
 	wantErr(t, "B stops tenant A", err, ErrInvalid)
-	wantErr(t, "B lifts A's stop", s.Lift(ctx, b, stopA.ID, WideningApproval{RequesterID: "agent-a", ApproverID: "human-a"}), ErrNotFound)
+	wantErr(t, "B lifts A's stop", lift(ctx, s, b, WideningApproval{RequesterID: "agent-a", ApproverID: "human-a"}, stopA), ErrInactive)
 	wantErr(t, "B lowers A's limit", s.LowerLimit(ctx, b, limitA.ID, 0), ErrNotFound)
 	_, err = s.CreateLimit(ctx, b, LimitSpec{MandateID: &mandateA.ID, Unit: "effects", Measure: "count", Window: "day", Value: 1, Span: 1})
 	wantErr(t, "B limits A's mandate", err, ErrNotFound)
@@ -781,7 +802,7 @@ func TestPostgresStoppedAuthorityCannotDelegate(t *testing.T) {
 	must(t, err)
 	child, err := s.Delegate(ctx, tenantA, parent.ID, "agent-a", "agent-b", terms)
 	must(t, err)
-	lift := WideningApproval{RequesterID: "agent-c", ApproverID: "human-a"}
+	liftApproval := WideningApproval{RequesterID: "agent-c", ApproverID: "human-a"}
 	for _, stopped := range []struct {
 		name      string
 		scope     Scope
@@ -803,7 +824,7 @@ func TestPostgresStoppedAuthorityCannotDelegate(t *testing.T) {
 			_, err = s.Delegate(ctx, tenantA, stopped.allowed.ID, stopped.allowedBy, "agent-c", terms)
 			must(t, err)
 		}
-		must(t, s.Lift(ctx, tenantA, stop.ID, lift))
+		must(t, lift(ctx, s, tenantA, liftApproval, stop))
 		_, err = s.Delegate(ctx, tenantA, stopped.blocked.ID, stopped.delegator, "agent-c", terms)
 		must(t, err)
 	}
@@ -842,7 +863,7 @@ func TestPostgresStoppedAuthorityCannotDelegate(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatalf("%s: delegation never proceeded", pending.name)
 		}
-		must(t, s.Lift(ctx, tenantA, stopID, lift))
+		must(t, lift(ctx, s, tenantA, liftApproval, Stop{ID: stopID, Scope: Scope{Kind: ScopeKind(pending.kind), Key: pending.key}}))
 	}
 }
 
@@ -904,4 +925,89 @@ func TestPostgresMandateTermsRoundTripAndOnlyNarrow(t *testing.T) {
 	if narrowed.Terms.Condition != added.Condition {
 		t.Fatalf("narrowed condition = %q", narrowed.Terms.Condition)
 	}
+}
+
+// A tenant's own limit is one row that follows the operator's setting, down and
+// up, also when two callers set it at once.
+func TestPostgresTenantLimitFollowsTheSetting(t *testing.T) {
+	s, db, _, _ := postgresStore(t)
+	ctx := t.Context()
+	seed(t, s, tenantA)
+	set := func(value int64) error {
+		return s.InTenant(ctx, tenantA, func(tx *Tx) error {
+			return tx.SetTenantLimit(ctx, LimitSpec{Unit: "usd_micros", Measure: "sum", Window: "month", Value: value, Span: 1})
+		})
+	}
+	// An organization has a limit of the same kind, and it is not the operator's.
+	now := time.Now()
+	mandate, err := s.CreateMandate(ctx, tenantA, "agent-a", Terms{EffectTypes: []string{"email.send"}, ValidFrom: now.Add(-time.Hour), ValidUntil: now.Add(time.Hour)},
+		WideningApproval{RequesterID: "agent-a", ApproverID: "human-a"})
+	must(t, err)
+	own, err := s.CreateLimit(ctx, tenantA, LimitSpec{MandateID: &mandate.ID, Unit: "usd_micros", Measure: "sum", Window: "month", Value: 70, Span: 1})
+	must(t, err)
+	tenantVersion := func() int64 { return scalar[int64](t, db, tenantA, `SELECT version FROM authority_tenants`) }
+	before := tenantVersion()
+	want := func(value, version int64) {
+		t.Helper()
+		if got := scalar[int64](t, db, tenantA, `SELECT limit_value FROM authority_limits WHERE mandate_id IS NOT NULL`); got != own.Spec.Value {
+			t.Fatalf("the organization's own limit is %d, want %d", got, own.Spec.Value)
+		}
+		if got := tenantVersion(); got != before {
+			t.Fatalf("the tenant is at version %d, want %d: its approved plans would be void", got, before)
+		}
+		if n := scalar[int64](t, db, tenantA, `SELECT count(*) FROM authority_limits WHERE mandate_id IS NULL`); n != 1 {
+			t.Fatalf("%d limits on the tenant, want 1", n)
+		}
+		if got := scalar[int64](t, db, tenantA, `SELECT limit_value FROM authority_limits WHERE mandate_id IS NULL`); got != value {
+			t.Fatalf("the tenant's limit is %d, want %d", got, value)
+		}
+		if got := scalar[int64](t, db, tenantA, `SELECT version FROM authority_limits WHERE mandate_id IS NULL`); got != version {
+			t.Fatalf("the limit is at version %d, want %d", got, version)
+		}
+	}
+	// The second caller starts while the first has set the limit and has not
+	// committed: it waits for the first, and does not set a second one.
+	second := make(chan error, 1)
+	must(t, s.InTenant(ctx, tenantA, func(tx *Tx) error {
+		if err := tx.SetTenantLimit(ctx, LimitSpec{Unit: "usd_micros", Measure: "sum", Window: "month", Value: 100, Span: 1}); err != nil {
+			return err
+		}
+		var pid int
+		if err := tx.SQL().QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&pid); err != nil {
+			return err
+		}
+		go func() { second <- set(100) }()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+			var waits bool
+			if err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND $1 = ANY (pg_blocking_pids(pid)))`, pid).Scan(&waits); err != nil {
+				return err
+			}
+			if waits {
+				return nil
+			}
+		}
+		return errors.New("the second caller never waited for the first")
+	}))
+	must(t, <-second)
+	want(100, 1)
+	must(t, set(40))
+	want(40, 2)
+	must(t, set(40))
+	want(40, 2)
+	must(t, set(250))
+	want(250, 3)
+	wantErr(t, "a negative limit", set(-1), ErrInvalid)
+	want(250, 3)
+}
+
+// lift ends stops, which are on one scope, in a transaction of its own.
+func lift(ctx context.Context, s *Store, tenant string, approval WideningApproval, stops ...Stop) error {
+	var ids []uuid.UUID
+	for _, stop := range stops {
+		if stop.ID != uuid.Nil {
+			ids = append(ids, stop.ID)
+		}
+	}
+	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return s.InTenant(ctx, tenant, func(tx *Tx) error { return tx.Lift(ctx, stops[0].Scope, ids, approval) })
 }

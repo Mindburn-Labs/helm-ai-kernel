@@ -5,6 +5,7 @@ package modelgw
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -170,6 +171,9 @@ func TestPostgresAnthropicStreamPassesThroughAndSettles(t *testing.T) {
 		a.RequesterPrincipalID != "agt:seat-1" || a.RequesterActorID != cpActor || a.CaseID != "work-ep-1" ||
 		a.IdempotencyKey != "mi:ep-1:"+keyDigest+":0" {
 		t.Fatalf("attempt = %+v", a)
+	}
+	if a.LatestObservation == nil || a.LatestObservation.Source != "gateway.model?model=claude-sonnet-5-5" {
+		t.Fatalf("the streamed answer's model is not recorded: %+v", a.LatestObservation)
 	}
 	sonnet, _ := e.cfg.Resolve("anthropic-messages", "claude-sonnet-5-5")
 	// The input bytes, the floor of the tool-use system prompt Anthropic adds
@@ -567,6 +571,51 @@ func TestPostgresProviderFailuresSettleWhatHappened(t *testing.T) {
 		t.Fatalf("counters after failures: used %d reserved %d", used, reserved)
 	}
 	e.ledgerBalances()
+}
+
+// A database that is away when the provider has answered gets the settlement
+// once it is back. The client does not wait for that: here the database comes
+// back only after the client has its whole answer.
+func TestPostgresASettlementIsWrittenWhenTheDatabaseIsBack(t *testing.T) {
+	for name, stream := range map[string]bool{"a stream": true, "a whole answer": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, 1_000_000)
+			e.anthropic.on(func(w http.ResponseWriter, r *http.Request) {
+				if _, err := e.owner.Exec(`ALTER TABLE authority_model_calls RENAME TO away`); err != nil {
+					t.Error(err)
+				}
+				if stream {
+					sseHandler(anthropicStream)(w, r)
+					return
+				}
+				jsonHandler(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":25,"output_tokens":15}}`)(w, r)
+			})
+			body := messagesRequest
+			if !stream {
+				body = strings.Replace(body, `"stream":true,`, "", 1)
+			}
+			r := post(t, e.worker.URL, "/v1/messages", workerHeaders(tokenAgent), body)
+			_, err := e.owner.Exec(`ALTER TABLE away RENAME TO authority_model_calls`)
+			must(t, err)
+			if r.Status != 200 {
+				t.Fatalf("the client's answer: %s", r)
+			}
+			a := e.onlyAttempt()
+			for deadline := time.Now().Add(20 * time.Second); a.State == "DISPATCHING" && time.Now().Before(deadline); a = e.onlyAttempt() {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if a.State != "SETTLED" || a.ModelCall.State != admission.SettlementConfirmed || *a.ModelCall.ConfirmedMicros != anthropicStreamCost {
+				t.Fatalf("after the database was back: %s %+v", a.State, a.ModelCall)
+			}
+			if used, reserved := e.counters(); used != anthropicStreamCost || reserved != 0 {
+				t.Fatalf("counters: used %d reserved %d", used, reserved)
+			}
+			e.ledgerBalances()
+			if again := post(t, e.worker.URL, "/v1/messages", workerHeaders(tokenAgent), body); again.Header.Get("X-Helm-Replayed") == "" || !bytes.Equal(again.Body, r.Body) {
+				t.Fatalf("the same request again: %s %v", again, again.Header)
+			}
+		})
+	}
 }
 
 // servedHandler serves g's worker handler on a fresh server that shares e's

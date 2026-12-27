@@ -3,7 +3,6 @@ package admission
 import (
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
@@ -64,40 +63,21 @@ type Input struct {
 	// Approval is the recorded decision Approve re-admits with; nil on
 	// Propose.
 	Approval *ApprovalState
-	// LiftsStop is the stop a helm.authority.lift attempt lifts; empty for
-	// any other effect.
-	LiftsStop string
-	// MandateFree marks a helm.authority.provision.v1 or narrow.v1 effect. They
+	// MandateFree marks a helm.authority.provision.v1 or narrow.v1 effect, and a
+	// lift that a service asked for. They
 	// are how authority begins, so they need no proposer mandate, and no
 	// effect-type row and no limit: authority for a plan is the approval of its
 	// exact bytes, which the approval digest binds. Chain, RiskClass and Counters
 	// are then unused.
 	MandateFree bool
 	// PrincipalKind is the requester's kind from the tenant's own rows
-	// (human, agent or service), which a MandateFree effect checks.
+	// (human, agent or service). A MandateFree effect takes only a service, and
+	// a service does not act on a mandate that it delegates from.
 	PrincipalKind string
-}
-
-// withoutStop is stops without the one a lift lifts.
-func withoutStop(stops []string, lifted string) []string {
-	if lifted == "" {
-		return stops
-	}
-	var out []string
-	for _, id := range stops {
-		if id != lifted {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-// liftedStop is the stop a helm.authority.lift attempt on target lifts.
-func liftedStop(effectType, target string) string {
-	if effectType != effectargs.AuthorityLift {
-		return ""
-	}
-	return strings.TrimPrefix(target, "stop:")
+	// EarlierTryActed is that another try of the same work asked for an act of
+	// this kind on this target, in other words, and that it may have happened, or
+	// that a person has or had it to decide.
+	EarlierTryActed bool
 }
 
 // ApprovalState is a recorded approval or rejection of the attempt.
@@ -137,10 +117,7 @@ type Decision struct {
 // then approval. Everything that can deny is checked first, so a human is
 // never asked to approve what would be denied anyway.
 func Decide(in Input) Decision {
-	// A lift is not blocked by the one stop it lifts: the lift is itself an
-	// approved, step-up authority change (§4.1 item 7). Every other stop,
-	// on the requester or the tenant included, still applies.
-	if len(withoutStop(in.ActiveStops, in.LiftsStop)) > 0 {
+	if len(in.ActiveStops) > 0 {
 		return deny(contracts.ReasonEmergencyStopFenced)
 	}
 	if !in.PrincipalFound || !in.PrincipalActive {
@@ -159,6 +136,12 @@ func Decide(in Input) Decision {
 	}
 	if len(in.Chain) == 0 {
 		return deny(contracts.ReasonMandateInactive)
+	}
+	// A service whose mandate others hold a part of is an organization, a team or
+	// a seat: its mandate bounds theirs and carries none of the conditions,
+	// ceilings and approval rules that theirs add, so it does not act itself.
+	if in.PrincipalKind == string(mandates.PrincipalService) && in.Chain[len(in.Chain)-1].Mandate.Delegates {
+		return deny(contracts.ReasonInsufficientPrivilege)
 	}
 	amount, ok := quoteTotal(in.Quote)
 	for i, link := range in.Chain {
@@ -233,9 +216,10 @@ func approvalDecision(in Input, amount int64) Decision {
 	return Decision{Verdict: Allow}
 }
 
-// needsApproval: a high or irreversible risk class, a link that requires
-// approval for the effect type, or an amount at or above any link's approval
-// threshold (ADR-0001 §4, HELM-750 terms).
+// needsApproval: a high or irreversible risk class, an earlier try of the work
+// that asked for such an act, a link that requires approval for the effect
+// type, or an amount at or above any link's approval threshold (ADR-0001 §4,
+// HELM-750 terms).
 func needsApproval(in Input, amount int64) bool {
 	// Authority widening (helm.authority.*) always needs a distinct approver
 	// with step-up, whatever the risk rows say (§4.1 item 7, §10.1). A plan
@@ -247,6 +231,11 @@ func needsApproval(in Input, amount int64) bool {
 		return false
 	}
 	if in.RiskClass == mandates.RiskHigh || in.RiskClass == mandates.RiskIrreversible {
+		return true
+	}
+	// The same act in other words has an identity of its own. Only a person can
+	// tell a second act from the first one done twice.
+	if in.EarlierTryActed {
 		return true
 	}
 	for _, link := range in.Chain {

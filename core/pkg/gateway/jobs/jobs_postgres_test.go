@@ -165,15 +165,22 @@ func must(t *testing.T, err error) {
 // start builds the service and a running job runner over the runtime role.
 func (f *fixture) start(adapter adapters.Adapter, cfg Config, fence ...time.Duration) *admission.Service {
 	f.t.Helper()
-	r, err := New(f.runtime, cfg)
-	must(f.t, err)
-	acfg := admission.Config{ReceiptSigner: testReceiptSigner, Jobs: r, DispatchTimeout: 30 * time.Second}
+	acfg := admission.Config{ReceiptSigner: testReceiptSigner, DispatchTimeout: 30 * time.Second}
 	if len(fence) == 1 {
 		acfg.DispatchTimeout, acfg.DispatchGrace = fence[0]/2, fence[0]/2
 	}
 	if adapter != nil {
 		acfg.Adapters, acfg.Credentials = []adapters.Adapter{adapter}, credentials{}
 	}
+	return f.run(cfg, acfg)
+}
+
+// run builds the service that acfg describes and a running job runner.
+func (f *fixture) run(cfg Config, acfg admission.Config) *admission.Service {
+	f.t.Helper()
+	r, err := New(f.runtime, cfg)
+	must(f.t, err)
+	acfg.Jobs = r
 	svc, err := admission.New(f.runtime, acfg)
 	must(f.t, err)
 	r.Bind(svc)
@@ -231,6 +238,62 @@ func (f *fixture) approvalRequired() {
 	must(f.t, err)
 }
 
+// TestPostgresAnUnusedPermitHasItsTimer: an admitted act has a timer due when
+// its permit lapses, also when it was approved and its approval had longer.
+func TestPostgresAnUnusedPermitHasItsTimer(t *testing.T) {
+	f := newFixture(t)
+	svc := f.start(nil, Config{})
+	timed := func(a admission.Attempt) {
+		t.Helper()
+		if a.State != "ADMITTED" {
+			t.Fatalf("attempt = %s %s", a.State, a.ReasonCode)
+		}
+		var due time.Time
+		must(t, f.owner.QueryRow(`SELECT min(scheduled_at) FROM river_job WHERE kind = $1 AND args ->> 'attempt_id' = $2`,
+			ExpireArgs{}.Kind(), a.ID).Scan(&due))
+		if off := a.Permit.ExpiresAt.Sub(due).Abs(); off > time.Second {
+			t.Fatalf("the first timer is due %v away from the permit's end", off)
+		}
+	}
+	direct, _, err := svc.Propose(t.Context(), human, admission.ProposeInput{IdempotencyKey: "n1", CaseID: "case-1", EffectType: noteType,
+		Target: "ops", Arguments: []byte(`{"text":"hi"}`)})
+	must(t, err)
+	timed(direct)
+
+	f.approvalRequired()
+	asked := escalatedNote(t, svc, "n2", time.Now().Add(20*time.Hour))
+	approved, _, err := svc.Approve(t.Context(), approver, decide(),
+		admission.DecideInput{AttemptID: asked.ID, ApprovalDigest: asked.ApprovalDigest, Reason: "reviewed"})
+	must(t, err)
+	timed(approved)
+}
+
+// TestPostgresAPermitOfThePreviousPolicyEndsAtOnce: an act that a gateway of
+// another policy admitted, and for which no timer was set, as in release 0.14.0,
+// does not stay admitted with its hold. The operator's migrate queues a timer,
+// and the gateway of the active policy cancels it long before the permit lapses.
+func TestPostgresAPermitOfThePreviousPolicyEndsAtOnce(t *testing.T) {
+	f := newFixture(t)
+	previous, err := admission.New(f.runtime, admission.Config{ReceiptSigner: testReceiptSigner})
+	must(t, err)
+	a := admittedNote(t, previous, "n1")
+	generation, err := admission.ActivatePolicy(t.Context(), f.owner, 1, nil)
+	must(t, err)
+	timers, err := New(f.owner, Config{})
+	must(t, err)
+	if n, err := admission.EnqueueStalePermits(t.Context(), f.owner, timers); err != nil || n != 1 {
+		t.Fatalf("%d timers queued, %v; want 1", n, err)
+	}
+	svc := f.run(fastPolling(1), admission.Config{ReceiptSigner: testReceiptSigner, PolicyGeneration: generation})
+	got := waitFor(t, svc, a.ID, func(a admission.Attempt) bool { return a.State != "ADMITTED" })
+	if got.State != "CANCELLED" || got.ReasonCode != string(contracts.ReasonAuthorityChanged) || !time.Now().Before(a.Permit.ExpiresAt) {
+		t.Fatalf("the attempt ended as %s %s", got.State, got.ReasonCode)
+	}
+	if n, err := admission.EnqueueStalePermits(t.Context(), f.owner, timers); err != nil || n != 0 {
+		t.Fatalf("%d timers queued after that, %v; want none", n, err)
+	}
+}
+
 func TestPostgresEscalationExpiresOnItsTimer(t *testing.T) {
 	f := newFixture(t)
 	f.approvalRequired()
@@ -239,7 +302,7 @@ func TestPostgresEscalationExpiresOnItsTimer(t *testing.T) {
 	// The timer was inserted with the escalation.
 	var jobs int
 	must(t, f.owner.QueryRow(`SELECT count(*) FROM river_job WHERE kind = $1 AND args ->> 'attempt_id' = $2`,
-		ExpireEscalationArgs{}.Kind(), a.ID).Scan(&jobs))
+		ExpireArgs{}.Kind(), a.ID).Scan(&jobs))
 	if jobs != 1 {
 		t.Fatalf("%d expiry jobs for one escalation", jobs)
 	}
@@ -262,20 +325,20 @@ func TestPostgresApprovalAndExpiryMakeOneTransition(t *testing.T) {
 	svc, err := admission.New(f.runtime, admission.Config{ReceiptSigner: testReceiptSigner})
 	must(t, err)
 	ctx := context.Background()
-	// Approved first: the timer finds nothing to expire.
+	// Approved first: the timer moves on to the permit.
 	a := escalatedNote(t, svc, "approved", time.Now().Add(time.Hour))
 	_, _, err = svc.Approve(ctx, approver, decide(), admission.DecideInput{AttemptID: a.ID, ApprovalDigest: a.ApprovalDigest})
 	must(t, err)
 	_, err = f.owner.Exec(`UPDATE authority_effect_attempts SET approval_expires_at = now() - interval '1 second' WHERE attempt_id = $1`, a.ID)
 	must(t, err)
-	_, err = svc.ExpireEscalation(ctx, tenant, workspace, a.ID)
+	notBefore, err := svc.Expire(ctx, tenant, workspace, a.ID)
 	must(t, err)
-	if got, _ := svc.Get(ctx, human, a.ID); got.State != "ADMITTED" {
-		t.Fatalf("the timer changed an approved attempt: %s", got.State)
+	if got, _ := svc.Get(ctx, human, a.ID); got.State != "ADMITTED" || !notBefore.Equal(got.Permit.ExpiresAt) {
+		t.Fatalf("the timer left an approved attempt %s, not before %v, its permit %+v", got.State, notBefore, got.Permit)
 	}
 	// Early: the timer reports the window's end and changes nothing.
 	b := escalatedNote(t, svc, "early", time.Now().Add(time.Hour))
-	notBefore, err := svc.ExpireEscalation(ctx, tenant, workspace, b.ID)
+	notBefore, err = svc.Expire(ctx, tenant, workspace, b.ID)
 	must(t, err)
 	if notBefore.IsZero() {
 		t.Fatal("an escalation inside its window was expired")
@@ -295,7 +358,7 @@ func TestPostgresApprovalAndExpiryMakeOneTransition(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			time.Sleep(300 * time.Millisecond)
-			_, _ = svc.ExpireEscalation(ctx, tenant, workspace, c.ID)
+			_, _ = svc.Expire(ctx, tenant, workspace, c.ID)
 		}()
 		wg.Wait()
 		got, err := svc.Get(ctx, human, c.ID)
@@ -325,7 +388,7 @@ func (s *scripted) Declarations() []adapters.Declaration {
 }
 
 func (s *scripted) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, adapters.Refuse(contracts.ReasonSchemaViolation, "not used")
+	return &adapters.Preparation{}, nil
 }
 
 func (s *scripted) Dispatch(context.Context, adapters.TokenSource, adapters.Effect, []byte) adapters.DispatchResult {

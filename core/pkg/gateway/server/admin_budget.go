@@ -39,5 +39,8 @@ func (s *AdminServer) GetProvisionBudget(ctx context.Context, req *connect.Reque
 	if a := read.Amounts; a != nil {
 		out.Amounts = &gatewayv1.ProvisionBudgetAmounts{Cap: a.Cap, SpentFinal: a.SpentFinal, SetAside: a.SetAside}
 	}
+	if read.WindowStart != nil && read.WindowEnd != nil {
+		out.WindowStart, out.WindowEnd = timestamppb.New(*read.WindowStart), timestamppb.New(*read.WindowEnd)
+	}
 	return connect.NewResponse(out), nil
 }

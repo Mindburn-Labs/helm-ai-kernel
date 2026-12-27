@@ -471,7 +471,7 @@ func TestEveryOutcomeWriteAppendsItsSignedReceiptLast(t *testing.T) {
 			name: "a read-back that observes SUCCEEDED", from: "DISPATCHED",
 			want: func(o *storedOutcome) {},
 			write: func(tx *sql.Tx) error {
-				return svc.recordObservation(ctx, tx, readBackFrom("DISPATCHED"), readBack(adapters.OutcomeSucceeded, false), true)
+				return svc.recordObservation(ctx, tx, readBackFrom("DISPATCHED"), readBack(adapters.OutcomeSucceeded, false))
 			},
 		},
 		{
@@ -481,7 +481,7 @@ func TestEveryOutcomeWriteAppendsItsSignedReceiptLast(t *testing.T) {
 				o.Observation.Outcome, o.Reservation, o.Exposures, o.ReadbackAbsent = "FAILED", "released", nil, true
 			},
 			write: func(tx *sql.Tx) error {
-				return svc.recordObservation(ctx, tx, readBackFrom("UNKNOWN"), readBack(adapters.OutcomeFailed, true), false)
+				return svc.recordObservation(ctx, tx, readBackFrom("UNKNOWN"), readBack(adapters.OutcomeFailed, true))
 			},
 		},
 		{
@@ -518,7 +518,7 @@ func TestEveryOutcomeWriteAppendsItsSignedReceiptLast(t *testing.T) {
 		mock.ExpectQuery(`SELECT e.limit_id::text, e.bucket_start, e.amount, l.measure=`).
 			WillReturnRows(sqlmock.NewRows([]string{"limit_id", "bucket_start", "amount", "rolling"}))
 		mock.ExpectQuery(`UPDATE authority_effect_attempts\s+SET state = \$4, outcome = \$5, outcome_basis = \$4`).
-			WithArgs(tenantA, sampleAttempt, o.FromState, o.State, o.Outcome, o.ReasonCode).
+			WithArgs(tenantA, sampleAttempt, o.FromState, o.State, o.Outcome, o.ReasonCode, o.Outcome == "FAILED" && o.Reservation == "released").
 			WillReturnRows(outcomeRows(o))
 		expectOutcomeReceipt(mock, o, 9, sampleHead, &envelope, &binding, &digest)
 		mock.ExpectCommit()
@@ -624,7 +624,8 @@ func TestModelCallSettlementAppendsItsSignedReceiptsLast(t *testing.T) {
 					WillReturnRows(outcomeRows(o))
 			} else {
 				mock.ExpectQuery(`UPDATE authority_effect_attempts\s+SET state = \$4, outcome = \$5`).
-					WithArgs(tenantA, sampleAttempt, o.FromState, o.State, o.Outcome, o.ReasonCode).WillReturnRows(outcomeRows(o))
+					WithArgs(tenantA, sampleAttempt, o.FromState, o.State, o.Outcome, o.ReasonCode,
+						o.Outcome == "FAILED" && o.Reservation == "released").WillReturnRows(outcomeRows(o))
 			}
 			expectOutcomeReceipt(mock, o, int64(9+i), heads[i], &envelopes[i], &bindings[i], &digests[i])
 		}

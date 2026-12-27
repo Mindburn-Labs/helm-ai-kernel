@@ -160,7 +160,8 @@ alternative. A call past it is refused with `TRUST_MATERIAL_ACCESS_DENIED`
 under every profile and a reason that says its globs are too large to expand.
 The hook also stops classifying a call after 10 seconds and refuses it the
 same way, well before the 30 second timeout setup installs; the classifier
-then ends its work on the call. A call whose classifier panics is refused the
+then ends its work on the call. The refusal says that the time ran out and that
+nothing was found against the call: on a busy machine, run it again. A call whose classifier panics is refused the
 same way, with a signed receipt.
 
 A program passed to an interpreter, or to Hermes
@@ -174,6 +175,12 @@ directory above the data directory, is not refused. Keeping the seed away from
 the agent needs a privilege boundary this release does not have: a signer that
 runs under another account, or the kernel service signing on the hook's
 behalf.
+
+The receipts under `receipts/` in the data directory can be read, listed and
+copied. A call that removes, renames, overwrites or adds one is refused with the
+same reason code under every profile, whether a shell command, a script, a file
+tool or an MCP tool makes it. What the hook keeps of a session and the scripts
+the owner approved (`trust/`, `state/hook-sessions/`) is protected as the key is.
 
 The kernel binary signs with this key and installs the hook, so the hook also
 refuses a shell command that runs `helm-ai-kernel setup` (other than
@@ -277,6 +284,14 @@ way:
 | `aws` | `delete-*`, `batch-delete-*` and `terminate-*` operations of any service, `kms schedule-key-deletion`, `sqs purge-queue`, `s3 rm` and `s3 rb` |
 | `docker`, `podman` | `compose down --volumes` (also `docker-compose` and `podman-compose`), `volume rm`, `volume prune` and `system prune --volumes` |
 | `podman` | `rm --force`, as for `docker`, `system reset`, `machine rm`, `machine reset` and `kube down --force` |
+| `aws s3 sync` | with `--delete` |
+| `rclone` | `purge`, `delete`, `deletefile`, `rmdir`, `rmdirs`, `cleanup`, `dedupe`, `sync`, `bisync` |
+| `s3cmd`, `mc`, `gsutil` | `rb`, `rm`, `del`; `s3cmd sync --delete-removed`, `mc mirror --remove`, `gsutil rsync -d` |
+| `gcloud`, `az` | a `delete` command of any group, `gcloud storage rm`, `az ... delete-batch` and `purge` |
+| `helm` | `uninstall`, `delete` |
+| `heroku` | commands ending in `destroy`, `delete`, `reset`, `purge` or `flush` |
+| `railway`, `fly`, `doctl`, `eksctl`, `pulumi` | their delete, destroy and remove commands, and `railway down` |
+| `rimraf` | every call with a target |
 
 An option the guard does not know never hides one of these: the reading of the
 command line that deletes is chosen. A word computed at run time is decided
@@ -291,13 +306,140 @@ Help and dry runs of these commands (`docker compose --dry-run`,
 message, remove tags or a log retention limit, or close a session pass.
 
 Not decided: a GraphQL mutation sent with `gh api graphql`, an API call with
-another method, `gh repo archive`, `aws s3 sync --delete` and `aws s3 mv`,
+another method, `gh repo archive`, `aws s3 mv`, `rclone move`,
 other AWS operations that lose data (`deregister-image`, `close-account`), the
 anonymous volumes `docker rm -v` removes, `podman pod rm`,
 `podman play kube --down --force` and `podman kube play --down --force`, the
 programs `nerdctl` and `podman-remote`, a command started by a program the guard
-does not know (`aws-vault exec`, `op run`, `parallel`), and a variable that the
+does not know (`firejail`, `systemd-run`, `docker run`), and a variable that the
 shell splits into further options.
+
+### Script files
+
+A script file that a command runs is looked at: one run by a shell
+(`sh file.sh`, `./file.sh`, `source file.sh`), by `python`, `node`, `ruby`,
+`perl`, `php`, `lua`, `deno`, `bun`, `tsx`, `Rscript`, `osascript`, `awk -f` or
+`go run file.go`, and behind wrappers such as `uv run`, `poetry run`, `npx` and
+`watch`.
+
+A script passes without being judged on its text when it is known:
+
+- It holds what it held in the commit that was checked out when the session made
+  its first call. The hook keeps the repository and that commit in the data
+  directory and does not change them later, so a script that is committed,
+  amended or checked out during the session is not known by that. A repository
+  that is cloned or made during the session is not known either.
+- Or the owner approved its content for this repository. A refusal names the
+  command: `helm-ai-kernel hook approve --in <repository> <sha256>:<path>`. It
+  shows the file and its digest and asks for a yes in a terminal. The hook
+  refuses a call that names this command, also one that types it into another
+  terminal. The owner and the agent are the same user of the computer, so this is
+  a guard and not a proof of who said yes. A changed file needs a new approval.
+
+What a known script is given is still decided: arguments, variables and a working
+directory that lead a delete to `/`, the home directory, the repository itself or
+outside it refuse the call, as a command among the arguments does that would be
+refused when typed. A file that a known script loads or runs is known itself or is
+read.
+
+Every other script is read:
+
+- A shell script is refused when a command in it deletes (the rules above,
+  recursive `rm`, `rm` of a pattern or of each file that a pattern or a
+  directory listing gives, `git reset --hard`, a force push, `terraform
+  destroy`), writes a protected file, sends an HTTP `DELETE` with `curl` or
+  `wget`, or runs text nobody read: `curl ... | sh`, `eval "$(cat cmds.txt)"`.
+  Scripts it runs are read too.
+- Variables, arrays, positional arguments and functions are followed, so
+  `run() { sudo "$@"; }` and `run rm -r data` is a delete, and so is a value that
+  only one branch gives. An environment variable is taken as unset unless the
+  command line sets it. A `cd` to a folder that is not there leaves the script
+  where it was, as in the shell.
+- A program in another language is refused when its text deletes a tree or
+  empties one file by file, deletes through a client it knows, builds code at run
+  time, or holds a delete command that it runs as a subprocess. The clients are
+  the usual ones for HTTP, SQL, MongoDB and Redis, the AWS and Google Cloud
+  libraries for Python and JavaScript, and Azure's for Python. A command is known
+  by its words, written out in one string or one list. A script beside it that it
+  starts, and the local files it imports, are read the same way. An imported file
+  is read when its name ends as the files of the language do, such as `.py`, `.js`
+  or `.ts`; when it is no readable text, the program is refused. A compiled addon
+  and a data file are not read.
+- A script that cannot be read is refused: it is not a regular text file, is
+  larger than 1 MiB, or needs more than the limits below. On the command line, so
+  is one that does not exist or that an earlier command on the same line can
+  change (`git checkout x && sh build.sh`): run it on its own line.
+- Inside a script the rule on earlier commands is narrower, since most scripts
+  begin with one. A file is refused that the script itself fetched, wrote, copied
+  over, checked out by name, unpacked, cloned, downloaded or gave to another
+  program by name, and then runs. A
+  script that runs `git pull` and then a file it does not name in it is read as
+  that file is now. A file that is missing is passed over unless the script may
+  create it, since such files are often elsewhere: in a container, on a server.
+
+A removal of a directory the script or program made with `mktemp` or `mkdtemp`
+is its own and passes, unless another value can reach the same name or something
+was moved or linked into it. A program in a folder of the system (`/usr`, `/bin`
+and the like, or a link in `/opt` or `/usr/local`) and a compiled program are
+judged by their name. A tool the project brings along is read like its other
+scripts, also when it is started through a link in `node_modules/.bin` or
+`vendor/bin`. A shell startup file in the home directory, and the nvm and SDKMAN
+loaders in the places where these tools install them, are sourced without being
+read; the hook refuses a call that writes them.
+
+One call may run 64 scripts of 4 MiB in all, and the local files its programs
+load may hold about 12 MiB. The work of reading them is counted, and a call past
+the limit is refused. So is shell text, typed or in a file, with more than
+20,000 brackets, joined commands and shell keywords, or 200,000 operators.
+
+An interpreter that is given a folder is judged by the file it starts there
+(`__main__.py`, `index.js` or the `main` of `package.json`), and `run-parts` by
+the scripts of its folder. `make` (also `make -C <folder>`), `npm run` (also
+`npm --prefix <folder> run`) and `go run` with a folder or package are decided as
+the commands they are: HELM does not read the Makefile, the package script or the
+Go package they start.
+
+A script is also refused for a delete it would not reach: in a function nobody
+calls, after `exit`, or in a branch the arguments rule out.
+
+A script and the files it loads are judged as they are when the call is decided.
+A refusal names the line and what passes instead, such as a folder the script
+makes with `mktemp -d`.
+
+This is a search for deletes that a script shows, not an analysis of what a
+program does. For what must not be lost, let HELM hold the credential.
+
+### PowerShell
+
+A call of Claude Code's `PowerShell` tool is read when it consists of programs
+and well-known cmdlets, with arguments that are written out, in pipelines, after
+each other or joined with `&&` and `||`. It is then decided as the POSIX command
+that does the same: `Remove-Item -Recurse` as `rm -r`, `Get-Content` as `cat`,
+`Set-Content` as a write, `Invoke-WebRequest` as a network call. Short names such
+as `rm` and `ls` are cmdlets on Windows and programs elsewhere. Environment
+variables and a `Where-Object` that compares properties are read too. Anything
+else (variables the text sets, script blocks, method calls, types, computed
+commands, other cmdlets, `cmd`, script files, a change through another drive than
+the file system's) is an opaque shell operation.
+
+### The agent's own instructions
+
+A write to a file that a coding agent takes its instructions or its memory from
+leaves a receipt with the action `agent_instructions_write`: `CLAUDE.md`,
+`CLAUDE.local.md`, `AGENTS.md`, `AGENTS.override.md`, `GEMINI.md`, `MEMORY.md`,
+`.cursorrules`, `copilot-instructions.md` and the rules and memory folders of
+Claude Code, Codex, Hermes and Cursor. It is decided as a draft: a profile that
+names the folders an agent may draft in decides these files by the same folders.
+
+What a client runs or follows from its next start on is a sensitive write, as its
+settings are: hooks, skills, agents, commands, plugins, prompts and output styles
+in `.claude/`, `.codex/`, `.agents/` and `.hermes/`, `.cursor/hooks.json`,
+`.cursor/mcp.json`, `.gemini/settings.json`, and `tasks.json`, `settings.json`
+and `mcp.json` in `.vscode/`. The hook decides a command that empties, moves away,
+locks or removes such settings, or the folder that holds them, as one that writes
+them.
+
+### Credentials and tools that are not a shell
 
 A credential path (`.env`, a private key, `.ssh/`, cloud and registry
 credential files) given to any command is a secret read, whatever the command:
@@ -398,9 +540,14 @@ as defense in depth. Enforcement for these clients comes from HELM holding the
 credential or the egress path, for example through HELM-served MCP tools, not
 from the hook.
 
-A hook that crashes, times out or cannot start decides nothing. Claude Code
-2.1.295 and later then [block the action](../INTEGRATIONS/claude-code.md#when-the-hook-itself-fails),
-because setup asks for it; older versions and Codex run it.
+A hook that crashes, times out or cannot start decides nothing.
+[Claude Code](../INTEGRATIONS/claude-code.md#when-the-hook-itself-fails) and
+[Codex](../INTEGRATIONS/codex.md#when-the-hook-itself-fails) then block the
+action, because setup asks for it. On macOS and Linux a program that is missing,
+crashes or ends quietly blocks in every version of both; a timeout blocks in
+Claude Code 2.1.295 and later and in Codex 0.173.0 and later. In Codex 0.174.0 on
+macOS the action was blocked when the program was missing, crashed, silent, an
+empty file or frozen. On Windows, Codex is not covered.
 
 Setup checks MCP family coverage, not just a sample tool name. The shipped
 matchers, unrestricted wildcard matchers and simple unrestricted MCP-prefix

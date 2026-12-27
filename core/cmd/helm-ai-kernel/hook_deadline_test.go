@@ -37,8 +37,12 @@ func TestHookDeniesACallItCannotClassifyInTime(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("the hook answered after %s, want soon after its deadline", elapsed)
 	}
-	if !denied || len(receipts) != 1 || !hasDenial(receipts, "TRUST_MATERIAL_ACCESS_DENIED") || !strings.Contains(stdout, "did not finish classifying") {
+	if !denied || len(receipts) != 1 || !hasDenial(receipts, "TRUST_MATERIAL_ACCESS_DENIED") || !strings.Contains(stdout, "did not finish reading within") {
 		t.Fatalf("denied=%v receipts=[%s] stdout=%s, want one denial that says the call was not classified in time", denied, describeReceipts(receipts), stdout)
+	}
+	// The time ran out: the refusal does not say that something is wrong.
+	if !strings.Contains(stdout, "Nothing was found against the call") || !strings.Contains(stdout, "Run the same call again") || strings.Contains(stdout, "signing") || strings.Contains(stdout, "Do not retry") {
+		t.Errorf("the refusal reads %s", stdout)
 	}
 }
 

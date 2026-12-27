@@ -25,6 +25,7 @@ var schemaFileOf = map[string]string{
 	GitHubRepositoryGet:             "repository_get.v1.json",
 	AuthorityProvision:              "provision.v1.json",
 	AuthorityNarrow:                 "narrow.v1.json",
+	AuthorityLift:                   "lift.v2.json",
 	AuthorityWorkReassignmentGrant:  "work_reassignment_grant.v1.json",
 	AuthorityWorkReassignmentRevoke: "work_reassignment_revoke.v1.json",
 }

@@ -17,9 +17,9 @@ Security fixes are expected on the current minor version and, when practical, th
 
 | Version | Supported |
 | --- | --- |
-| `0.14.x` | Yes |
-| `0.13.x` | Best effort |
-| `0.12.x` and older | No |
+| `0.15.x` | Yes |
+| `0.14.x` | Best effort |
+| `0.13.x` and older | No |
 
 ## Verification Material
 

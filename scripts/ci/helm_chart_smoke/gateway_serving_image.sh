@@ -35,7 +35,6 @@ gateway_serving_args=(
     --set gateway.controlPlaneIdentity.requireCNF=true
     --set gateway.controlPlaneIdentity.caBundleConfigMap=cp-jwks-ca
     --set gateway.github.existingSecret=gw-github-app
-    --set-file gateway.github.installationsFile="$GATEWAY_TESTDATA/installations.json"
 )
 serving_repository=ghcr.io/mindburn-labs/svc-helm-control-plane
 serving_digest=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

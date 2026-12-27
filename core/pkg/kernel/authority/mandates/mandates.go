@@ -71,6 +71,9 @@ type Mandate struct {
 	// ApprovedBy approved a root mandate; it is empty for a delegated one.
 	ApprovedBy string
 	Version    int64
+	// Delegates: another mandate was, at any time, delegated from this one. Only
+	// the gateway's admission sets it, on the mandate a service acts under.
+	Delegates bool
 }
 
 // Terms are a mandate's typed grant. Amounts are integer minor units of the
@@ -258,11 +261,12 @@ func ScanMandate(row rowScanner) (Mandate, error) {
 	return m, nil
 }
 
-// readChain returns mandateID and its ancestors, root first, optionally
-// locking them FOR SHARE in that order (the global lock order of ADR-0001 §1).
+// ChainInTx returns mandateID and every mandate above it, root first, in the
+// caller's transaction, which must be bound to tenantID. With lock it holds
+// FOR SHARE on each link in that order (the global lock order of ADR-0001 §1).
 // The walk follows parent_id one depth at a time, so it ends even on a
 // corrupted row.
-func readChain(ctx context.Context, tx *sql.Tx, tenantID string, mandateID uuid.UUID, lock bool) ([]Mandate, error) {
+func ChainInTx(ctx context.Context, tx *sql.Tx, tenantID string, mandateID uuid.UUID, lock bool) ([]Mandate, error) {
 	query := `WITH RECURSIVE chain AS (
 			SELECT mandate_id, parent_id, depth FROM authority_mandates WHERE tenant_id = $1 AND mandate_id = $2
 			UNION ALL
@@ -304,14 +308,6 @@ func readChain(ctx context.Context, tx *sql.Tx, tenantID string, mandateID uuid.
 		return nil, fmt.Errorf("authority rows: mandate %s has a broken delegation chain", mandateID)
 	}
 	return chain, nil
-}
-
-// ChainInTx returns mandateID and every mandate above it, root first, in the
-// caller's transaction, which must be bound to tenantID. With lock it holds
-// FOR SHARE on each link in that order, the ADR-0001 §1 lock order the
-// effect gateway's admission transaction follows.
-func ChainInTx(ctx context.Context, tx *sql.Tx, tenantID string, mandateID uuid.UUID, lock bool) ([]Mandate, error) {
-	return readChain(ctx, tx, tenantID, mandateID, lock)
 }
 
 // ErrUnknownScope is a stop scope kind that is not tenant, principal,

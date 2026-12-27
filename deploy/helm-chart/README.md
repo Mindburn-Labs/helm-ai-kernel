@@ -167,8 +167,10 @@ does not configure its adapters or activate a native profile.
 | `gateway.serving.executable` | empty | Serving-only absolute executable path accepting the unchanged `serve` arguments; empty defaults to `/usr/local/bin/helm-gateway` with the shared image. |
 | `gateway.service.port` | `8443` | Service port of the Connect/gRPC API. |
 | `gateway.approvalWindow` | empty | `HELM_GATEWAY_APPROVAL_WINDOW` (Go duration); empty keeps 24h. |
-| `gateway.ownerAssertionRequired` | `false` | `true` sets `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED`: only the approver's own passkey assertion satisfies every required step-up, including authority widening, high-risk and irreversible effects, a new tenant's genesis registers its passkey owner, and `EnsurePrincipals` takes no human on a tenant that exists. |
-| `gateway.ownerOrigins` | `[]` | Exact browser origins accepted for genesis and approval. Empty accepts only `https://<credential rp_id>`; configured entries replace this default. Local HTTP needs an explicit loopback origin. |
+| `gateway.tenantLimit.lifetimeUsd` | empty | `HELM_GATEWAY_TENANT_LIFETIME_USD`: what one tenant may spend from the moment the limit is made, in whole dollars, beside its organizations' own limits. Empty makes no limit and leaves one that was made before. Set it before the first organization opens: see "The RPCs" in `docs/architecture/gateway-provisioning-api.md`. |
+| `gateway.tenantLimit.monthlyUsd` | empty | `HELM_GATEWAY_TENANT_MONTHLY_USD`: the same for a calendar month in UTC. |
+| `gateway.ownerAssertionRequired` | `false` | `true` sets `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED`: only the approver's own passkey assertion approves an effect, whatever its risk class, so the caller of `Approve` must send one, a new tenant's genesis registers its passkey owner, `EnsurePrincipals` takes no human on a tenant that exists, and `CreateConnectLink` needs the passkey assertion of the person who connects the account. It protects an open organization against its workers and against a stolen Control Plane, as long as the owner sees the true act. It does not protect against the gateway itself, its database accounts (the administrator's too), or whoever opens the organization. The setting holds for the whole database: a gateway without it is not ready. Only passkeys that a person stands behind count; see [Confirming passkeys](../../docs/architecture/gateway-provisioning-api.md#confirming-passkeys) before you turn it on or off. |
+| `gateway.ownerOrigins` | `[]` | Exact browser origins accepted for genesis, approval and connecting. Empty accepts only `https://<credential rp_id>`; configured entries replace this default. Local HTTP needs an explicit loopback origin. |
 | `gateway.permitTTL` | empty | `HELM_GATEWAY_PERMIT_TTL` (Go duration); empty keeps 10m. |
 | `gateway.dispatchTimeout` | empty | `HELM_GATEWAY_DISPATCH_TIMEOUT` (Go duration); empty keeps 2m. |
 | `gateway.tls.existingSecret` | empty | **Required.** `kubernetes.io/tls` Secret: `tls.crt`, `tls.key`, and `ca.crt` when `clientAuth` is set. Mounted whole at `/var/run/secrets/helm-gateway-tls`. |
@@ -191,38 +193,22 @@ does not configure its adapters or activate a native profile.
 | `gateway.database.bootstrap.runtimePasswordKey` | `HELM_GATEWAY_ROLE_PASSWORD` | Key of the runtime role's password (printable ASCII), required in the Secret when set. `helm-gateway db scram-verifier` turns it into a SCRAM-SHA-256 verifier in its own container; PostgreSQL never receives the plaintext. Empty leaves the password unmanaged. |
 | `gateway.database.bootstrap.ownerRole` | `helm_owner` | NOLOGIN owner of the schema and tables; migrate and the grants run as it. |
 | `gateway.database.bootstrap.runtimeRole` | `helm_gateway` | LOGIN role of the runtime DSN; DML grants only. |
-| `gateway.database.bootstrap.schema` | `helm_gateway` | Schema of the gateway tables and the runtime role's `search_path`. |
+| `gateway.database.bootstrap.schema` | `helm_gateway` | Schema of the gateway tables and the runtime role's `search_path`. The gateway also gets it as `PGOPTIONS`, because `gateway.ownerAssertionRequired` accepts only a path that the connection sets. |
 | `gateway.database.bootstrap.image` | `postgres:16-alpine@sha256:…` | Digest-pinned `psql` image for the role and grant steps. |
-| `gateway.github.existingSecret` | empty | GitHub App id and private key, mounted into the gateway Pod only (mode 0400) at `/var/run/secrets/helm-gateway-github/{app-id,private-key.pem}`. Set together with `installationsFile` or not at all. |
+| `gateway.github.existingSecret` | empty | GitHub App id and private key, mounted into the gateway Pod only (mode 0400) at `/var/run/secrets/helm-gateway-github/{app-id,private-key.pem}`. Which installations a workspace uses is what its owner connected. |
 | `gateway.github.appIdKey` / `privateKeyKey` | `app-id` / `private-key.pem` | Keys in `gateway.github.existingSecret`. |
-| `gateway.github.installationsFile` | empty | JSON, rendered into a ConfigMap and mounted at `/etc/helm-gateway/github/installations.json`. Shape below; any other field fails the render. |
-| `gateway.github.apiURL` | empty | `HELM_GATEWAY_GITHUB_API_URL`, a GitHub Enterprise Server API root (https); empty uses `https://api.github.com`. Needs the two values above. |
+| `gateway.github.apiURL` | empty | `HELM_GATEWAY_GITHUB_API_URL`, a GitHub Enterprise Server API root (https); empty uses `https://api.github.com`. Needs `existingSecret`. |
+| `gateway.connect.configMap` / `secret` | empty | [Connected accounts](../../docs/architecture/gateway-connections.md), on only when both are set. The ConfigMap holds `connect.json`; the Secret holds `keys.json` (`helm-ai-kernel credential-keys init`) and the client secrets the file names, mounted at `/var/run/secrets/helm-gateway-connect/`. Adds the `<gateway name>-connect` Service on 8446 for `/connect/*`. |
+| `gateway.pages.endpoint` / `bucket` / `recordsBucket` / `domain` / `publicKeys` / `existingSecret` | empty | [Public pages](../../docs/architecture/gateway-effect-api.md#public-pages), on only when all six are set. The Secret holds the buckets' `<access key id>:<secret>` under `credential` and the 32-byte Ed25519 seed under `signing-key`, mounted at `/var/run/secrets/helm-gateway-pages/`. |
 | `gateway.policyGeneration` | `1` | Cluster policy generation pinned on serving pods. Use the schema owner's `helm-gateway activate-policy --expect-generation N` to install rule changes. |
 | `gateway.informationFlowPolicyFile` | empty | JSON resource disclosure policy. Mounted read-only into the gateway at `/etc/helm-gateway/information-flow/policy.json`. [Policy format and enforcement](../../docs/architecture/gateway-effect-api.md#resource-disclosure-policy). |
 | `gateway.projectionExistingClaim` | empty | Operator-managed claim of projection descriptors and snapshots. Mounted read-only into the gateway at `/var/run/helm-gateway-projection`. [Owner-authorized computed output](../../docs/architecture/gateway-effect-api.md#owner-authorized-computed-output). |
 | `gateway.activity.sourcesFile` | empty | JSON with `sources` entries containing `tenant_id`, `workspace_id`, canonical `repository`, and explicit `enabled`. Mounted into the gateway for provider polling. |
 | `gateway.activity.pollInterval` | `1m` | Poll interval, from `15s` to `1h`. |
 | `gateway.activity.webhookSecretKey` | empty | Optional key in the GitHub App Secret used to verify signed push deliveries at `/internal/github/activity`. |
-
-The installations file lists, per tenant and GitHub owner, the App
-installation and the repositories (`owner/name`) that tenant may act on. It
-has exactly these fields; `helm-gateway` refuses any other at startup, and the
-chart refuses it at render time:
-
-```json
-{
-  "installations": [
-    {
-      "tenant_id": "tenant-a",
-      "owner": "example-org",
-      "installation_id": 12345678,
-      "repositories": ["example-org/example-repo"]
-    }
-  ]
-}
-```
 | `gateway.networkPolicy.enabled` | `true` | Render the gateway NetworkPolicy; `helm.production=true` requires it. |
 | `gateway.networkPolicy.controlPlane.namespaceSelector` / `podSelector` | `{}` | **Required (one of).** The only peers admitted to port 8443. The health port 8081 is open to any peer for kubelet probes. |
+| `gateway.networkPolicy.connect.namespaceSelector` / `podSelector` | `{}` | **Required (one of) with `gateway.connect`.** The only peers admitted to port 8446. |
 | `gateway.networkPolicy.database.to` / `port` | `[]` / `5432` | **Required.** Database egress peers and port. |
 | `gateway.networkPolicy.dns.to` | kube-system `k8s-app: kube-dns` | DNS egress peers (UDP and TCP 53). |
 | `gateway.networkPolicy.extraEgress` | `[]` | Extra egress rules, e.g. a JWKS endpoint on a port other than 443. |

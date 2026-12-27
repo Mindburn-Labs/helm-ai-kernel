@@ -6,18 +6,11 @@ package custody
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 )
-
-// TokenSource is the gateway's connection custody for one family of effects:
-// admission.Credentials, which this package cannot import.
-type TokenSource interface {
-	Token(ctx context.Context, tenantID string, effect adapters.Effect) (string, error)
-}
 
 // SandboxKeys is the connection custody of the sandbox effects (target
 // architecture §9.6, R8): the key of the sandbox provider a sandbox effect
@@ -57,25 +50,4 @@ func (s *SandboxKeys) Token(ctx context.Context, _ string, effect adapters.Effec
 		return "", fmt.Errorf("%w: %q is not configured", ErrNoProviderKey, provider)
 	}
 	return s.keys.Key(ctx, provider)
-}
-
-// Route sends a sandbox effect's credential request to the sandbox custody
-// and every other effect's to Rest (the GitHub App).
-type Route struct {
-	Sandbox TokenSource
-	Rest    TokenSource
-}
-
-// Token implements admission.Credentials.
-func (r Route) Token(ctx context.Context, tenantID string, effect adapters.Effect) (string, error) {
-	if effectargs.IsSandboxEffect(effect.EffectType) {
-		if r.Sandbox == nil {
-			return "", errors.New("the gateway has no sandbox credentials configured")
-		}
-		return r.Sandbox.Token(ctx, tenantID, effect)
-	}
-	if r.Rest == nil {
-		return "", errors.New("the gateway has no provider credentials configured")
-	}
-	return r.Rest.Token(ctx, tenantID, effect)
 }

@@ -3,6 +3,9 @@ package modelgw
 import (
 	"strings"
 	"testing"
+
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 )
 
 func TestBodyUsagePerAPI(t *testing.T) {
@@ -29,12 +32,24 @@ func TestBodyUsagePerAPI(t *testing.T) {
 		"openai responses": {"openai-responses",
 			`{"id":"resp_1","usage":{"input_tokens":50,"output_tokens":30,"total_tokens":80,"input_tokens_details":{"cached_tokens":10},"output_tokens_details":{"reasoning_tokens":12}}}`,
 			&Usage{InputTokens: 40, CacheReadTokens: 10, OutputTokens: 30}},
-		"no usage":       {"openai-chat", `{"choices":[]}`, nil},
-		"null usage":     {"openai-chat", `{"usage":null}`, nil},
-		"an empty usage": {"anthropic-messages", `{"usage":{}}`, nil},
-		"not json":       {"openai-chat", `nope`, nil},
+		"openai cache writes by lifetime": {"openai-responses",
+			`{"usage":{"input_tokens":100,"output_tokens":30,"input_tokens_details":{"cached_tokens":10,"cache_write_tokens":80,"cache_write_tokens_details":{"ttl_30m_tokens":60,"ttl_12h_tokens":20}}}}`,
+			&Usage{InputTokens: 10, CacheReadTokens: 10, CacheWrite5mTokens: 60, CacheWrite1hTokens: 20, OutputTokens: 30}},
+		"openai chat cache writes": {"openai-chat",
+			`{"usage":{"prompt_tokens":100,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":0,"cache_write_tokens":90}}}`,
+			&Usage{InputTokens: 10, CacheWrite5mTokens: 90, OutputTokens: 20}},
+		"anthropic without the input count":  {"anthropic-messages", `{"usage":{"output_tokens":5}}`, nil},
+		"anthropic without the output count": {"anthropic-messages", `{"usage":{"input_tokens":25}}`, nil},
+		"chat without the prompt's count":    {"openai-chat", `{"usage":{"completion_tokens":5}}`, nil},
+		"chat without the completion's":      {"openai-chat", `{"usage":{"prompt_tokens":100}}`, nil},
+		"responses without the input count":  {"openai-responses", `{"usage":{"output_tokens":5}}`, nil},
+		"responses without the output count": {"openai-responses", `{"usage":{"input_tokens":50}}`, nil},
+		"no usage":                           {"openai-chat", `{"choices":[]}`, nil},
+		"null usage":                         {"openai-chat", `{"usage":null}`, nil},
+		"an empty usage":                     {"anthropic-messages", `{"usage":{}}`, nil},
+		"not json":                           {"openai-chat", `nope`, nil},
 	} {
-		got := parseBodyUsage(test.api, []byte(test.body))
+		_, got := parseBody(test.api, []byte(test.body))
 		switch {
 		case test.want == nil && got != nil:
 			t.Errorf("%s: usage = %+v, want none", name, got.Usage)
@@ -42,6 +57,64 @@ func TestBodyUsagePerAPI(t *testing.T) {
 			t.Errorf("%s: usage = %+v, want %+v", name, got, *test.want)
 		case test.want != nil && !strings.HasPrefix(string(got.Raw), "{"):
 			t.Errorf("%s: the usage is kept as reported: %q", name, got.Raw)
+		}
+	}
+}
+
+// A written token costs more than an input token, so a report whose written
+// counts do not add up has no price, and the call keeps its hold.
+func TestAWrittenCountThatDoesNotFitHasNoPrice(t *testing.T) {
+	gpt := mustRoute(t, routeGPT)
+	for name, details := range map[string]string{
+		"more written than sent":         `"cache_write_tokens":7000`,
+		"more cached and written":        `"cached_tokens":4,"cache_write_tokens":7`,
+		"a negative count":               `"cache_write_tokens":-1`,
+		"more for 12 hours than written": `"cache_write_tokens":5,"cache_write_tokens_details":{"ttl_12h_tokens":6}`,
+		"a negative count for 12 hours":  `"cache_write_tokens":5,"cache_write_tokens_details":{"ttl_12h_tokens":-1}`,
+		"for 12 hours, and none written": `"cache_write_tokens_details":{"ttl_12h_tokens":5}`,
+	} {
+		_, got := parseBody(effectargs.APIOpenAIChat, []byte(`{"usage":{"prompt_tokens":10,"completion_tokens":2,"prompt_tokens_details":{`+details+`}}}`))
+		if got == nil {
+			t.Errorf("%s: no usage", name)
+			continue
+		}
+		if cost, err := gpt.Cost(got.Usage); err == nil {
+			t.Errorf("%s: %+v costs %d, want no price", name, got.Usage, cost)
+		}
+	}
+}
+
+// A route can serve a model it does not name: an alias moves, or a provider
+// substitutes. The ledger keeps the name in the answer, and only the envelope's,
+// never one from generated text.
+func TestTheModelIsTheOneTheAnswerNames(t *testing.T) {
+	const responses, chat, messages = effectargs.APIOpenAIResponses, effectargs.APIOpenAIChat, effectargs.APIAnthropicMessages
+	long := strings.Repeat("m", admission.MaxModelNameBytes+1)
+	for name, tc := range map[string]struct {
+		api, body, stream, want string
+	}{
+		"responses": {responses, `{"model":"big-2","output":[{"model":"fake"}],"usage":{"input_tokens":3,"output_tokens":1}}`,
+			`data: {"type":"response.output_text.delta","delta":"{\"model\":\"fake\"}"}` + "\n\n" +
+				`data: {"type":"response.completed","response":{"model":"big-2","usage":{"input_tokens":3,"output_tokens":1}}}` + "\n\n", "big-2"},
+		"chat": {chat, `{"model":"maker/big-2","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}`,
+			`data: {"model":"","choices":[]}` + "\n\n" + `data: {"model":"maker/big-2","choices":[{"delta":{"content":"\"model\":\"fake\""}}]}` + "\n\n" +
+				`data: {"model":"later","choices":[],"usage":{"prompt_tokens":3,"completion_tokens":1}}` + "\n\ndata: [DONE]\n\n", "maker/big-2"},
+		"messages": {messages, `{"model":"big-2","content":[],"usage":{"input_tokens":3,"output_tokens":1}}`,
+			`data: {"type":"message_start","message":{"model":"big-2","usage":{"input_tokens":3}}}` + "\n\n" +
+				`data: {"type":"message_delta","usage":{"output_tokens":1}}` + "\n\n" + `data: {"type":"message_stop"}` + "\n\n", "big-2"},
+		"not a name": {chat, `{"model":7,"usage":{"prompt_tokens":3,"completion_tokens":1}}`,
+			`data: {"model":7,"usage":{"prompt_tokens":3,"completion_tokens":1}}` + "\n\n", ""},
+		"too long": {messages, `{"model":"` + long + `","usage":{"input_tokens":3,"output_tokens":1}}`,
+			`data: {"type":"message_start","message":{"model":"` + long + `","usage":{"input_tokens":3}}}` + "\n\n" +
+				`data: {"type":"message_delta","usage":{"output_tokens":1}}` + "\n\n", ""},
+	} {
+		model, usage := parseBody(tc.api, []byte(tc.body))
+		if model != tc.want || usage == nil || usage.Usage != (Usage{InputTokens: 3, OutputTokens: 1}) {
+			t.Errorf("%s: body: model %q, usage %+v", name, model, usage)
+		}
+		tr := track(t, tc.api, tc.stream)
+		if u := tr.usage(); tr.model != tc.want || u == nil || u.Usage != (Usage{InputTokens: 3, OutputTokens: 1}) {
+			t.Errorf("%s: stream: model %q, usage %+v", name, tr.model, u)
 		}
 	}
 }
@@ -75,6 +148,11 @@ func TestStreamTrackerAnthropic(t *testing.T) {
 	cut := track(t, "anthropic-messages", stream[:strings.Index(stream, "event: message_stop")])
 	if cut.done || cut.usage() == nil || cut.usage().OutputTokens != 15 {
 		t.Fatalf("a cut stream: done %v usage %+v", cut.done, cut.usage())
+	}
+	// Cut before message_delta: the one token that message_start names is no
+	// count of the output, so the call has no price.
+	if early := track(t, "anthropic-messages", stream[:strings.Index(stream, "event: message_delta")]).usage(); early != nil {
+		t.Fatalf("a stream cut before its output was counted: %+v", early)
 	}
 	// An error event in the stream.
 	failed := track(t, "anthropic-messages", "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\"}}\n\n")

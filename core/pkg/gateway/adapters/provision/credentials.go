@@ -41,6 +41,30 @@ func EnrollGenesisCredential(ctx context.Context, tx *sql.Tx, tenantID, principa
 	return err
 }
 
+// lockEnrolment puts the plans of a tenant that enrol a passkey one after another.
+// It comes before the organization's own lock.
+func lockEnrolment(ctx context.Context, tx *sql.Tx, tenantID string) error {
+	_, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "authority_enrolment:"+tenantID)
+	return err
+}
+
+// mayEnrol refuses a plan that enrols a passkey and was approved without one,
+// once a person of the tenant has one from elsewhere. The claim asked the same, and another plan
+// can have enrolled the first one since; behind lockEnrolment the answer stays.
+func mayEnrol(ctx context.Context, tx *sql.Tx, tenantID, attemptID string) error {
+	var refused bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_principal_credentials
+			WHERE tenant_id = $1 AND enrolled_attempt_id IS DISTINCT FROM $2::uuid)
+		AND NOT EXISTS (SELECT 1 FROM authority_approvals WHERE tenant_id = $1 AND attempt_id = $2::uuid AND owner_credential_id IS NOT NULL)`,
+		tenantID, attemptID).Scan(&refused); err != nil {
+		return err
+	}
+	if refused {
+		return adapters.Refuse(contracts.ReasonOwnerAssertionRequired, "a person of the tenant has a passkey, and this plan was approved without one")
+	}
+	return nil
+}
+
 // enrollPlanCredential records a passkey an approved provision plan enrolls for
 // a human. The same passkey of the same human again changes nothing; a
 // credential id the tenant already has for another principal or key is an

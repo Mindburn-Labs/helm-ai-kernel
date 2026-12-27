@@ -2,86 +2,121 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
+	shellwords "mvdan.cc/sh/v3/shell"
 )
 
 // clientHookShells are the ways the clients run a hook command on macOS and
-// Linux: DeepSeek with `bash -c`, Codex with the user's shell, as a login shell
-// when it did not detect one.
+// Linux: DeepSeek with `bash -c`, Codex and Claude Code with a shell, which for
+// Codex is the user's, as a login shell when it did not detect one. Hermes
+// splits the words itself, which nil stands for.
 var clientHookShells = map[string][][]string{
-	"deepseek": {{"bash", "-c"}},
-	"codex":    {{"sh", "-c"}, {"bash", "-c"}, {"bash", "-lc"}, {"zsh", "-c"}, {"zsh", "-lc"}, {"dash", "-c"}, {"tcsh", "-c"}},
+	"claude-code": {{"sh", "-c"}, {"bash", "-c"}, {"zsh", "-c"}},
+	"codex":       {{"sh", "-c"}, {"bash", "-c"}, {"bash", "-lc"}, {"zsh", "-c"}, {"zsh", "-lc"}, {"dash", "-c"}, {"tcsh", "-c"}, {"fish", "-c"}},
+	"deepseek":    {{"bash", "-c"}},
+	"hermes":      {nil},
 }
 
-// Codex and DeepSeek block on exit code 2 and run the action on any other
-// failure. The command setup writes blocks when the program is missing,
-// crashes or is killed, and passes an answer of the program on.
-func TestInstalledHookCommandBlocksWhenTheProgramFails(t *testing.T) {
+// The command setup writes lets the action through only when the program says
+// so. Exit code 0 is no yes: an empty file, a program that ends quietly and one
+// that prints something else all give it. Nothing the program prints on stdout
+// reaches the client, which could read an "allow" or an "ask" in it.
+func TestInstalledHookCommandAllowsOnlyOnAnExplicitYes(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs POSIX shells")
 	}
-	const reason = "HELM blocked this action: denied by policy"
+	const (
+		reason    = "HELM blocked this action: denied by policy"
+		refused   = "The HELM hook did not allow this action.\n"
+		noAnswer  = "The HELM hook gave no valid answer, so this action is blocked.\n"
+		allowJSON = `{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow"}}`
+	)
+	// A working program: it answers only when it is asked the way setup asks.
+	const ask = `for last; do :; done; [ "$last" = --explicit-allow ] || exit 1; [ "$1 $2" = "hook pre-tool" ] || exit 1; [ "$(cat)" = payload ] || exit 1; `
+	script := func(body string) string { return "#!/bin/sh\n" + body + "\n" }
 	for name, tc := range map[string]struct {
-		script       string // empty: no such program
-		mode         os.FileMode
-		code         int
-		stdout, errs string // what the program answered
+		content string
+		missing bool
+		mode    os.FileMode
+		stderr  string // empty: the call is allowed
+		first   string // what must stand before it
 	}{
-		"allowed":        {script: "exit 0", mode: 0o700},
-		"denied, exit 0": {script: "echo '{\"deny\":true}'", mode: 0o700, stdout: "{\"deny\":true}\n"},
-		"denied, exit 2": {script: "echo '" + reason + "' >&2; exit 2", mode: 0o700, code: 2, errs: reason + "\n"},
-		"missing":        {code: 2},
-		"not executable": {script: "exit 0", mode: 0o600, code: 2},
-		"fails":          {script: "exit 1", mode: 0o700, code: 2},
-		"crashed":        {script: "kill -SEGV $$", mode: 0o700, code: 2},
-		"killed":         {script: "kill -KILL $$", mode: 0o700, code: 2},
+		"allows":                 {content: script(ask + "exit 90")},
+		"allows with output":     {content: script(ask + "echo '" + strings.Replace(allowJSON, "allow", "ask", 1) + "'; exit 90")},
+		"refuses":                {content: script(ask + "echo '" + reason + "' >&2; exit 2"), stderr: refused, first: reason + "\n"},
+		"refuses without reason": {content: script("exit 2"), stderr: refused},
+		"refuses, prints allow":  {content: script("echo '" + allowJSON + "'; exit 2"), stderr: refused},
+		"silent":                 {content: script("cat >/dev/null"), stderr: noAnswer},
+		"empty file":             {stderr: noAnswer},
+		"nonsense":               {content: script("echo hello there"), stderr: noAnswer},
+		"plain text file":        {content: "hello there\n", stderr: noAnswer},
+		"half JSON":              {content: script(`echo '{"hookSpecificOutput":{"permissionDecision":"de'`), stderr: noAnswer},
+		"JSON of another shape":  {content: script(`echo '{"status":"ok"}'`), stderr: noAnswer},
+		"unknown decision":       {content: script(`echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"perhaps"}}'`), stderr: noAnswer},
+		"JSON allow, exit 0":     {content: script("echo '" + allowJSON + "'"), stderr: noAnswer},
+		"older program":          {content: script("echo 'flag provided but not defined: -explicit-allow' >&2; exit 2"), stderr: refused},
+		"missing":                {missing: true, stderr: noAnswer},
+		"not executable":         {content: script("exit 90"), mode: 0o600, stderr: noAnswer},
+		"fails":                  {content: script("exit 1"), stderr: noAnswer},
+		"crashed":                {content: script("kill -SEGV $$"), stderr: noAnswer},
+		"killed":                 {content: script("kill -KILL $$"), stderr: noAnswer},
 	} {
 		for target, shells := range clientHookShells {
 			for _, shell := range shells {
 				t.Run(name+"/"+target+"/"+strings.Join(shell, " "), func(t *testing.T) {
-					program, err := exec.LookPath(shell[0])
-					if err != nil {
-						t.Skipf("no %s here", shell[0])
-					}
 					dir := t.TempDir()
-					bin := filepath.Join(dir, "it's here", "helm-ai-kernel")
+					bin := filepath.Join(dir, `it's "here" $HOME`, "helm-ai-kernel")
 					if err := os.Mkdir(filepath.Dir(bin), 0o700); err != nil {
 						t.Fatal(err)
 					}
-					if tc.script != "" {
-						if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+tc.script+"\n"), tc.mode); err != nil {
+					if !tc.missing {
+						if err := os.WriteFile(bin, []byte(tc.content), cmp.Or(tc.mode, 0o700)); err != nil {
 							t.Fatal(err)
 						}
 					}
-					var stdout, stderr bytes.Buffer
-					cmd := exec.CommandContext(t.Context(), program, shell[1], setupHookCommand(setupOptions{Target: target, DataDir: dir}, bin))
-					cmd.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH")}
-					cmd.Stdout, cmd.Stderr = &stdout, &stderr
-					_ = cmd.Run()
-					if got := cmd.ProcessState.ExitCode(); got != tc.code {
-						t.Fatalf("exit %d, want %d; stderr: %s", got, tc.code, stderr.String())
+					command := setupHookCommand(setupOptions{Target: target, DataDir: dir}, bin)
+					args := append(slices.Clone(shell), command)
+					if shell == nil {
+						var err error
+						if args, err = shellwords.Fields(command, nil); err != nil {
+							t.Fatal(err)
+						}
 					}
-					if stdout.String() != tc.stdout {
-						t.Errorf("stdout = %q, want %q", stdout.String(), tc.stdout)
+					program, err := exec.LookPath(args[0])
+					if err != nil {
+						t.Skipf("no %s here", args[0])
+					}
+					var stdout, stderr bytes.Buffer
+					cmd := exec.CommandContext(t.Context(), program, args[1:]...)
+					cmd.Env = []string{"HOME=" + dir, "PATH=" + os.Getenv("PATH")}
+					cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader("payload"), &stdout, &stderr
+					_ = cmd.Run()
+					want := 2
+					if tc.stderr == "" {
+						want = 0
+					}
+					if got := cmd.ProcessState.ExitCode(); got != want {
+						t.Fatalf("exit %d, want %d; stderr: %s", got, want, stderr.String())
+					}
+					if stdout.Len() != 0 {
+						t.Errorf("the client reads %q", stdout.String())
 					}
 					// Codex blocks on exit 2 only with a reason on stderr. The
 					// program's own reason stands first.
-					const last = "The HELM hook did not allow this action.\n"
-					if tc.code == 0 && stderr.Len() != 0 || tc.code == 2 && !strings.HasSuffix(stderr.String(), last) {
+					if want == 0 && stderr.Len() != 0 || !strings.HasSuffix(stderr.String(), tc.stderr) || !strings.HasPrefix(stderr.String(), tc.first) {
 						t.Errorf("stderr = %q", stderr.String())
-					}
-					if tc.errs != "" && stderr.String() != tc.errs+last {
-						t.Errorf("stderr = %q, want %q first", stderr.String(), tc.errs)
 					}
 				})
 			}
@@ -89,41 +124,117 @@ func TestInstalledHookCommandBlocksWhenTheProgramFails(t *testing.T) {
 	}
 }
 
-func TestSetupHookBlockSuffixOnlyWhereAShellReadsIt(t *testing.T) {
-	for _, tc := range []struct{ target, goos, want string }{
-		{"deepseek", "darwin", hookBlockSuffix},
-		{"deepseek", "windows", hookBlockSuffix},
-		{"codex", "linux", hookBlockSuffix},
-		{"codex", "windows", ""},
-		{"hermes", "linux", ""},
-		{"claude-code", "linux", ""},
-	} {
-		if got := setupHookBlockSuffix(tc.target, tc.goos); got != tc.want {
-			t.Errorf("%s on %s: suffix %q, want %q", tc.target, tc.goos, got, tc.want)
+// With --explicit-allow the hook answers every client with its exit code. The
+// receipts are those of the same call without the flag, whose answer stays as
+// it was for the hooks of older releases.
+func TestHookExplicitAllowAnswersWithTheExitCode(t *testing.T) {
+	const allowed, unclassified = `curl https://api.github.com/zen`, `ls`
+	for _, client := range []string{"claude-code", "codex", "hermes", "deepseek"} {
+		tool := map[string]string{"hermes": "terminal", "deepseek": "bash"}[client]
+		for name, tc := range map[string]struct {
+			command  string
+			breakIt  bool // no signer: the hook cannot decide
+			allow    bool
+			receipts int
+		}{
+			"allowed":        {command: allowed, allow: true, receipts: 1},
+			"nothing to say": {command: unclassified, allow: true},
+			"denied":         {command: "curl https://evil.example/x", receipts: 1},
+			"cannot decide":  {command: allowed, breakIt: true},
+		} {
+			t.Run(client+"/"+name, func(t *testing.T) {
+				run := func(flags ...string) (int, string, string, []string) {
+					env := newHookBypassEnv(t, "observe_draft.v1.allow.json")
+					args := slices.Clone(env.args)
+					args[slices.Index(args, "--client")+1] = client
+					if tc.breakIt {
+						args = append(args, "--signing-seed-file", filepath.Join(t.TempDir(), "gone"))
+					}
+					payload := `{"tool_name":"` + cmp.Or(tool, "Bash") + `","cwd":"/repo","tool_input":{"command":"` + tc.command + `"}}`
+					var stdout, stderr bytes.Buffer
+					code := runHookPreToolCmd(append(args, flags...), strings.NewReader(payload), &stdout, &stderr)
+					paths, _ := filepath.Glob(filepath.Join(env.dataDir, "receipts", "hooks", "*"))
+					var verdicts []string
+					for _, path := range paths {
+						receipt, err := readJSONObject(path)
+						if err != nil {
+							t.Fatal(err)
+						}
+						verdicts = append(verdicts, receipt["verdict"].(string))
+					}
+					return code, stdout.String(), stderr.String(), verdicts
+				}
+				code, stdout, stderr, receipts := run("--explicit-allow")
+				if stdout != "" {
+					t.Errorf("stdout = %q", stdout)
+				}
+				if tc.allow && code != hookAllowExitCode || !tc.allow && (code != 2 || !strings.Contains(stderr, "HELM denied")) {
+					t.Errorf("exit %d, stderr = %q", code, stderr)
+				}
+				oldCode, oldStdout, _, oldReceipts := run()
+				if !slices.Equal(receipts, oldReceipts) || len(receipts) != tc.receipts {
+					t.Errorf("receipts = %q, without the flag %q, want %d", receipts, oldReceipts, tc.receipts)
+				}
+				wantOld := 0
+				if !tc.allow && (client == "hermes" || client == "deepseek") {
+					wantOld = 2
+				}
+				if oldCode != wantOld || (oldStdout == "") != tc.allow {
+					t.Errorf("without the flag: exit %d, stdout = %q", oldCode, oldStdout)
+				}
+			})
 		}
 	}
 }
 
-// Setup reads the one operator it writes, at the end of its own command.
-func TestStaticSetupHookWordsAcceptsOnlyTheBlockSuffix(t *testing.T) {
+func TestSetupHookChecksTheAnswerWhereThereIsAShell(t *testing.T) {
+	for _, tc := range []struct {
+		target, goos string
+		want         bool
+	}{
+		{"deepseek", "darwin", true},
+		{"deepseek", "windows", true},
+		{"codex", "linux", true},
+		{"codex", "windows", false},
+		{"hermes", "linux", true},
+		{"hermes", "windows", false},
+		{"claude-code", "darwin", true},
+		{"claude-code", "windows", false},
+	} {
+		if got := setupHookChecksAnswer(tc.target, tc.goos); got != tc.want {
+			t.Errorf("%s on %s: %v, want %v", tc.target, tc.goos, got, tc.want)
+		}
+	}
+}
+
+// Setup reads the three forms of its own command as one hook, and nothing else.
+func TestSetupReadsEachFormOfItsHookCommand(t *testing.T) {
 	const base = "'/opt/helm-ai-kernel' hook pre-tool --client codex --data-dir '/d'"
 	plain, err := staticSetupHookWords(base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	words, err := staticSetupHookWords(base + hookBlockSuffix)
-	if err != nil || strings.Join(words, "\n") != strings.Join(plain, "\n") {
-		t.Fatalf("words = %q, %v, want %q", words, err, plain)
+	for _, command := range []string{base + hookBlockSuffix, hookAnswerCheck + base} {
+		words, err := staticSetupHookWords(command)
+		if err != nil || !slices.Equal(words, plain) {
+			t.Fatalf("words = %q, %v, want %q", words, err, plain)
+		}
+		if hookCommandKey(command) != hookCommandKey(base) {
+			t.Errorf("another identity: %q", command)
+		}
+		if hookCommandConfigKey(command) == hookCommandConfigKey(base) {
+			t.Errorf("status cannot tell this form from the bare one: %q", command)
+		}
 	}
-	if hookCommandKey(base+hookBlockSuffix) != hookCommandKey(base) {
-		t.Error("the suffix changes the identity of the hook")
+	for _, command := range []string{
+		base + " --policy-profile $(id)" + hookBlockSuffix,
+		hookAnswerCheck + base + " --policy-profile $(id)",
+	} {
+		if words, err := staticSetupHookWords(command); err == nil {
+			t.Errorf("accepted a computed argument as %q", words)
+		}
 	}
-	if hookCommandConfigKey(base+hookBlockSuffix) == hookCommandConfigKey(base) {
-		t.Error("status cannot tell the old form from the new one")
-	}
-	if words, err := staticSetupHookWords(base + " --policy-profile $(id)" + hookBlockSuffix); err == nil {
-		t.Errorf("accepted a computed argument as %q", words)
-	}
+	const wrapper = "/usr/local/bin/my-wrapper hook pre-tool --client codex --data-dir '/d'"
 	for _, command := range []string{
 		base + " || exit 0",
 		base + " || exit 2",
@@ -133,8 +244,12 @@ func TestStaticSetupHookWordsAcceptsOnlyTheBlockSuffix(t *testing.T) {
 		base + " && exit 2",
 		base + "; true" + hookBlockSuffix,
 		base + " | tee /tmp/x" + hookBlockSuffix,
-		"/usr/local/bin/my-wrapper hook pre-tool --client codex --data-dir '/d'" + hookBlockSuffix,
+		wrapper + hookBlockSuffix,
 		strings.Replace(base, "codex", "claude-code", 1) + hookBlockSuffix,
+		hookAnswerCheck + base + " || true",
+		hookAnswerCheck + base + "; true",
+		hookAnswerCheck + base + hookBlockSuffix,
+		"true; " + hookAnswerCheck + base,
 	} {
 		if words, err := staticSetupHookWords(command); err == nil {
 			t.Errorf("accepted %q as %q", command, words)
@@ -143,26 +258,77 @@ func TestStaticSetupHookWordsAcceptsOnlyTheBlockSuffix(t *testing.T) {
 			t.Errorf("%q has the identity of the HELM hook", command)
 		}
 	}
+	// These are plain commands, but not HELM's.
+	for _, command := range []string{
+		hookAnswerCheck + wrapper,
+		hookAnswerCheck + hookAnswerCheck + base,
+		strings.Replace(hookAnswerCheck, "exit 2'", "exit 0'", 1) + base,
+		hookAnswerCheck + "/usr/bin/true",
+	} {
+		if hookCommandKey(command) == hookCommandKey(base) || bareHookCommand(command) != command {
+			t.Errorf("%q has the identity of the HELM hook", command)
+		}
+	}
 }
 
-// An install of an earlier release has the command without the suffix. Status
-// reports it, the printed repair brings it up to date and keeps the policy and
-// the seed, and remove clears either form.
+// oldHookForms are the hook commands that setup of earlier builds wrote for a
+// client, made from the current one.
+func oldHookForms(target, command string) map[string]string {
+	forms := map[string]string{"bare": bareHookCommand(command)}
+	if target == "codex" || target == "deepseek" {
+		forms["suffix"] = bareHookCommand(command) + hookBlockSuffix
+	}
+	return forms
+}
+
+// writeHookCommands makes commands the pre-tool hooks of the client, beside a
+// hook of the user's.
+func (m matcherTestSetup) writeHookCommands(t *testing.T, commands ...string) {
+	t.Helper()
+	commands = append(slices.Clone(commands), "/usr/bin/true")
+	var entries []any
+	for _, command := range commands {
+		if m.opts.Target == "hermes" {
+			entries = append(entries, map[string]any{"matcher": setupHookMatcher("hermes"), "command": command, "fail_closed": true, "timeout": 30})
+			continue
+		}
+		hook := map[string]any{"type": "command", "command": command, "timeout": 30}
+		if m.opts.Target != "deepseek" {
+			hook["onFailure"] = "block"
+		}
+		entries = append(entries, map[string]any{"matcher": setupHookMatcher(m.opts.Target), "hooks": []any{hook}})
+	}
+	if m.opts.Target == "hermes" {
+		if err := writeYAMLObject(m.hookPath, map[string]any{"hooks": map[string]any{hermesHookEvent: entries}}, setupPrivateFileRoot(m.opts)); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if err := writeJSONObject(m.hookPath, map[string]any{"hooks": map[string]any{"PreToolUse": entries}}, setupPrivateFileRoot(m.opts)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Status reports an install with an older form of the command, or with an older
+// one beside the current, which a downgrade leaves. The printed repair leaves
+// one hook of the current form with its policy and seed, and remove clears every
+// form. The user's own hook stays.
 func TestSetupBringsAnOldHookCommandUpToDate(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("Codex keeps the old form on Windows")
+		t.Skip("only DeepSeek changes its form on Windows")
 	}
-	for _, target := range []string{"codex", "deepseek"} {
-		install := func(t *testing.T, old bool) (matcherTestSetup, setupOptions) {
+	for _, target := range []string{"claude-code", "codex", "hermes", "deepseek"} {
+		install := func(t *testing.T, form string) (matcherTestSetup, string) {
 			t.Helper()
 			m := newMatcherTestSetup(t, target)
-			seed, policy := customSeedAndPolicy(t)
-			var opts setupOptions
 			if target == "codex" {
 				markCodexProjectTrusted(t, os.Getenv("HOME"), m.opts.Workspace)
+			}
+			seed, policy := customSeedAndPolicy(t)
+			opts := m.opts
+			if target == "claude-code" || target == "codex" {
 				opts = m.installOld(t, m.summary.BinaryPath, seed, policy)
 			} else {
-				opts = m.opts
 				opts.SigningSeedFile, opts.PolicyProfile = seed, policy
 				if err := populateSetupPolicyProfileDigest(&opts); err != nil {
 					t.Fatal(err)
@@ -171,53 +337,31 @@ func TestSetupBringsAnOldHookCommandUpToDate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if old {
-				root, err := readJSONObject(m.hookPath)
-				if err != nil {
-					t.Fatal(err)
-				}
-				hook := arrayValue(objectValue(root, "hooks"), "PreToolUse")[0].(map[string]any)["hooks"].([]any)[0].(map[string]any)
-				hook["command"] = strings.TrimSuffix(hook["command"].(string), hookBlockSuffix)
-				delete(hook, "onFailure")
-				if target == "deepseek" {
-					hook["fail_closed"] = true
-				}
-				if err := writeJSONObject(m.hookPath, root, setupPrivateFileRoot(m.opts)); err != nil {
-					t.Fatal(err)
-				}
+			command := setupHookCommand(opts, m.summary.BinaryPath)
+			name, beside := strings.CutSuffix(form, " beside current")
+			old := cmp.Or(oldHookForms(target, command)[name], command)
+			if beside {
+				m.writeHookCommands(t, old, command)
+			} else {
+				m.writeHookCommands(t, old)
 			}
-			return m, opts
+			return m, command
 		}
-		t.Run(target+"/repair", func(t *testing.T) {
-			m, opts := install(t, true)
-			code, _, summary := m.status(t, true)
-			if code == 0 || summary["client_state"] != "degraded" || (summary["hook_fails_open"] == true) != (target == "codex") {
-				t.Fatalf("status of the old form = exit %d, %v", code, summary)
+		usersHook := func(t *testing.T, m matcherTestSetup) {
+			t.Helper()
+			if raw, err := os.ReadFile(m.hookPath); err != nil || !strings.Contains(string(raw), "/usr/bin/true") {
+				t.Errorf("the user's own hook is gone (%v):\n%s", err, raw)
 			}
-			_, text, _ := m.status(t, false)
-			if code, out := runPrintedRepair(t, text); code != 0 {
-				t.Fatalf("printed repair = exit %d:\n%s", code, out)
-			}
-			got, want := m.installedCommands(t), setupHookCommand(opts, m.summary.BinaryPath)
-			if len(got) != 1 || got[0] != want || !strings.HasSuffix(want, hookBlockSuffix) {
-				t.Fatalf("hook after the repair:\n got %q\nwant %q", got, want)
-			}
-			raw, err := os.ReadFile(m.hookPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(raw), "fail_closed") || strings.Contains(string(raw), `"onFailure": "block"`) != (target == "codex") {
-				t.Errorf("fields after the repair:\n%s", raw)
-			}
-			if _, out, summary := m.status(t, true); summary["hook_installed"] != true || summary["client_state"] == "degraded" {
-				t.Errorf("status after the repair:\n%s", out)
-			}
-		})
-		for form, old := range map[string]bool{"old": true, "new": false} {
+		}
+		forms := []string{"current"}
+		for form := range oldHookForms(target, "") {
+			forms = append(forms, form, form+" beside current")
+		}
+		for _, form := range forms {
 			t.Run(target+"/remove "+form, func(t *testing.T) {
-				m, _ := install(t, old)
-				if got := m.installedCommands(t); len(got) != 1 {
-					t.Fatalf("hooks before remove: %q", got)
+				m, _ := install(t, form)
+				if got := m.installedCommands(t); len(got) == 0 {
+					t.Fatal("no hook before remove")
 				}
 				if code, out := m.run(t, "remove"); code != 0 {
 					t.Fatalf("remove = exit %d:\n%s", code, out)
@@ -225,6 +369,28 @@ func TestSetupBringsAnOldHookCommandUpToDate(t *testing.T) {
 				if got := m.installedCommands(t); len(got) != 0 {
 					t.Errorf("remove left %q", got)
 				}
+				usersHook(t, m)
+			})
+			if form == "current" {
+				continue
+			}
+			t.Run(target+"/repair "+form, func(t *testing.T) {
+				m, want := install(t, form)
+				code, out, summary := m.status(t, true)
+				if code == 0 || summary["client_state"] != "degraded" || summary["hook_fails_open"] != true {
+					t.Fatalf("status of the old form = exit %d:\n%s", code, out)
+				}
+				_, text, _ := m.status(t, false)
+				if code, out := runPrintedRepair(t, text); code != 0 {
+					t.Fatalf("printed repair = exit %d:\n%s", code, out)
+				}
+				if got := m.installedCommands(t); len(got) != 1 || got[0] != want || !strings.HasPrefix(want, hookAnswerCheck) {
+					t.Fatalf("hooks after the repair:\n got %q\nwant %q", got, want)
+				}
+				if _, out, summary := m.status(t, true); summary["hook_installed"] != true || summary["client_state"] == "degraded" || summary["hook_fails_open"] != nil {
+					t.Errorf("status after the repair:\n%s", out)
+				}
+				usersHook(t, m)
 			})
 		}
 	}
@@ -381,8 +547,8 @@ func TestSetupCodexNamesTheApprovalOfTheHook(t *testing.T) {
 // it. Status reports that, and repair leaves one hook.
 func TestSetupDeepSeekLeavesOneHook(t *testing.T) {
 	for name, hooks := range map[string]func(command string) []string{
-		"new and old":   func(c string) []string { return []string{c, strings.TrimSuffix(c, hookBlockSuffix)} },
-		"old and new":   func(c string) []string { return []string{strings.TrimSuffix(c, hookBlockSuffix), c} },
+		"new and old":   func(c string) []string { return []string{c, bareHookCommand(c)} },
+		"old and new":   func(c string) []string { return []string{bareHookCommand(c), c} },
 		"two identical": func(c string) []string { return []string{c, c} },
 	} {
 		for _, shared := range []bool{false, true} {

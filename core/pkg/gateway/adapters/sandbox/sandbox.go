@@ -243,6 +243,7 @@ func (b Backend) checkSpec(spec *actuators.SandboxSpec) error {
 type op struct {
 	backend  Backend
 	provider actuators.Provider
+	creds    adapters.TokenSource
 	ctx      context.Context
 	name     string // provider name
 	id       string // sandbox id, "" for create
@@ -276,22 +277,18 @@ func (a *Adapter) resolve(ctx context.Context, creds adapters.TokenSource, effec
 	}
 	o := &op{backend: backend, name: provider, id: id}
 	if inv := effect.Invocation; inv != nil {
-		if inv.TenantID == "" || !attemptLabelPattern.MatchString(inv.AttemptID) {
+		// Prepare runs before there is an attempt to label a sandbox with.
+		if inv.TenantID == "" || needScope && !attemptLabelPattern.MatchString(inv.AttemptID) {
 			return nil, adapters.Refuse(contracts.ReasonPreconditionFailed, "the invocation names no tenant or no attempt")
 		}
 		o.tenant, o.attempt, o.hasScope = tenantLabel(inv.TenantID), inv.AttemptID, true
 	} else if needScope {
 		return nil, adapters.Refuse(contracts.ReasonPreconditionFailed, "a sandbox effect runs only under a gateway invocation")
 	}
-	token := ""
-	if backend.NeedsKey {
-		if creds == nil {
-			return nil, adapters.Refuse(contracts.ReasonProviderCredentialRejected, "no credential source")
-		}
-		token, err = creds.Token(ctx)
-		if err != nil || token == "" {
-			return nil, adapters.Refuse(contracts.ReasonProviderCredentialRejected, "the credential source returned no key for %s", provider)
-		}
+	o.creds = creds
+	token, r := o.key(ctx)
+	if r != nil {
+		return nil, r
 	}
 	p, pctx, err := backend.Open(ctx, token)
 	if err != nil || p == nil {
@@ -302,6 +299,23 @@ func (a *Adapter) resolve(ctx context.Context, creds adapters.TokenSource, effec
 	}
 	o.provider, o.ctx = p, pctx
 	return o, nil
+}
+
+// key asks for the provider's credential, "" for a provider that takes none. A
+// dispatch asks again right before its write: the provider keeps the first one,
+// and what counts is that the gateway still gives it (adapters.TokenSource).
+func (o *op) key(ctx context.Context) (string, *adapters.Refusal) {
+	if !o.backend.NeedsKey {
+		return "", nil
+	}
+	if o.creds == nil {
+		return "", adapters.Refuse(contracts.ReasonProviderCredentialRejected, "no credential source")
+	}
+	key, err := o.creds.Token(ctx)
+	if err != nil || key == "" {
+		return "", adapters.NoCredential(err, "the credential source returned no key for "+o.name)
+	}
+	return key, nil
 }
 
 // owned looks the sandbox up and refuses one that is not this tenant's. A

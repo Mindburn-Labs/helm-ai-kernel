@@ -16,10 +16,12 @@ package admission
 // post-quantum claim.
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -27,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/testkit/passkey"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/activitytrail"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/pgscram"
@@ -307,6 +310,9 @@ func chartBootstrapProof(t *testing.T, base, adminKind string, sqlFiles map[stri
 	want["authority_disclosure_restrictions"] = "INSERT,SELECT"
 	want["authority_projection_scopes"] = "INSERT,SELECT"
 	want["authority_projection_bindings"] = "INSERT,SELECT"
+	want["authority_confirmed_passkeys"] = "SELECT"
+	// An ended session never opens again.
+	want["authority_ended_episodes"] = "INSERT,SELECT"
 	want["authority_receipts"] = "INSERT,SELECT"
 	want["authority_receipt_chains"] = "INSERT,SELECT,UPDATE"
 	if _, ok := want["authority_token_replay"]; ok {
@@ -387,6 +393,22 @@ func chartBootstrapProof(t *testing.T, base, adminKind string, sqlFiles map[stri
 	}
 	svc, err := New(runtimeDB, Config{ReceiptSigner: testReceiptSigner})
 	must(t, err)
+	// The owner setting asks for more than the role's own default, which the role
+	// may change: the chart's Deployment sets the path in the connection.
+	pinnedDB, err := sql.Open("postgres", dsnFor(t, base, gatewayDB, runtime, password, map[string]string{"options": "-c search_path=" + schema}))
+	must(t, err)
+	t.Cleanup(func() { _ = pinnedDB.Close() })
+	for _, c := range []struct {
+		db   *sql.DB
+		want error
+	}{{runtimeDB, ErrRuntimeRoleTooWide}, {pinnedDB, nil}} {
+		guarded, err := New(c.db, Config{ReceiptSigner: testReceiptSigner, OwnerAssertionRequired: true})
+		must(t, err)
+		if err := guarded.RequireOwnerPasskeys(ctx); !errors.Is(err, c.want) {
+			t.Fatalf("the owner setting with the chart's role = %v, want %v", err, c.want)
+		}
+	}
+	must(t, DropPasskeyRequirement(ctx, ownerDB))
 	authority, err := authorityrows.New(ownerDB)
 	must(t, err)
 	f := &fixture{t: t, owner: ownerDB, runtime: runtimeDB, svc: svc, rows: authority}
@@ -426,6 +448,50 @@ func chartBootstrapProof(t *testing.T, base, adminKind string, sqlFiles map[stri
 		t.Fatalf("%d distinct-value rows, want 1", distinctRows)
 	}
 
+	// The operator's step for passkeys: the owner role, bound by forced row
+	// security, lists those of every tenant and confirms one. The runtime role
+	// does neither, and is told so instead of being shown none.
+	k := passkey.New(t, passkey.ES256, testRPID)
+	f.enrollPasskey(tenantA, "human-b", k)
+	if _, err := UnconfirmedPasskeys(ctx, runtimeDB); err == nil {
+		t.Fatal("the runtime role listed the passkeys of all tenants")
+	}
+	if _, err := ConfirmPasskey(ctx, runtimeDB, tenantA, k.ID); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("the runtime role confirmed a passkey: %v", err)
+	}
+	listed, err := UnconfirmedPasskeys(ctx, ownerDB)
+	must(t, err)
+	if len(listed) != 1 || listed[0].TenantID != tenantA || listed[0].PrincipalID != "human-b" || !bytes.Equal(listed[0].CredentialID, k.ID) {
+		t.Fatalf("the owner role listed %+v", listed)
+	}
+	whose, err := ConfirmPasskey(ctx, ownerDB, tenantA, k.ID)
+	must(t, err)
+	if whose != "human-b" {
+		t.Fatalf("confirmed the passkey of %q", whose)
+	}
+	if listed, err = UnconfirmedPasskeys(ctx, ownerDB); err != nil || len(listed) != 0 {
+		t.Fatalf("after the confirmation the owner role lists %+v, %v", listed, err)
+	}
+	var unbound int
+	must(t, ownerDB.QueryRow(`SELECT count(*) FROM authority_principal_credentials`).Scan(&unbound))
+	if unbound != 0 {
+		t.Fatalf("the owner role reads %d passkeys with no tenant bound and without asking for the list", unbound)
+	}
+
+	// migrate queues what a gateway of the previous policy admitted, as the owner
+	// role, across tenants.
+	if n, err := EnqueueStalePermits(ctx, ownerDB, queue{}); err != nil || n != 0 {
+		t.Fatalf("%d permits are of another policy, %v; want none", n, err)
+	}
+	_, err = ActivatePolicy(ctx, ownerDB, 1, nil)
+	must(t, err)
+	if n, err := EnqueueStalePermits(ctx, ownerDB, queue{}); err != nil || n != 2 {
+		t.Fatalf("%d permits are of the previous policy, %v; want 2", n, err)
+	}
+	if _, err := EnqueueStalePermits(ctx, runtimeDB, queue{}); err == nil {
+		t.Fatal("the runtime role read the permits of all tenants")
+	}
+
 	// And it cannot do what only the owner may.
 	for _, statement := range []string{
 		`ALTER TABLE authority_effect_attempts NO FORCE ROW LEVEL SECURITY`,
@@ -438,6 +504,8 @@ func chartBootstrapProof(t *testing.T, base, adminKind string, sqlFiles map[stri
 		`UPDATE authority_receipts SET state = state`,
 		`DELETE FROM authority_receipts`,
 		`DELETE FROM authority_receipt_chains`,
+		`INSERT INTO authority_confirmed_passkeys (tenant_id, credential_id) VALUES ('x', '\x01')`,
+		`DELETE FROM authority_confirmed_passkeys`,
 		`TRUNCATE authority_postings`,
 		`CREATE TABLE authority_extra (tenant_id TEXT)`,
 		`CREATE TEMPORARY TABLE scratch (x int)`,

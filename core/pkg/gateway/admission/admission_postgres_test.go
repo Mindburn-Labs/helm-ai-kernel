@@ -155,6 +155,14 @@ func newFixtureAt(t *testing.T, version int, receiptTables bool) *fixture {
 		// (migration 17) in every schema it serves, so the receipt proofs'
 		// exact older schemas have it too; migration 17 is idempotent over
 		// what it creates here.
+		if version < 24 {
+			// This binary writes an attempt's once-digest and certain failure
+			// (migration 24) in every schema it serves.
+			ddl, err := withRowSecurity("", "schema/024_once_keys.sql", nil)
+			must(t, err)
+			_, err = owner.ExecContext(ctx, ddl)
+			must(t, err)
+		}
 		if version >= 2 && version < 17 {
 			ddl, err := withRowSecurity("", "schema/017_owner_credentials.sql", []string{"authority_principal_credentials"})
 			must(t, err)
@@ -223,6 +231,10 @@ func grantRuntime(t *testing.T, owner *sql.DB, schema, role string) {
 	}
 	if slices.Contains(tables, "authority_disclosure_restrictions") {
 		statements = append(statements, `REVOKE UPDATE ON authority_disclosure_sources, authority_disclosure_restrictions FROM `+role)
+	}
+	if slices.Contains(tables, "authority_confirmed_passkeys") {
+		// Only the operator confirms a passkey.
+		statements = append(statements, `REVOKE INSERT, UPDATE ON authority_confirmed_passkeys FROM `+role)
 	}
 	if slices.Contains(tables, "authority_receipts") {
 		// Receipts are append-only for the runtime role.
@@ -662,7 +674,9 @@ func TestPostgresStopsDenyAdmission(t *testing.T) {
 		must(t, err)
 		wantState(t, fmt.Sprintf("stop on %s %s", scope.Kind, scope.Key), f.propose(delegate, note(fmt.Sprintf("stopped-%d", i))),
 			"DENIED", contracts.ReasonEmergencyStopFenced)
-		must(t, f.rows.Lift(ctx, tenantA, stop.ID, authorityrows.WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"}))
+		must(t, f.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+			return tx.Lift(ctx, scope, []uuid.UUID{stop.ID}, authorityrows.WideningApproval{RequesterID: "agent-a", ApproverID: "human-b"})
+		}))
 		wantState(t, "after the lift", f.propose(delegate, note(fmt.Sprintf("lifted-%d", i))), "ADMITTED", "")
 	}
 	// A stop on an unrelated effect type does not deny this one.

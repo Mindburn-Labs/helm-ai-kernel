@@ -11,6 +11,7 @@ import (
 	"sort"
 
 	"github.com/google/uuid"
+	"github.com/lib/pq"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
@@ -65,13 +66,12 @@ type nodeState struct {
 // one (toRefusal), is a definite refusal: nothing was applied. Any other error
 // is a failure of the database.
 //
-// Locks begin with the tenant control row, before the organization advisory
-// lock and applied-plan row. Authority locks then follow ADR-0001 §1 where
-// the algorithm allows it: principals, mandates from the root down, changing
-// effect-type rows and limits.
-// Two plans for one organization are serialized by an advisory lock, and a plan
-// that meets a concurrent admission's locks waits for it, or one of them is
-// chosen as a deadlock victim and fails as a database error, which is retried.
+// The plan has its place in the tenant's queue (its Dispatch). Locks here begin with the tenant control row, before the
+// organization advisory lock and applied-plan row. Authority locks then follow
+// ADR-0001 §1, as admission takes them: principals and mandates (lockChanged),
+// changing effect-type rows, then the calls and counters of the limits that
+// end (succeed). Two plans for one organization are serialized by the advisory
+// lock, and a plan that meets a concurrent admission waits for it.
 func (a *Adapter) apply(ctx context.Context, tx *authorityrows.Tx, in applyInput) error {
 	c := in.compiled
 	plan := c.Plan
@@ -87,6 +87,12 @@ func (a *Adapter) apply(ctx context.Context, tx *authorityrows.Tx, in applyInput
 		return err
 	}
 
+	enrolls := slices.ContainsFunc(plan.Principals, func(p effectargs.PlanPrincipal) bool { return len(p.Credentials) > 0 })
+	if enrolls {
+		if err := lockEnrolment(ctx, sqlTx, tx.TenantID()); err != nil {
+			return err
+		}
+	}
 	if _, err := sqlTx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
 		"authority_provisions:"+tx.TenantID()+":"+plan.OrgRef); err != nil {
 		return err
@@ -106,7 +112,11 @@ func (a *Adapter) apply(ctx context.Context, tx *authorityrows.Tx, in applyInput
 	if r := CheckStage(plan, a.boundCatalog()); r != nil {
 		return r
 	}
-	if err := adapters.NotStopped(ctx, sqlTx, tx.TenantID(), in.attemptID, plan.Schema); err != nil {
+
+	if err := lockChanged(ctx, sqlTx, tx.TenantID(), in, applied); err != nil {
+		return err
+	}
+	if err := adapters.StillAllowed(ctx, sqlTx, tx.TenantID(), in.attemptID, plan.Schema); err != nil {
 		return err
 	}
 
@@ -124,6 +134,11 @@ func (a *Adapter) apply(ctx context.Context, tx *authorityrows.Tx, in applyInput
 			if err := enrollPlanCredential(ctx, sqlTx, tx.TenantID(), p.ID, in.attemptID, c); err != nil {
 				return err
 			}
+		}
+	}
+	if enrolls {
+		if err := mayEnrol(ctx, sqlTx, tx.TenantID(), in.attemptID); err != nil {
+			return err
 		}
 	}
 	for _, id := range plan.Disable {
@@ -177,6 +192,37 @@ func (a *Adapter) apply(ctx context.Context, tx *authorityrows.Tx, in applyInput
 	return writeProvision(ctx, sqlTx, tx.TenantID(), in, applied, final)
 }
 
+// lockChanged locks the rows a plan may change and admission shares, in
+// admission's order: principals by id, then mandates from the root down. The
+// steps after it reach the same rows in the plan's order, and one that waited
+// there could close a circle with a proposal, a claim or another organization's
+// plan. The key of a principal stays free, because a stop needs its issuer's. The
+// requester and the approver are locked with them, for StillAllowed.
+func lockChanged(ctx context.Context, tx *sql.Tx, tenantID string, in applyInput, applied *Applied) error {
+	plan := in.compiled.Plan
+	principals := append([]string{in.requester, in.approver}, plan.Disable...)
+	for _, p := range plan.Principals {
+		principals = append(principals, p.ID)
+	}
+	for _, m := range plan.Mandates {
+		principals = append(principals, m.Holder)
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM authority_principals WHERE tenant_id = $1 AND principal_id = ANY($2)
+		ORDER BY principal_id FOR NO KEY UPDATE`, tenantID, pq.Array(principals)); err != nil {
+		return err
+	}
+	if applied == nil {
+		return nil
+	}
+	ids := make([]string, len(applied.Nodes))
+	for i, n := range applied.Nodes {
+		ids[i] = n.MandateID
+	}
+	_, err := tx.ExecContext(ctx, `SELECT 1 FROM authority_mandates WHERE tenant_id = $1 AND mandate_id = ANY($2::uuid[])
+		ORDER BY depth, mandate_id FOR NO KEY UPDATE`, tenantID, pq.Array(ids))
+	return err
+}
+
 func ensurePrincipal(ctx context.Context, tx *authorityrows.Tx, p effectargs.PlanPrincipal, narrow bool) error {
 	spec := authorityrows.PrincipalSpec{ID: p.ID, Kind: authorityrows.PrincipalKind(p.Kind)}
 	if p.External != nil {
@@ -220,8 +266,7 @@ func (a *Adapter) applyMandates(ctx context.Context, tx *authorityrows.Tx, in ap
 	c := in.compiled
 	narrow := c.Plan.Schema == effectargs.AuthorityNarrow
 	out := make(final, len(c.Nodes))
-	type replacement struct{ from, to uuid.UUID }
-	var replacements []replacement
+	continues := continued{}
 
 	// Parents before children, so that a child's parent has its final id.
 	order := make([]int, len(c.Nodes))
@@ -230,15 +275,15 @@ func (a *Adapter) applyMandates(ctx context.Context, tx *authorityrows.Tx, in ap
 	}
 	sort.SliceStable(order, func(x, y int) bool { return c.Nodes[order[x]].Depth < c.Nodes[order[y]].Depth })
 
+	inPlan := make([]string, len(c.Nodes))
+	for i, n := range c.Nodes {
+		inPlan[i] = n.Name
+	}
 	// Nodes the applied plan had and this one drops: revoked, shallowest first.
 	if applied != nil {
-		inPlan := make(map[string]bool, len(c.Nodes))
-		for _, n := range c.Nodes {
-			inPlan[n.Name] = true
-		}
 		var removed []authorityrows.Mandate
 		for _, old := range applied.Nodes {
-			if inPlan[old.Node] {
+			if slices.Contains(inPlan, old.Node) {
 				continue
 			}
 			id, err := uuid.Parse(old.MandateID)
@@ -264,6 +309,15 @@ func (a *Adapter) applyMandates(ctx context.Context, tx *authorityrows.Tx, in ap
 		}
 	}
 
+	// A new limit goes on from the budget before it: a plan that widens a limit,
+	// or drops it and adds it back, does not open a second one.
+	dropped, err := droppedNodes(ctx, tx.SQL(), tx.TenantID(), c.Plan.OrgRef)
+	if err != nil {
+		return nil, err
+	}
+	former := func(n Node, spec authorityrows.LimitSpec, replaced []authorityrows.Limit) ([]uuid.UUID, error) {
+		return formerLimits(ctx, tx.SQL(), tx.TenantID(), c.Plan.OrgRef, n, spec, heldNodes(c.Nodes, n.Holder), replaced)
+	}
 	for _, i := range order {
 		n := c.Nodes[i]
 		var parent *finalNode
@@ -289,27 +343,47 @@ func (a *Adapter) applyMandates(ctx context.Context, tx *authorityrows.Tx, in ap
 				}
 			}
 			for _, spec := range st.limits {
+				if narrow && spec.Measure == "sum" {
+					counted, err := unitCounted(ctx, tx, st.old.ID, spec.Unit)
+					if err != nil {
+						return nil, err
+					}
+					if !counted {
+						return nil, adapters.Refuse(contracts.ReasonDelegationScopeViolation,
+							"mandate %q has no limit in %s, so only the owner's own approval spends in it: a narrowing plan does not open it", n.Name, spec.Unit)
+					}
+				}
 				spec.MandateID = &st.old.ID
-				if _, err := tx.SetLimit(ctx, spec); err != nil {
+				limit, err := tx.SetLimit(ctx, spec)
+				if err != nil {
+					return nil, err
+				}
+				if slices.ContainsFunc(st.oldLimits, func(old authorityrows.Limit) bool { return old.ID == limit.ID }) {
+					continue // lowered in place: it keeps its counters
+				}
+				if continues[limit.ID], err = former(n, spec, nil); err != nil {
 					return nil, err
 				}
 			}
 			out[n.Name] = finalNode{id: st.old.ID, holder: n.Holder}
 		case create, recreate:
+			// A stop ends by a Lift, never by making a new mandate.
+			// The node's own mandate is the one it has, or had when a plan dropped it.
+			before := dropped[n.Name]
 			if st.old != nil {
-				// A stop ends by a Lift, never by making a new mandate.
-				stopped, err := mandateStopped(ctx, tx.SQL(), tx.TenantID(), st.old.ID)
-				if err != nil {
+				before = st.old.ID.String()
+			}
+			stopped, err := formerStopped(ctx, tx.SQL(), tx.TenantID(), before, n.Holder, n.Terms.EffectTypes)
+			if err != nil {
+				return nil, err
+			}
+			if stopped {
+				return nil, adapters.Refuse(contracts.ReasonEmergencyStopFenced,
+					"a stop covers the mandate that node %q has or had, or one that %s had for these effects: a stop ends by a lift, not by a new mandate", n.Name, n.Holder)
+			}
+			if st.old != nil && st.old.Active {
+				if err := tx.Revoke(ctx, st.old.ID); err != nil {
 					return nil, err
-				}
-				if stopped {
-					return nil, adapters.Refuse(contracts.ReasonEmergencyStopFenced,
-						"mandate %s of node %q is stopped: a stop ends by a lift, not by re-creating the mandate", st.old.ID, n.Name)
-				}
-				if st.old.Active {
-					if err := tx.Revoke(ctx, st.old.ID); err != nil {
-						return nil, err
-					}
 				}
 			}
 			m, err := createMandate(ctx, tx, in, n, parent)
@@ -322,28 +396,18 @@ func (a *Adapter) applyMandates(ctx context.Context, tx *authorityrows.Tx, in ap
 				if err != nil {
 					return nil, err
 				}
-				// The budget the limit replaces keeps counting: a widening does
-				// not open a second one.
-				for _, old := range st.oldLimits {
-					if limitKey(old.Spec) == limitKey(spec) {
-						replacements = append(replacements, replacement{from: old.ID, to: limit.ID})
-					}
+				if continues[limit.ID], err = former(n, spec, st.oldLimits); err != nil {
+					return nil, err
 				}
 			}
 			out[n.Name] = finalNode{id: m.ID, holder: n.Holder}
 		}
-		if err := rememberLimits(ctx, tx, in, applied, n.Name, out[n.Name].id); err != nil {
+		if err := rememberLimits(ctx, tx, in, applied, n.Name, out[n.Name].id, continues); err != nil {
 			return nil, err
 		}
 	}
-	// Every old mandate's mutation lock is now held. Settlement locks counters
-	// in (limit_id, bucket_start) order; follow that order across the whole plan,
-	// regardless of its node or limit order, before copying any source bucket.
-	sort.Slice(replacements, func(i, j int) bool { return replacements[i].from.String() < replacements[j].from.String() })
-	for _, pair := range replacements {
-		if err := carryOver(ctx, tx.SQL(), tx.TenantID(), pair.from, pair.to); err != nil {
-			return nil, err
-		}
+	if err := succeed(ctx, tx.SQL(), tx.TenantID(), continues); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -352,7 +416,7 @@ func (a *Adapter) applyMandates(ctx context.Context, tx *authorityrows.Tx, in ap
 // have several limits with the same key, and a later plan may remove and then
 // re-add it. Keeping all memberships preserves the old attempts in both cases
 // without guessing a single predecessor or counting copied counters twice.
-func rememberLimits(ctx context.Context, tx *authorityrows.Tx, in applyInput, applied *Applied, node string, mandate uuid.UUID) error {
+func rememberLimits(ctx context.Context, tx *authorityrows.Tx, in applyInput, applied *Applied, node string, mandate uuid.UUID, continues continued) error {
 	limits, err := tx.MandateLimits(ctx, mandate)
 	if err != nil {
 		return err
@@ -362,10 +426,13 @@ func rememberLimits(ctx context.Context, tx *authorityrows.Tx, in applyInput, ap
 		revision = applied.Revision + 1
 	}
 	for _, limit := range limits {
+		// The time is taken after the plan got its locks, not at the start of its
+		// transaction: until then a call is counted by the old limits alone.
 		if _, err := tx.SQL().ExecContext(ctx, `INSERT INTO authority_provision_limits
-			(tenant_id, limit_id, org_ref, node, mandate_id, first_plan_digest, first_revision, attempt_id)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (tenant_id, limit_id) DO NOTHING`,
-			tx.TenantID(), limit.ID, in.compiled.Plan.OrgRef, node, mandate, in.compiled.Plan.Digest, revision, in.attemptID); err != nil {
+			(tenant_id, limit_id, org_ref, node, mandate_id, first_plan_digest, first_revision, attempt_id, continues, recorded_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9::uuid[], '{}'), clock_timestamp()) ON CONFLICT (tenant_id, limit_id) DO NOTHING`,
+			tx.TenantID(), limit.ID, in.compiled.Plan.OrgRef, node, mandate, in.compiled.Plan.Digest, revision, in.attemptID,
+			pq.Array(continues[limit.ID])); err != nil {
 			return err
 		}
 		// A replay keeps the acquisition metadata. It cannot relabel an
@@ -381,6 +448,26 @@ func rememberLimits(ctx context.Context, tx *authorityrows.Tx, in applyInput, ap
 		}
 	}
 	return nil
+}
+
+// unitCounted reports whether a sum limit counts unit for a mandate: one of its
+// own or of a mandate above it. Admission refuses an assessed amount that none of
+// these counts, so the first limit in a unit permits spending in it. A limit of the
+// tenant permits nothing.
+func unitCounted(ctx context.Context, tx *authorityrows.Tx, mandate uuid.UUID, unit string) (bool, error) {
+	chain, err := mandates.ChainInTx(ctx, tx.SQL(), tx.TenantID(), mandate, false)
+	if err != nil {
+		return false, err
+	}
+	ids := make([]string, len(chain))
+	for i, m := range chain {
+		ids[i] = m.ID.String()
+	}
+	var counted bool
+	err = tx.SQL().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_limits
+		WHERE tenant_id = $1 AND measure = 'sum' AND unit = $2 AND mandate_id = ANY ($3::uuid[]))`,
+		tx.TenantID(), unit, pq.Array(ids)).Scan(&counted)
+	return counted, err
 }
 
 func createMandate(ctx context.Context, tx *authorityrows.Tx, in applyInput, n Node, parent *finalNode) (authorityrows.Mandate, error) {
@@ -499,56 +586,6 @@ func sortedCopy(s []string) []string {
 	return out
 }
 
-// mandateStopped reports an active stop on the mandate itself.
-func mandateStopped(ctx context.Context, tx *sql.Tx, tenantID string, id uuid.UUID) (bool, error) {
-	var stopped bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_stops
-		WHERE tenant_id = $1 AND scope_kind = 'mandate' AND scope_key = $2 AND lifted_at IS NULL
-		  AND (expires_at IS NULL OR expires_at > now()))`, tenantID, id.String()).Scan(&stopped)
-	return stopped, err
-}
-
-// carryOver gives a new limit the amounts the limit it replaces has used, in
-// every window bucket that exists, and the distinct values it has seen. What
-// the old limit holds in reserve is not carried: a reservation is settled by
-// its attempt against the limit it was made on.
-func carryOver(ctx context.Context, tx *sql.Tx, tenantID string, from, to uuid.UUID) error {
-	// A settlement changes an existing counter without locking its mandate.
-	// Lock every source bucket before copying, then use a new READ COMMITTED
-	// statement snapshot so a settlement that committed while we waited is
-	// included. The old mandate's mutation lock, retained by classify, prevents
-	// admission from inserting a bucket or distinct value between this scan
-	// and the copy; row locks alone would not protect that insertion gap.
-	rows, err := tx.QueryContext(ctx, `SELECT bucket_start FROM authority_counters
-		WHERE tenant_id = $1 AND limit_id = $2 ORDER BY limit_id, bucket_start FOR UPDATE`, tenantID, from)
-	if err != nil {
-		return err
-	}
-	for rows.Next() {
-		var bucket any
-		if err := rows.Scan(&bucket); err != nil {
-			_ = rows.Close()
-			return err
-		}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return err
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO authority_counters (tenant_id, limit_id, bucket_start, used, reserved)
-		SELECT tenant_id, $3, bucket_start, used, 0 FROM authority_counters WHERE tenant_id = $1 AND limit_id = $2
-		ON CONFLICT DO NOTHING`, tenantID, from, to); err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO authority_distinct_values (tenant_id, limit_id, bucket_start, value_digest, attempt_id)
-		SELECT tenant_id, $3, bucket_start, value_digest, attempt_id FROM authority_distinct_values
-		WHERE tenant_id = $1 AND limit_id = $2 ON CONFLICT DO NOTHING`, tenantID, from, to)
-	return err
-}
-
 // writeProvision records the applied plan, replacing the applied one only if it
 // is still the plan this one was built on.
 func writeProvision(ctx context.Context, tx *sql.Tx, tenantID string, in applyInput, applied *Applied, fin final) error {
@@ -579,11 +616,21 @@ func writeProvision(ctx context.Context, tx *sql.Tx, tenantID string, in applyIn
 			tenantID, plan.OrgRef, plan.Digest, plan.VersionRef, plan.Stage, nodesJSON, principalsJSON, in.requester, in.attemptID)
 		return provisionWritten(err, 1)
 	}
+	dropped := map[string]string{}
+	for _, old := range applied.Nodes {
+		if _, kept := fin[old.Node]; !kept {
+			dropped[old.Node] = old.MandateID
+		}
+	}
+	droppedJSON, err := json.Marshal(dropped)
+	if err != nil {
+		return err
+	}
 	res, err := tx.ExecContext(ctx, `UPDATE authority_provisions
 		SET plan_digest = $4, version_ref = $5, stage = $6, nodes = $7, principals = $8, requested_by = $9, attempt_id = $10,
-		    revision = revision + 1, applied_at = now()
+		    revision = revision + 1, applied_at = now(), dropped_nodes = dropped_nodes || $11::jsonb
 		WHERE tenant_id = $1 AND org_ref = $2 AND plan_digest = $3`,
-		tenantID, plan.OrgRef, applied.Digest, plan.Digest, plan.VersionRef, plan.Stage, nodesJSON, principalsJSON, in.requester, in.attemptID)
+		tenantID, plan.OrgRef, applied.Digest, plan.Digest, plan.VersionRef, plan.Stage, nodesJSON, principalsJSON, in.requester, in.attemptID, droppedJSON)
 	if err != nil {
 		return err
 	}

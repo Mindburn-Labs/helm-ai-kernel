@@ -5,6 +5,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,7 +91,7 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 			}
 			fmt.Fprintf(stderr, "hook pre-tool: write receipt: %v\n", err)
 			tripped, run := recordHookDoomLoopOutcome(opts, payload, classifications[kept[k]], true, stderr)
-			return emitHookDenyOrFail(stdout, stderr, opts.Client, withDoomLoopSteering(tripped, classifications[kept[k]], run, failClosedSteeringText(
+			return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, classifications[kept[k]], run, failClosedSteeringText(
 				"HELM denied operation: receipt persistence is unavailable",
 				actioninbox.ReasonReceiptPersistence,
 				"HELM cannot persist the signed decision receipt, so the operation fails closed.",
@@ -106,14 +108,25 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 		decision, receipt := classifications[kept[0]], receipts[0]
 		tripped, run := recordHookDoomLoopOutcome(opts, payload, decision, true, stderr)
 		feedback := actioninbox.DenyFeedbackFor(receipt.ReasonCode, receipt.CreatedAt)
-		return emitHookDenyOrFail(stdout, stderr, opts.Client, withDoomLoopSteering(tripped, decision, run,
-			fmt.Sprintf("HELM denied %s: %s (receipt: %s) %s",
-				decision.Reason, receipt.ReasonCode, written[0], actioninbox.RenderSteeringText(feedback))))
+		if decision.OutOfTime {
+			feedback.Explanation = "The time for reading the call ran out. Nothing was found against the call or its files."
+			feedback.Remediation = "Run the same call again. If the time runs out again, wait until the machine is less busy or split the call."
+			feedback.Escalation = "Tell the human operator if it keeps running out of time."
+		}
+		// The owner's command is for whoever reads the refusal. It holds a path
+		// as it is, so no receipt gets it.
+		hint := ""
+		for _, i := range kept {
+			hint = cmp.Or(hint, hookApprovalHint(opts, classifications[i].RefusedScripts))
+		}
+		return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run,
+			fmt.Sprintf("HELM denied %s: %s (receipt: %s)%s %s",
+				decision.Reason, receipt.ReasonCode, written[0], hint, actioninbox.RenderSteeringText(feedback))))
 	}
 	// A fully allowed multi-effect call is successful progress only after
 	// every classification has produced a signed, persisted receipt.
 	recordHookDoomLoopOutcome(opts, payload, hookClassification{}, false, stderr)
-	return 0
+	return opts.allowed()
 }
 
 var errHookRefused = errors.New("the call was refused at the hook's deadline")
@@ -195,7 +208,7 @@ func failHookDecision(opts hookOptions, payload preToolPayload, decision hookCla
 	fmt.Fprintf(stderr, "hook pre-tool: %v\n", err)
 	tripped, run := recordHookDoomLoopOutcome(opts, payload, decision, true, stderr)
 	if errors.Is(err, errHookPolicyProfile) {
-		return emitHookDenyOrFail(stdout, stderr, opts.Client, withDoomLoopSteering(tripped, decision, run, failClosedSteeringText(
+		return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run, failClosedSteeringText(
 			"HELM denied operation: policy profile is unavailable",
 			actioninbox.ReasonPolicyProfileUnavailable,
 			"HELM cannot load or verify the selected workstation policy profile, so the operation fails closed.",
@@ -203,7 +216,7 @@ func failHookDecision(opts hookOptions, payload preToolPayload, decision hookCla
 			"Escalate to the human operator; policy profile repair is an operator action.",
 		)))
 	}
-	return emitHookDenyOrFail(stdout, stderr, opts.Client, withDoomLoopSteering(tripped, decision, run, failClosedSteeringText(
+	return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run, failClosedSteeringText(
 		"HELM denied operation: local receipt signer is unavailable",
 		actioninbox.ReasonSignerUnavailable,
 		"HELM cannot sign a local decision receipt, so the operation fails closed.",
@@ -331,7 +344,7 @@ func (d *hookDecider) decide(payload preToolPayload, classification hookClassifi
 		Action:       action,
 		EffectType:   effectType,
 		EffectMode:   effectMode,
-		Target:       classification.Target,
+		Target:       d.policyTarget(payload, classification),
 		OccurredAt:   hookNow(),
 		Metadata: map[string]string{
 			"client": d.opts.Client,
@@ -368,6 +381,21 @@ func (d *hookDecider) decide(payload preToolPayload, classification hookClassifi
 		TrustMaterial:     classification.TrustMaterial,
 		InputTooLarge:     classification.InputTooLarge,
 	})
+}
+
+// policyTarget is what the profile judges a target by. A profile names the
+// folders an agent may draft in either from the root of the file system or
+// from the working directory, where "." is no folder in particular. An
+// instruction file is named the same way: many are outside the working
+// directory, as the user's own and the agent's memory are.
+func (d *hookDecider) policyTarget(payload preToolPayload, classification hookClassification) string {
+	if !classification.Instructions || slices.ContainsFunc(d.profile.Draft.WorkspaceRoots, filepath.IsAbs) {
+		return classification.Target
+	}
+	if inside, err := filepath.Rel(payload.CWD, classification.Target); err == nil && filepath.IsLocal(inside) {
+		return inside
+	}
+	return strings.TrimLeft(filepath.ToSlash(classification.Target), "/")
 }
 
 // newHookRandomID returns prefix followed by 16 random bytes in hex.

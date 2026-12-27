@@ -12,8 +12,8 @@ import (
 // The jobs the gateway enqueues (TA §6.1-6.3): River jobs in the same
 // Postgres, enqueued in the transaction that makes them due.
 const (
-	// JobExpireEscalation writes EXPIRED for an escalation past its window.
-	JobExpireEscalation = "expire_escalation"
+	// JobExpire ends an attempt whose approval window or unused permit lapsed.
+	JobExpire = "expire"
 	// JobReconcile drives a dispatched attempt to an outcome by read-back.
 	JobReconcile = "reconcile"
 )
@@ -41,26 +41,46 @@ func (s *Service) enqueue(ctx context.Context, tx *sql.Tx, job Job) error {
 	return s.cfg.Jobs.EnqueueTx(ctx, tx, job)
 }
 
-// ExpireEscalation writes EXPIRED (APPROVAL_TIMEOUT) for an ESCALATED
-// attempt whose approval window has passed. It locks the attempt FOR UPDATE,
-// as Approve does, so an approval and the expiry make exactly one transition:
-// whichever locks second finds the attempt no longer ESCALATED and changes
-// nothing. It returns a non-zero time when the window has not passed yet by
-// the database clock, for the job to run again then.
-func (s *Service) ExpireEscalation(ctx context.Context, tenantID, workspaceID, attemptID string) (notBefore time.Time, err error) {
+// Expire writes EXPIRED (APPROVAL_TIMEOUT) for an ESCALATED attempt whose
+// approval window has passed, and cancels an ADMITTED one (PERMIT_EXPIRED)
+// whose permit nobody used in time, which frees its reservation and its
+// once-key. A permit of another policy than the active one, as from before an
+// upgrade, is never used, so its attempt ends at once (AUTHORITY_CHANGED). It locks the attempt FOR UPDATE, as Approve and the claim do, so
+// each pair makes exactly one transition: whichever locks second finds another
+// state and changes nothing. It returns a non-zero time when the attempt has
+// not lapsed yet by the database clock, for the job to run again then.
+func (s *Service) Expire(ctx context.Context, tenantID, workspaceID, attemptID string) (notBefore time.Time, err error) {
 	err = s.inTenant(ctx, tenantID, func(tx *sql.Tx) error {
 		a, err := lockAttempt(ctx, tx, Caller{TenantID: tenantID, WorkspaceID: workspaceID}, attemptID)
 		if err != nil {
 			return err
 		}
-		if a.state != "ESCALATED" {
-			return nil
+		switch a.state {
+		case "ESCALATED":
+			if a.now.Before(a.approvalExpiresAt) {
+				notBefore = a.approvalExpiresAt
+				return nil
+			}
+			return transition(ctx, tx, tenantID, attemptID, "ESCALATED", "EXPIRED", contracts.ReasonApprovalTimeout)
+		case "ADMITTED":
+			var expires time.Time
+			var binding sql.NullString
+			if err := tx.QueryRowContext(ctx, `SELECT expires_at, policy_binding FROM authority_permits
+				WHERE tenant_id = $1 AND attempt_id = $2 AND consumed_at IS NULL AND voided_at IS NULL`, tenantID, attemptID).Scan(&expires, &binding); err != nil {
+				return err
+			}
+			// Every claim refuses a permit of another policy. Only a gateway
+			// under the active one can tell.
+			if binding.String != s.policyBinding && s.checkPolicy(ctx, tx) == nil {
+				return cancelUnsent(ctx, tx, tenantID, attemptID, "policy-changed", contracts.ReasonAuthorityChanged)
+			}
+			if a.now.Before(expires) {
+				notBefore = expires
+				return nil
+			}
+			return cancelUnsent(ctx, tx, tenantID, attemptID, "permit-expired", contracts.ReasonPermitExpired)
 		}
-		if a.now.Before(a.approvalExpiresAt) {
-			notBefore = a.approvalExpiresAt
-			return nil
-		}
-		return transition(ctx, tx, tenantID, attemptID, "ESCALATED", "EXPIRED", contracts.ReasonApprovalTimeout)
+		return nil
 	})
 	return notBefore, err
 }

@@ -108,7 +108,7 @@ type rig struct {
 func newRig(t *testing.T, withChain bool) *rig {
 	t.Helper()
 	r := &rig{t: t, fake: newFakeActon(t), chain: &fakeChain{found: true}, workspace: t.TempDir()}
-	cfg := Config{Binary: r.fake.bin, WorkspaceRoot: r.workspace, Timeout: 3 * time.Second, Isolation: []string{"/usr/bin/env"}}
+	cfg := Config{Binary: r.fake.bin, WorkspaceRoot: r.workspace, Timeout: time.Minute, Isolation: []string{"/usr/bin/env"}}
 	if withChain {
 		cfg.Chain = r.chain
 	}
@@ -350,7 +350,9 @@ func TestTestnetFailureModes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
-			r.a.cfg.Timeout = 2 * time.Second
+			if c.mode == "sleep" {
+				r.a.cfg.Timeout = 2 * time.Second
+			}
 			r.project("demo")
 			r.fake.setMode(t, c.mode)
 			e, digest := effectOf(t, acton.ActionLibraryPublishTN, "demo", scriptArgs())

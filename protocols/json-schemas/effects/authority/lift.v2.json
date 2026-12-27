@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://helm.mindburn.run/schemas/effects/authority/lift.v2.json",
+  "title": "helm.authority.lift arguments",
+  "description": "End every active stop of one scope. The gateway's Lift writes this object from its own ledger.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "scope_kind", "scope_key", "stop_ids"],
+  "properties": {
+    "schema": {"const": "helm.authority.lift.v2"},
+    "scope_kind": {"enum": ["tenant", "principal", "mandate", "effect_type"]},
+    "scope_key": {"type": "string", "minLength": 1, "maxLength": 512},
+    "stop_ids": {
+      "type": "array", "minItems": 1, "maxItems": 1000, "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+    }
+  },
+  "x-helm": {"effect_type": "helm.authority.lift", "grantable": false}
+}

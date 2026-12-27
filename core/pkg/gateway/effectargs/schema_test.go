@@ -19,6 +19,7 @@ var publishedSchemas = map[string]string{
 	GitHubRepositoryGet:             "protocols/json-schemas/effects/github/repository_get.v1.json",
 	AuthorityProvision:              "protocols/json-schemas/effects/authority/provision.v1.json",
 	AuthorityNarrow:                 "protocols/json-schemas/effects/authority/narrow.v1.json",
+	AuthorityLift:                   "protocols/json-schemas/effects/authority/lift.v2.json",
 	AuthorityWorkReassignmentGrant:  "protocols/json-schemas/effects/authority/work_reassignment_grant.v1.json",
 	AuthorityWorkReassignmentRevoke: "protocols/json-schemas/effects/authority/work_reassignment_revoke.v1.json",
 }
@@ -54,7 +55,7 @@ func TestEmbeddedSchemasAreThePublishedOnes(t *testing.T) {
 }
 
 func TestArgumentSchemaOfAnotherEffectTypeIsAbsent(t *testing.T) {
-	for _, effectType := range []string{"", AuthorityLift, "ops.note", "model.inference"} {
+	for _, effectType := range []string{"", "ops.note", "model.inference"} {
 		if body, ok := ArgumentSchema(effectType); ok || body != nil {
 			t.Errorf("ArgumentSchema(%q) = %d bytes, %v", effectType, len(body), ok)
 		}

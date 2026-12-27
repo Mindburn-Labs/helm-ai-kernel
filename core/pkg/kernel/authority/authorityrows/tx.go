@@ -208,7 +208,7 @@ func (t *Tx) UpsertPrincipal(ctx context.Context, spec PrincipalSpec) (Principal
 		return t.Principal(ctx, spec.ID)
 	}
 	current, err := scanPrincipal(spec.ID, t.tx.QueryRowContext(ctx, `SELECT `+principalColumns+` FROM authority_principals
-		WHERE tenant_id = $1 AND principal_id = $2 FOR UPDATE`, t.tenantID, spec.ID))
+		WHERE tenant_id = $1 AND principal_id = $2 FOR NO KEY UPDATE`, t.tenantID, spec.ID))
 	if err != nil {
 		return Principal{}, err
 	}
@@ -231,6 +231,16 @@ func (t *Tx) UpsertPrincipal(ctx context.Context, spec PrincipalSpec) (Principal
 		return Principal{}, identityConflict(err)
 	}
 	return t.Principal(ctx, spec.ID)
+}
+
+// LockPrincipals locks the named principals that exist, in the id order in
+// which admission locks them. A transaction that writes more than one takes
+// them here first: one by one in another order, it and a proposal could each
+// hold the row the other waits for.
+func (t *Tx) LockPrincipals(ctx context.Context, ids ...string) error {
+	_, err := t.tx.ExecContext(ctx, `SELECT 1 FROM authority_principals WHERE tenant_id = $1 AND principal_id = ANY($2)
+		ORDER BY principal_id FOR NO KEY UPDATE`, t.tenantID, pq.Array(ids))
+	return classify(err)
 }
 
 // identityConflict maps a violation of the external-subject index to
@@ -432,6 +442,45 @@ func (t *Tx) Delegate(ctx context.Context, parentID uuid.UUID, delegatorID, hold
 	return m, insertMandate(ctx, tx, tenantID, &m)
 }
 
+// SetTenantLimit makes spec a limit of the tenant itself, which every effect of
+// the tenant counts against beside its mandates' limits. It follows the value
+// in both directions, because it is the operator's setting: nobody in the
+// tenant holds it or gives it. A new limit counts from now on. The tenant's own
+// version stays: a permit names the limits it was given under, so the next claim
+// sees the change, and an approved plan, which no limit counts, survives it.
+func (t *Tx) SetTenantLimit(ctx context.Context, spec LimitSpec) error {
+	spec.MandateID = nil
+	if err := spec.Validate(); err != nil {
+		return err
+	}
+	scope := []any{t.tenantID, spec.Unit, spec.Measure, spec.Window, spec.Span, spec.Value}
+	const where = ` FROM authority_limits WHERE tenant_id = $1 AND mandate_id IS NULL
+		AND unit = $2 AND measure = $3 AND window_kind = $4 AND span = $5`
+	var same bool
+	if err := t.tx.QueryRowContext(ctx, `SELECT count(*) = 1 AND min(limit_value) = $6`+where, scope...).Scan(&same); err != nil || same {
+		return err
+	}
+	// One caller at a time makes or moves it, so there is never a second one.
+	if _, err := t.tx.ExecContext(ctx, `SELECT 1 FROM authority_tenants WHERE tenant_id = $1 FOR NO KEY UPDATE`, t.tenantID); err != nil {
+		return classify(err)
+	}
+	var exists bool
+	if err := t.tx.QueryRowContext(ctx, `WITH moved AS (UPDATE authority_limits SET limit_value = $6, version = version + 1
+			WHERE tenant_id = $1 AND mandate_id IS NULL AND unit = $2 AND measure = $3 AND window_kind = $4 AND span = $5
+			  AND limit_value <> $6)
+		SELECT count(*) > 0`+where, scope...).Scan(&exists); err != nil {
+		return classify(err)
+	}
+	if exists {
+		return nil
+	}
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	return insertLimit(ctx, t.tx, t.tenantID, Limit{ID: id, Spec: spec, Version: 1})
+}
+
 // Revoke revokes an active mandate. It narrows, so it needs no approval; the
 // mandate is its own control row, and its version is bumped. Every mandate
 // delegated from it stops admitting too, because admission checks every link.
@@ -448,6 +497,63 @@ func (t *Tx) Revoke(ctx context.Context, mandateID uuid.UUID) error {
 		return err
 	}
 	return fmt.Errorf("%w: mandate %s is already revoked", ErrMandateInactive, mandateID)
+}
+
+// MaxLiftedStops is how many stops one lift ends. A scope is stopped once, or a
+// few times when several people press Stop; only an attacker presses it more
+// often, and then one lift takes a full list and the next one the rest.
+const MaxLiftedStops = 1000
+
+// Lift ends the named stops of one scope that are still active. It ends none if
+// another is active on the scope, because nobody agreed to end one that was
+// pressed since the lift was asked for, unless stopIDs is a full list. A named
+// stop that ran out meanwhile changes nothing. Lifting widens authority, so it
+// needs an approval, and not the stopped principal's own. It bumps the scope's
+// control row first, as Stop does, so of the two one waits for the other.
+func (t *Tx) Lift(ctx context.Context, scope Scope, stopIDs []uuid.UUID, approval WideningApproval) error {
+	if err := approval.check(); err != nil {
+		return err
+	}
+	if len(stopIDs) == 0 {
+		return fmt.Errorf("%w: a lift names the stops it ends", ErrInvalid)
+	}
+	scope, err := scope.normalized()
+	if err != nil {
+		return err
+	}
+	return bumpControlRow(ctx, t.tx, t.tenantID, scope, func() error {
+		subject := ""
+		switch scope.Kind {
+		case ScopePrincipal:
+			subject = scope.Key
+		case ScopeMandate:
+			if err := t.tx.QueryRowContext(ctx, `SELECT holder_id FROM authority_mandates WHERE tenant_id = $1 AND mandate_id = $2::uuid`,
+				t.tenantID, scope.Key).Scan(&subject); err != nil {
+				return err
+			}
+		}
+		if approval.ApproverID == subject {
+			return fmt.Errorf("%w: the approver is the stopped principal", ErrApproverNotDistinct)
+		}
+		if err := approval.verify(ctx, t.tx, t.tenantID); err != nil {
+			return err
+		}
+		var named, active int
+		if err := t.tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE stop_id = ANY ($4::uuid[])), count(*)
+			FROM authority_stops WHERE tenant_id = $1 AND scope_kind = $2 AND scope_key = $3
+			  AND lifted_at IS NULL AND (expires_at IS NULL OR expires_at > now())`,
+			t.tenantID, string(scope.Kind), scope.Key, pq.Array(stopIDs)).Scan(&named, &active); err != nil {
+			return classify(err)
+		}
+		if named == 0 || active != named && len(stopIDs) < MaxLiftedStops {
+			return fmt.Errorf("%w: these are not the active stops on %s %s", ErrInactive, scope.Kind, scope.Key)
+		}
+		_, err := t.tx.ExecContext(ctx, `UPDATE authority_stops SET lifted_at = now(), lift_requested_by = $3, lift_approved_by = $4
+			WHERE tenant_id = $1 AND stop_id = ANY ($2::uuid[]) AND scope_kind = $5 AND scope_key = $6
+			  AND lifted_at IS NULL AND (expires_at IS NULL OR expires_at > now())`,
+			t.tenantID, pq.Array(stopIDs), approval.RequesterID, approval.ApproverID, string(scope.Kind), scope.Key)
+		return classify(err)
+	})
 }
 
 // Narrow replaces an active mandate's terms with terms within them, and bumps

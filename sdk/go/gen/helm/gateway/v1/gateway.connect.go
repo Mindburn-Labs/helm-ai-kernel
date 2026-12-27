@@ -134,6 +134,9 @@ const (
 	// EffectGatewayServiceLiftProcedure is the fully-qualified name of the EffectGatewayService's Lift
 	// RPC.
 	EffectGatewayServiceLiftProcedure = "/helm.gateway.v1.EffectGatewayService/Lift"
+	// EffectGatewayServiceEndEpisodeProcedure is the fully-qualified name of the EffectGatewayService's
+	// EndEpisode RPC.
+	EffectGatewayServiceEndEpisodeProcedure = "/helm.gateway.v1.EffectGatewayService/EndEpisode"
 	// EffectGatewayServiceFenceRecoveryProcedure is the fully-qualified name of the
 	// EffectGatewayService's FenceRecovery RPC.
 	EffectGatewayServiceFenceRecoveryProcedure = "/helm.gateway.v1.EffectGatewayService/FenceRecovery"
@@ -221,9 +224,10 @@ type EffectGatewayServiceClient interface {
 	//     [reason_code: STEP_UP_REQUIRED]. An owner_assertion that is present is
 	//     verified by the gateway whatever the effect, and one that does not
 	//     verify is permission_denied [reason_code: OWNER_ASSERTION_REQUIRED].
-	//     With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a step_up_proof does not
-	//     satisfy step-up for a helm.authority.* widening: only the approver's
-	//     verified owner_assertion does [reason_code: OWNER_ASSERTION_REQUIRED].
+	//     With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, every approval, whatever
+	//     the effect's risk class, needs the approver's verified owner_assertion,
+	//     and a step_up_proof does not take its place
+	//     [reason_code: OWNER_ASSERTION_REQUIRED].
 	//
 	// An attempt that is no longer ESCALATED is returned unchanged with
 	// existing true.
@@ -365,21 +369,36 @@ type EffectGatewayServiceClient interface {
 	//
 	// Token scope: helm.gateway.read.
 	GetStopOutcome(context.Context, *connect.Request[GetStopOutcomeRequest]) (*connect.Response[GetStopOutcomeResponse], error)
-	// Lift proposes lifting a stop. Lifting widens authority, so it is an
-	// effect attempt of type helm.authority.lift that needs approval by
-	// another principal, with step-up (§4.1 item 7, §10.1, ADR-0001 §1); its
-	// payload is contract 5. The response carries that attempt, normally
-	// ESCALATED. It follows Approve and Dispatch like any other attempt; the
-	// stop is lifted when the attempt is dispatched.
+	// Lift proposes lifting a stop, and with it every other stop that is active
+	// on the same scope. Lifting widens authority, so it is an effect attempt of
+	// type helm.authority.lift that needs approval by another principal, with
+	// step-up (§4.1 item 7, §10.1, ADR-0001 §1). The gateway writes its
+	// arguments: the scope and the stops. The response carries that attempt,
+	// normally ESCALATED. It follows Approve and Dispatch like any other
+	// attempt; the stops end when the attempt is dispatched, all of them or,
+	// when another is active by then, none. One lift names at most 1000 stops. Only
+	// the approver's own passkey approves it, whatever the gateway's setting.
 	//
-	// Token scope: helm.gateway.stop. The token is single-use and bound to the
-	// stop by its authorization_details claim:
+	// Token scope: helm.gateway.propose, for a registered service of the tenant,
+	// with no mandate_id.
+	// Token scope: helm.gateway.stop, for an active human. The token is single-use
+	// and bound to the stop by its authorization_details claim:
 	//
 	//	[{"type": "helm_stop_lift", "stop_id": "<stop_id>"}]
 	//
 	// Approving the resulting attempt takes a decide token bound to that
 	// attempt, as for any other.
 	Lift(context.Context, *connect.Request[LiftRequest]) (*connect.Response[LiftResponse], error)
+	// EndEpisode ends the authority of one episode's tokens in the token's
+	// workspace, for good. After it has answered, a token of that episode admits,
+	// dispatches and cancels nothing, from any client, though it has not expired. A call
+	// already sent runs to its end, and an attempt that waits for approval still
+	// waits. Call it when the session is torn down. Repeating it, or ending an
+	// episode that this gateway has not seen, succeeds.
+	//
+	// Token scope: helm.gateway.execute of the Control Plane's own workload, which
+	// is an active service of the tenant, without an episode.
+	EndEpisode(context.Context, *connect.Request[EndEpisodeRequest]) (*connect.Response[EndEpisodeResponse], error)
 	// Fence one native organization version, preserving original attempts and
 	// permits. Requires single-use helm.gateway.stop bound to the exact request
 	// as helm_recovery_fence. No installer or episode credential controls it.
@@ -536,6 +555,12 @@ func NewEffectGatewayServiceClient(httpClient connect.HTTPClient, baseURL string
 			connect.WithSchema(effectGatewayServiceMethods.ByName("Lift")),
 			connect.WithClientOptions(opts...),
 		),
+		endEpisode: connect.NewClient[EndEpisodeRequest, EndEpisodeResponse](
+			httpClient,
+			baseURL+EffectGatewayServiceEndEpisodeProcedure,
+			connect.WithSchema(effectGatewayServiceMethods.ByName("EndEpisode")),
+			connect.WithClientOptions(opts...),
+		),
 		fenceRecovery: connect.NewClient[FenceRecoveryRequest, FenceRecoveryResponse](
 			httpClient,
 			baseURL+EffectGatewayServiceFenceRecoveryProcedure,
@@ -593,6 +618,7 @@ type effectGatewayServiceClient struct {
 	stop                   *connect.Client[StopRequest, StopResponse]
 	getStopOutcome         *connect.Client[GetStopOutcomeRequest, GetStopOutcomeResponse]
 	lift                   *connect.Client[LiftRequest, LiftResponse]
+	endEpisode             *connect.Client[EndEpisodeRequest, EndEpisodeResponse]
 	fenceRecovery          *connect.Client[FenceRecoveryRequest, FenceRecoveryResponse]
 	getRecoveryFence       *connect.Client[GetRecoveryFenceRequest, GetRecoveryFenceResponse]
 	bindRecoveryCheckpoint *connect.Client[BindRecoveryCheckpointRequest, BindRecoveryCheckpointResponse]
@@ -659,6 +685,11 @@ func (c *effectGatewayServiceClient) GetStopOutcome(ctx context.Context, req *co
 // Lift calls helm.gateway.v1.EffectGatewayService.Lift.
 func (c *effectGatewayServiceClient) Lift(ctx context.Context, req *connect.Request[LiftRequest]) (*connect.Response[LiftResponse], error) {
 	return c.lift.CallUnary(ctx, req)
+}
+
+// EndEpisode calls helm.gateway.v1.EffectGatewayService.EndEpisode.
+func (c *effectGatewayServiceClient) EndEpisode(ctx context.Context, req *connect.Request[EndEpisodeRequest]) (*connect.Response[EndEpisodeResponse], error) {
+	return c.endEpisode.CallUnary(ctx, req)
 }
 
 // FenceRecovery calls helm.gateway.v1.EffectGatewayService.FenceRecovery.
@@ -759,9 +790,10 @@ type EffectGatewayServiceHandler interface {
 	//     [reason_code: STEP_UP_REQUIRED]. An owner_assertion that is present is
 	//     verified by the gateway whatever the effect, and one that does not
 	//     verify is permission_denied [reason_code: OWNER_ASSERTION_REQUIRED].
-	//     With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a step_up_proof does not
-	//     satisfy step-up for a helm.authority.* widening: only the approver's
-	//     verified owner_assertion does [reason_code: OWNER_ASSERTION_REQUIRED].
+	//     With HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, every approval, whatever
+	//     the effect's risk class, needs the approver's verified owner_assertion,
+	//     and a step_up_proof does not take its place
+	//     [reason_code: OWNER_ASSERTION_REQUIRED].
 	//
 	// An attempt that is no longer ESCALATED is returned unchanged with
 	// existing true.
@@ -903,21 +935,36 @@ type EffectGatewayServiceHandler interface {
 	//
 	// Token scope: helm.gateway.read.
 	GetStopOutcome(context.Context, *connect.Request[GetStopOutcomeRequest]) (*connect.Response[GetStopOutcomeResponse], error)
-	// Lift proposes lifting a stop. Lifting widens authority, so it is an
-	// effect attempt of type helm.authority.lift that needs approval by
-	// another principal, with step-up (§4.1 item 7, §10.1, ADR-0001 §1); its
-	// payload is contract 5. The response carries that attempt, normally
-	// ESCALATED. It follows Approve and Dispatch like any other attempt; the
-	// stop is lifted when the attempt is dispatched.
+	// Lift proposes lifting a stop, and with it every other stop that is active
+	// on the same scope. Lifting widens authority, so it is an effect attempt of
+	// type helm.authority.lift that needs approval by another principal, with
+	// step-up (§4.1 item 7, §10.1, ADR-0001 §1). The gateway writes its
+	// arguments: the scope and the stops. The response carries that attempt,
+	// normally ESCALATED. It follows Approve and Dispatch like any other
+	// attempt; the stops end when the attempt is dispatched, all of them or,
+	// when another is active by then, none. One lift names at most 1000 stops. Only
+	// the approver's own passkey approves it, whatever the gateway's setting.
 	//
-	// Token scope: helm.gateway.stop. The token is single-use and bound to the
-	// stop by its authorization_details claim:
+	// Token scope: helm.gateway.propose, for a registered service of the tenant,
+	// with no mandate_id.
+	// Token scope: helm.gateway.stop, for an active human. The token is single-use
+	// and bound to the stop by its authorization_details claim:
 	//
 	//	[{"type": "helm_stop_lift", "stop_id": "<stop_id>"}]
 	//
 	// Approving the resulting attempt takes a decide token bound to that
 	// attempt, as for any other.
 	Lift(context.Context, *connect.Request[LiftRequest]) (*connect.Response[LiftResponse], error)
+	// EndEpisode ends the authority of one episode's tokens in the token's
+	// workspace, for good. After it has answered, a token of that episode admits,
+	// dispatches and cancels nothing, from any client, though it has not expired. A call
+	// already sent runs to its end, and an attempt that waits for approval still
+	// waits. Call it when the session is torn down. Repeating it, or ending an
+	// episode that this gateway has not seen, succeeds.
+	//
+	// Token scope: helm.gateway.execute of the Control Plane's own workload, which
+	// is an active service of the tenant, without an episode.
+	EndEpisode(context.Context, *connect.Request[EndEpisodeRequest]) (*connect.Response[EndEpisodeResponse], error)
 	// Fence one native organization version, preserving original attempts and
 	// permits. Requires single-use helm.gateway.stop bound to the exact request
 	// as helm_recovery_fence. No installer or episode credential controls it.
@@ -1070,6 +1117,12 @@ func NewEffectGatewayServiceHandler(svc EffectGatewayServiceHandler, opts ...con
 		connect.WithSchema(effectGatewayServiceMethods.ByName("Lift")),
 		connect.WithHandlerOptions(opts...),
 	)
+	effectGatewayServiceEndEpisodeHandler := connect.NewUnaryHandler(
+		EffectGatewayServiceEndEpisodeProcedure,
+		svc.EndEpisode,
+		connect.WithSchema(effectGatewayServiceMethods.ByName("EndEpisode")),
+		connect.WithHandlerOptions(opts...),
+	)
 	effectGatewayServiceFenceRecoveryHandler := connect.NewUnaryHandler(
 		EffectGatewayServiceFenceRecoveryProcedure,
 		svc.FenceRecovery,
@@ -1136,6 +1189,8 @@ func NewEffectGatewayServiceHandler(svc EffectGatewayServiceHandler, opts ...con
 			effectGatewayServiceGetStopOutcomeHandler.ServeHTTP(w, r)
 		case EffectGatewayServiceLiftProcedure:
 			effectGatewayServiceLiftHandler.ServeHTTP(w, r)
+		case EffectGatewayServiceEndEpisodeProcedure:
+			effectGatewayServiceEndEpisodeHandler.ServeHTTP(w, r)
 		case EffectGatewayServiceFenceRecoveryProcedure:
 			effectGatewayServiceFenceRecoveryHandler.ServeHTTP(w, r)
 		case EffectGatewayServiceGetRecoveryFenceProcedure:
@@ -1203,6 +1258,10 @@ func (UnimplementedEffectGatewayServiceHandler) GetStopOutcome(context.Context, 
 
 func (UnimplementedEffectGatewayServiceHandler) Lift(context.Context, *connect.Request[LiftRequest]) (*connect.Response[LiftResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("helm.gateway.v1.EffectGatewayService.Lift is not implemented"))
+}
+
+func (UnimplementedEffectGatewayServiceHandler) EndEpisode(context.Context, *connect.Request[EndEpisodeRequest]) (*connect.Response[EndEpisodeResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("helm.gateway.v1.EffectGatewayService.EndEpisode is not implemented"))
 }
 
 func (UnimplementedEffectGatewayServiceHandler) FenceRecovery(context.Context, *connect.Request[FenceRecoveryRequest]) (*connect.Response[FenceRecoveryResponse], error) {

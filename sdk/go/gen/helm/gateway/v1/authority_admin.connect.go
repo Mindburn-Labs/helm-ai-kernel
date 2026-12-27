@@ -13,20 +13,24 @@
 //     effect can be proposed (its requester is a registered service principal)
 //     and approved (its approver is a registered human principal) at all;
 //   - GetProvisioning reads what a provision effect applied;
-//   - GetProvisionBudget reads the applied node's native lifetime USD usage;
+//   - GetProvisionBudget reads the applied node's native USD usage;
 //   - GetCurrentWorkReassignment reads one work item's native grant generation;
 //   - ListEffectTypes reads the catalog of effect types the gateway performs,
-//     with their argument schemas.
+//     with their argument schemas;
+//   - CreateConnectLink, ListConnections and RevokeConnection connect and
+//     disconnect the provider accounts an owner grants
+//     (docs/architecture/gateway-connections.md).
 //
 // Wire rules, as for gateway.proto (rule R9, ADR-0005):
 //
 //   - Identity. The tenant comes only from the caller's token. No request
 //     message carries a tenant or a workspace.
-//   - Token scopes. EnsurePrincipals takes helm.gateway.provision, which the
-//     Control Plane's issuer mints for its service principal only, and which no
-//     other RPC takes. GetProvisioning, GetProvisionBudget,
-//     GetCurrentWorkReassignment and ListEffectTypes take helm.gateway.read.
-//     ADR-0005 allows one scope per token.
+//   - Token scopes. EnsurePrincipals, CreateConnectLink and RevokeConnection
+//     take helm.gateway.provision, which the Control Plane's issuer mints for
+//     its service principal only, and which no RPC of another service takes.
+//     GetProvisioning, GetProvisionBudget, GetCurrentWorkReassignment,
+//     ListEffectTypes and ListConnections take helm.gateway.read. ADR-0005
+//     allows one scope per token.
 //   - Errors carry one helm.errors.v1.ErrorDetail, as in gateway.proto.
 //
 // quantum_posture: this contract carries SHA-256 digests as opaque strings and
@@ -77,6 +81,15 @@ const (
 	// AuthorityAdminServiceListEffectTypesProcedure is the fully-qualified name of the
 	// AuthorityAdminService's ListEffectTypes RPC.
 	AuthorityAdminServiceListEffectTypesProcedure = "/helm.gateway.v1.AuthorityAdminService/ListEffectTypes"
+	// AuthorityAdminServiceCreateConnectLinkProcedure is the fully-qualified name of the
+	// AuthorityAdminService's CreateConnectLink RPC.
+	AuthorityAdminServiceCreateConnectLinkProcedure = "/helm.gateway.v1.AuthorityAdminService/CreateConnectLink"
+	// AuthorityAdminServiceListConnectionsProcedure is the fully-qualified name of the
+	// AuthorityAdminService's ListConnections RPC.
+	AuthorityAdminServiceListConnectionsProcedure = "/helm.gateway.v1.AuthorityAdminService/ListConnections"
+	// AuthorityAdminServiceRevokeConnectionProcedure is the fully-qualified name of the
+	// AuthorityAdminService's RevokeConnection RPC.
+	AuthorityAdminServiceRevokeConnectionProcedure = "/helm.gateway.v1.AuthorityAdminService/RevokeConnection"
 )
 
 // AuthorityAdminServiceClient is a client for the helm.gateway.v1.AuthorityAdminService service.
@@ -85,7 +98,8 @@ type AuthorityAdminServiceClient interface {
 	// in one transaction. It creates the tenant's control row if it has none,
 	// and each principal that is not registered, active. It changes nothing that
 	// exists: a principal that is registered as the same kind, with the same
-	// external subject or none, is returned as it is.
+	// external subject or none, is returned as it is. Only the operator's own
+	// limits on the tenant follow the gateway's setting.
 	//
 	// It is idempotent by its nature and takes no idempotency key: repeating a
 	// request answers the same principals.
@@ -134,7 +148,7 @@ type AuthorityAdminServiceClient interface {
 	//
 	// Token scope: helm.gateway.read.
 	GetProvisioning(context.Context, *connect.Request[GetProvisioningRequest]) (*connect.Response[GetProvisioningResponse], error)
-	// GetProvisionBudget reads the lifetime USD model budget of an exact
+	// GetProvisionBudget reads the USD model budget of an exact
 	// applied provision node. The caller must be an active service principal
 	// with helm.gateway.read. Identity comes exclusively from the token.
 	// A stale binding is failed_precondition. Incomplete history returns no
@@ -159,6 +173,53 @@ type AuthorityAdminServiceClient interface {
 	//
 	// Token scope: helm.gateway.read.
 	ListEffectTypes(context.Context, *connect.Request[ListEffectTypesRequest]) (*connect.Response[ListEffectTypesResponse], error)
+	// CreateConnectLink opens a one-time link, valid for ten minutes, that
+	// connects one provider account to the token's tenant and workspace. The
+	// Control Plane sets the __Host-helm_connect cookie on the owner's browser,
+	// on the origin that serves /connect/callback, and sends that browser to the
+	// link. The provider returns it to the gateway, which keeps what was granted
+	// and redirects to return_url with connection=<id> or connect_error=<code>
+	// (denied, account_taken or failed). A workspace has one open link per
+	// provider: a new one replaces the last.
+	//
+	// It is failed_precondition when this gateway connects no accounts, and
+	// invalid_argument for a provider it does not connect, a return_url off the
+	// callback's origin or a browser_binding that is not a SHA-256 digest.
+	//
+	// An account joins a tenant by a person's own act (helm-tracker#433). An
+	// owner_assertion that is present is verified in the transaction that makes
+	// the link, and makes at most one. The person is whose passkey it is: an
+	// active human principal of the tenant, or the call is permission_denied
+	// [reason_code: INSUFFICIENT_PRIVILEGE], and neither the tenant nor the
+	// person nor the calling principal is stopped
+	// [reason_code: EMERGENCY_STOP_FENCED]. The same is checked of the tenant and
+	// the person when the provider has answered: a link whose tenant or person is
+	// stopped or disabled by then connects nothing (connect_error=failed). An
+	// assertion that is not accepted is permission_denied
+	// [reason_code: OWNER_ASSERTION_REQUIRED], and so is, with
+	// HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a request without one. A refused
+	// request uses nothing up. An assertion that made a link is refused
+	// afterwards, also when the answer was lost: the person signs a new one.
+	//
+	// Token scope: helm.gateway.provision, with an owner_assertion as without.
+	CreateConnectLink(context.Context, *connect.Request[CreateConnectLinkRequest]) (*connect.Response[CreateConnectLinkResponse], error)
+	// ListConnections returns the token's workspace's connections, connected and
+	// disconnected, and its open links, which have no connected_at. No message
+	// carries a token or a link's URL.
+	//
+	// Token scope: helm.gateway.read.
+	ListConnections(context.Context, *connect.Request[ListConnectionsRequest]) (*connect.Response[ListConnectionsResponse], error)
+	// RevokeConnection disconnects. From its commit the gateway gives no token
+	// for the connection; the admitted attempts that would act with it and have
+	// not been dispatched are cancelled; and the grant is revoked at the
+	// provider. While revoked_at_provider is false, call it again: it is
+	// idempotent. The workspace's open link to the same provider ends with it, so
+	// that the account comes back only by a new one. The connection_id of an open
+	// link ends that link. A connection the workspace does not hold is not_found.
+	// It only narrows, as Stop does, so it needs no owner_assertion.
+	//
+	// Token scope: helm.gateway.provision.
+	RevokeConnection(context.Context, *connect.Request[RevokeConnectionRequest]) (*connect.Response[RevokeConnectionResponse], error)
 }
 
 // NewAuthorityAdminServiceClient constructs a client for the helm.gateway.v1.AuthorityAdminService
@@ -206,6 +267,25 @@ func NewAuthorityAdminServiceClient(httpClient connect.HTTPClient, baseURL strin
 			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 			connect.WithClientOptions(opts...),
 		),
+		createConnectLink: connect.NewClient[CreateConnectLinkRequest, CreateConnectLinkResponse](
+			httpClient,
+			baseURL+AuthorityAdminServiceCreateConnectLinkProcedure,
+			connect.WithSchema(authorityAdminServiceMethods.ByName("CreateConnectLink")),
+			connect.WithClientOptions(opts...),
+		),
+		listConnections: connect.NewClient[ListConnectionsRequest, ListConnectionsResponse](
+			httpClient,
+			baseURL+AuthorityAdminServiceListConnectionsProcedure,
+			connect.WithSchema(authorityAdminServiceMethods.ByName("ListConnections")),
+			connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+			connect.WithClientOptions(opts...),
+		),
+		revokeConnection: connect.NewClient[RevokeConnectionRequest, RevokeConnectionResponse](
+			httpClient,
+			baseURL+AuthorityAdminServiceRevokeConnectionProcedure,
+			connect.WithSchema(authorityAdminServiceMethods.ByName("RevokeConnection")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -216,6 +296,9 @@ type authorityAdminServiceClient struct {
 	getProvisionBudget         *connect.Client[GetProvisionBudgetRequest, GetProvisionBudgetResponse]
 	getCurrentWorkReassignment *connect.Client[GetCurrentWorkReassignmentRequest, GetCurrentWorkReassignmentResponse]
 	listEffectTypes            *connect.Client[ListEffectTypesRequest, ListEffectTypesResponse]
+	createConnectLink          *connect.Client[CreateConnectLinkRequest, CreateConnectLinkResponse]
+	listConnections            *connect.Client[ListConnectionsRequest, ListConnectionsResponse]
+	revokeConnection           *connect.Client[RevokeConnectionRequest, RevokeConnectionResponse]
 }
 
 // EnsurePrincipals calls helm.gateway.v1.AuthorityAdminService.EnsurePrincipals.
@@ -244,6 +327,21 @@ func (c *authorityAdminServiceClient) ListEffectTypes(ctx context.Context, req *
 	return c.listEffectTypes.CallUnary(ctx, req)
 }
 
+// CreateConnectLink calls helm.gateway.v1.AuthorityAdminService.CreateConnectLink.
+func (c *authorityAdminServiceClient) CreateConnectLink(ctx context.Context, req *connect.Request[CreateConnectLinkRequest]) (*connect.Response[CreateConnectLinkResponse], error) {
+	return c.createConnectLink.CallUnary(ctx, req)
+}
+
+// ListConnections calls helm.gateway.v1.AuthorityAdminService.ListConnections.
+func (c *authorityAdminServiceClient) ListConnections(ctx context.Context, req *connect.Request[ListConnectionsRequest]) (*connect.Response[ListConnectionsResponse], error) {
+	return c.listConnections.CallUnary(ctx, req)
+}
+
+// RevokeConnection calls helm.gateway.v1.AuthorityAdminService.RevokeConnection.
+func (c *authorityAdminServiceClient) RevokeConnection(ctx context.Context, req *connect.Request[RevokeConnectionRequest]) (*connect.Response[RevokeConnectionResponse], error) {
+	return c.revokeConnection.CallUnary(ctx, req)
+}
+
 // AuthorityAdminServiceHandler is an implementation of the helm.gateway.v1.AuthorityAdminService
 // service.
 type AuthorityAdminServiceHandler interface {
@@ -251,7 +349,8 @@ type AuthorityAdminServiceHandler interface {
 	// in one transaction. It creates the tenant's control row if it has none,
 	// and each principal that is not registered, active. It changes nothing that
 	// exists: a principal that is registered as the same kind, with the same
-	// external subject or none, is returned as it is.
+	// external subject or none, is returned as it is. Only the operator's own
+	// limits on the tenant follow the gateway's setting.
 	//
 	// It is idempotent by its nature and takes no idempotency key: repeating a
 	// request answers the same principals.
@@ -300,7 +399,7 @@ type AuthorityAdminServiceHandler interface {
 	//
 	// Token scope: helm.gateway.read.
 	GetProvisioning(context.Context, *connect.Request[GetProvisioningRequest]) (*connect.Response[GetProvisioningResponse], error)
-	// GetProvisionBudget reads the lifetime USD model budget of an exact
+	// GetProvisionBudget reads the USD model budget of an exact
 	// applied provision node. The caller must be an active service principal
 	// with helm.gateway.read. Identity comes exclusively from the token.
 	// A stale binding is failed_precondition. Incomplete history returns no
@@ -325,6 +424,53 @@ type AuthorityAdminServiceHandler interface {
 	//
 	// Token scope: helm.gateway.read.
 	ListEffectTypes(context.Context, *connect.Request[ListEffectTypesRequest]) (*connect.Response[ListEffectTypesResponse], error)
+	// CreateConnectLink opens a one-time link, valid for ten minutes, that
+	// connects one provider account to the token's tenant and workspace. The
+	// Control Plane sets the __Host-helm_connect cookie on the owner's browser,
+	// on the origin that serves /connect/callback, and sends that browser to the
+	// link. The provider returns it to the gateway, which keeps what was granted
+	// and redirects to return_url with connection=<id> or connect_error=<code>
+	// (denied, account_taken or failed). A workspace has one open link per
+	// provider: a new one replaces the last.
+	//
+	// It is failed_precondition when this gateway connects no accounts, and
+	// invalid_argument for a provider it does not connect, a return_url off the
+	// callback's origin or a browser_binding that is not a SHA-256 digest.
+	//
+	// An account joins a tenant by a person's own act (helm-tracker#433). An
+	// owner_assertion that is present is verified in the transaction that makes
+	// the link, and makes at most one. The person is whose passkey it is: an
+	// active human principal of the tenant, or the call is permission_denied
+	// [reason_code: INSUFFICIENT_PRIVILEGE], and neither the tenant nor the
+	// person nor the calling principal is stopped
+	// [reason_code: EMERGENCY_STOP_FENCED]. The same is checked of the tenant and
+	// the person when the provider has answered: a link whose tenant or person is
+	// stopped or disabled by then connects nothing (connect_error=failed). An
+	// assertion that is not accepted is permission_denied
+	// [reason_code: OWNER_ASSERTION_REQUIRED], and so is, with
+	// HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on, a request without one. A refused
+	// request uses nothing up. An assertion that made a link is refused
+	// afterwards, also when the answer was lost: the person signs a new one.
+	//
+	// Token scope: helm.gateway.provision, with an owner_assertion as without.
+	CreateConnectLink(context.Context, *connect.Request[CreateConnectLinkRequest]) (*connect.Response[CreateConnectLinkResponse], error)
+	// ListConnections returns the token's workspace's connections, connected and
+	// disconnected, and its open links, which have no connected_at. No message
+	// carries a token or a link's URL.
+	//
+	// Token scope: helm.gateway.read.
+	ListConnections(context.Context, *connect.Request[ListConnectionsRequest]) (*connect.Response[ListConnectionsResponse], error)
+	// RevokeConnection disconnects. From its commit the gateway gives no token
+	// for the connection; the admitted attempts that would act with it and have
+	// not been dispatched are cancelled; and the grant is revoked at the
+	// provider. While revoked_at_provider is false, call it again: it is
+	// idempotent. The workspace's open link to the same provider ends with it, so
+	// that the account comes back only by a new one. The connection_id of an open
+	// link ends that link. A connection the workspace does not hold is not_found.
+	// It only narrows, as Stop does, so it needs no owner_assertion.
+	//
+	// Token scope: helm.gateway.provision.
+	RevokeConnection(context.Context, *connect.Request[RevokeConnectionRequest]) (*connect.Response[RevokeConnectionResponse], error)
 }
 
 // NewAuthorityAdminServiceHandler builds an HTTP handler from the service implementation. It
@@ -368,6 +514,25 @@ func NewAuthorityAdminServiceHandler(svc AuthorityAdminServiceHandler, opts ...c
 		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
 		connect.WithHandlerOptions(opts...),
 	)
+	authorityAdminServiceCreateConnectLinkHandler := connect.NewUnaryHandler(
+		AuthorityAdminServiceCreateConnectLinkProcedure,
+		svc.CreateConnectLink,
+		connect.WithSchema(authorityAdminServiceMethods.ByName("CreateConnectLink")),
+		connect.WithHandlerOptions(opts...),
+	)
+	authorityAdminServiceListConnectionsHandler := connect.NewUnaryHandler(
+		AuthorityAdminServiceListConnectionsProcedure,
+		svc.ListConnections,
+		connect.WithSchema(authorityAdminServiceMethods.ByName("ListConnections")),
+		connect.WithIdempotency(connect.IdempotencyNoSideEffects),
+		connect.WithHandlerOptions(opts...),
+	)
+	authorityAdminServiceRevokeConnectionHandler := connect.NewUnaryHandler(
+		AuthorityAdminServiceRevokeConnectionProcedure,
+		svc.RevokeConnection,
+		connect.WithSchema(authorityAdminServiceMethods.ByName("RevokeConnection")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/helm.gateway.v1.AuthorityAdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AuthorityAdminServiceEnsurePrincipalsProcedure:
@@ -380,6 +545,12 @@ func NewAuthorityAdminServiceHandler(svc AuthorityAdminServiceHandler, opts ...c
 			authorityAdminServiceGetCurrentWorkReassignmentHandler.ServeHTTP(w, r)
 		case AuthorityAdminServiceListEffectTypesProcedure:
 			authorityAdminServiceListEffectTypesHandler.ServeHTTP(w, r)
+		case AuthorityAdminServiceCreateConnectLinkProcedure:
+			authorityAdminServiceCreateConnectLinkHandler.ServeHTTP(w, r)
+		case AuthorityAdminServiceListConnectionsProcedure:
+			authorityAdminServiceListConnectionsHandler.ServeHTTP(w, r)
+		case AuthorityAdminServiceRevokeConnectionProcedure:
+			authorityAdminServiceRevokeConnectionHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -407,4 +578,16 @@ func (UnimplementedAuthorityAdminServiceHandler) GetCurrentWorkReassignment(cont
 
 func (UnimplementedAuthorityAdminServiceHandler) ListEffectTypes(context.Context, *connect.Request[ListEffectTypesRequest]) (*connect.Response[ListEffectTypesResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("helm.gateway.v1.AuthorityAdminService.ListEffectTypes is not implemented"))
+}
+
+func (UnimplementedAuthorityAdminServiceHandler) CreateConnectLink(context.Context, *connect.Request[CreateConnectLinkRequest]) (*connect.Response[CreateConnectLinkResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("helm.gateway.v1.AuthorityAdminService.CreateConnectLink is not implemented"))
+}
+
+func (UnimplementedAuthorityAdminServiceHandler) ListConnections(context.Context, *connect.Request[ListConnectionsRequest]) (*connect.Response[ListConnectionsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("helm.gateway.v1.AuthorityAdminService.ListConnections is not implemented"))
+}
+
+func (UnimplementedAuthorityAdminServiceHandler) RevokeConnection(context.Context, *connect.Request[RevokeConnectionRequest]) (*connect.Response[RevokeConnectionResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("helm.gateway.v1.AuthorityAdminService.RevokeConnection is not implemented"))
 }

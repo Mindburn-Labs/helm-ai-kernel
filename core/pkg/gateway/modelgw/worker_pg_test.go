@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
@@ -139,7 +141,9 @@ func TestPostgresAStopFencesModelCalls(t *testing.T) {
 	if e.anthropic.calls.Load() != 0 {
 		t.Fatal("a stopped seat's call reached the provider")
 	}
-	must(t, e.rows.Lift(ctx, tenantA, stop.ID, authorityrows.WideningApproval{RequesterID: "human-a", ApproverID: "human-b"}))
+	must(t, e.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+		return tx.Lift(ctx, stop.Scope, []uuid.UUID{stop.ID}, authorityrows.WideningApproval{RequesterID: "human-a", ApproverID: "human-b"})
+	}))
 	if r := post(t, e.worker.URL, "/v1/messages", workerHeaders(tokenAgent), messagesRequest); r.Status != 200 {
 		t.Fatalf("after the lift: %s", r)
 	}

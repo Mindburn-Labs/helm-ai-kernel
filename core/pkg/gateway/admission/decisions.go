@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -137,25 +138,27 @@ func (s *Service) decide(ctx context.Context, caller Caller, token Token, in Dec
 			return refuse(CodePermissionDenied, contracts.ReasonApproverNotDistinct,
 				"the approver is the requester; a distinct human must decide")
 		}
-		if err := requireActiveHuman(ctx, tx, caller, "an approver"); err != nil {
-			return err
-		}
 		// A stopped approver, or a stopped workload carrying the decision,
-		// cannot approve; the attempt stays ESCALATED for another approver.
+		// cannot approve; the attempt stays ESCALATED for another approver. The
+		// workload may be what a lift starts again. It locks the approver, who is
+		// then read as they stay until the commit.
 		if approve {
-			stops, err := principalStops(ctx, tx, caller.TenantID, caller.PrincipalID, caller.ActorID)
-			if err != nil {
+			carrier := caller.ActorID
+			if a.effectType == effectargs.AuthorityLift {
+				carrier = ""
+			}
+			if err := requireNoStop(ctx, tx, caller.TenantID, "the approver or the workload carrying the decision", caller.PrincipalID, carrier); err != nil {
 				return err
 			}
-			if len(stops) > 0 {
-				return refuse(CodePermissionDenied, contracts.ReasonEmergencyStopFenced, "the approver or the workload carrying the decision is stopped")
-			}
+		}
+		if err := requireActiveHuman(ctx, tx, caller, "an approver"); err != nil {
+			return err
 		}
 		if !bytes.Equal(in.ApprovalDigest, a.approvalDigest) {
 			return refuse(CodeFailedPrecondition, "", "approval_digest is not the attempt's approval digest")
 		}
 		if !a.now.Before(a.approvalExpiresAt) {
-			return refuse(CodeFailedPrecondition, contracts.ReasonApprovalTimeout, "the escalation expired")
+			return errEscalationExpired
 		}
 		if !approve {
 			if err := insertApproval(ctx, tx, caller, a.id, "REJECTED", in, nil, nil); err != nil {
@@ -169,24 +172,43 @@ func (s *Service) decide(ctx context.Context, caller Caller, token Token, in Dec
 		// goes backwards. One that does not verify refuses the approval.
 		state := &ApprovalState{ApproverID: caller.PrincipalID, ApproverActorID: caller.ActorID, Approved: true, proof: in.StepUp}
 		if in.OwnerAssertion != nil {
-			verified, err := s.verifyOwnerAssertion(ctx, tx, caller, a, *in.OwnerAssertion)
+			challenge := OwnerChallengeV1(caller.TenantID, caller.PrincipalID, a.id, a.approvalDigest)
+			verified, err := s.verifyOwnerAssertion(ctx, tx, caller, challenge, a.approvalExpiresAt, *in.OwnerAssertion)
 			if err != nil {
 				return err
 			}
 			state.OwnerAssertionVerified, state.owner = true, verified
+		}
+		if !state.OwnerAssertionVerified {
+			only, err := onlyAPasskeyApproves(ctx, tx, a)
+			if err != nil {
+				return err
+			}
+			if only {
+				return errOwnerAssertionRequired
+			}
 		}
 		// An effect that needs step-up on the risk stored at escalation is
 		// approved only with the owner's verified assertion or a proof, used up
 		// here, after the decide token. The risk is judged again in readmit, on
 		// the one it recomputes, so a class raised since the escalation needs
 		// it too (and takes the proof from the approval state there).
-		if needsStepUp(a.risk, a.effectType) {
+		if s.approvalNeedsProof(a.risk, a.effectType) {
 			if err := s.satisfyStepUp(ctx, tx, caller.TenantID, state); err != nil {
 				return err
 			}
 		}
 		if err := s.readmit(ctx, tx, a, state); err != nil {
 			return err
+		}
+		// now() is when this transaction began. The window is judged once more
+		// when every lock is its own.
+		var over bool
+		if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp() >= $1`, a.approvalExpiresAt).Scan(&over); err != nil {
+			return err
+		}
+		if over {
+			return errEscalationExpired
 		}
 		// The record keeps the proof it used up and the assertion it
 		// verified, once readmit has settled whether the effect needed one.
@@ -211,12 +233,50 @@ func needsStepUp(risk, effectType string) bool {
 		effectargs.WidensAuthority(effectType) || effectType == effectargs.GitHubPullRequestMerge
 }
 
+// onlyAPasskeyApproves reports an approval that takes the approver's own passkey
+// whatever Config.OwnerAssertionRequired. The Control Plane's issuer can mint
+// every other proof, and with it nobody may end a stop, or enrol a passkey that
+// could, in a tenant where a person has one. The claim asks again: a person may
+// have got one since the approval.
+func onlyAPasskeyApproves(ctx context.Context, tx *sql.Tx, a lockedAttempt) (bool, error) {
+	if a.effectType == effectargs.AuthorityLift {
+		return true, nil
+	}
+	if a.effectType != effectargs.AuthorityProvision {
+		return false, nil
+	}
+	var content []byte
+	var enrolled bool
+	err := tx.QueryRowContext(ctx, `SELECT arguments, EXISTS (SELECT 1 FROM authority_principal_credentials WHERE tenant_id = $1)
+		FROM authority_attempt_contents WHERE tenant_id = $1 AND attempt_id = $2`, a.tenantID, a.id).Scan(&content, &enrolled)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !enrolled {
+		return false, nil // readmit refuses an attempt without its content
+	}
+	if err != nil {
+		return false, err
+	}
+	plan, err := effectargs.ParsePlan(a.effectType, content)
+	if err != nil {
+		return false, nil // and one whose plan does not parse
+	}
+	return slices.ContainsFunc(plan.Principals, func(p effectargs.PlanPrincipal) bool { return len(p.Credentials) > 0 }), nil
+}
+
+// approvalNeedsProof: with Config.OwnerAssertionRequired every approval needs
+// the approver's passkey, whatever the risk. A mandate that sends an effect to a
+// human means that human, not whoever mints the decide token.
+func (s *Service) approvalNeedsProof(risk, effectType string) bool {
+	return s.cfg.OwnerAssertionRequired || needsStepUp(risk, effectType)
+}
+
+var errEscalationExpired = refuse(CodeFailedPrecondition, contracts.ReasonApprovalTimeout, "the escalation expired")
+
 var errStepUp = refuse(CodePermissionDenied, contracts.ReasonStepUpRequired,
 	"approving a high-risk, irreversible or authority-widening effect needs a valid step-up proof")
 
 var errOwnerAssertionRequired = refuse(CodePermissionDenied, contracts.ReasonOwnerAssertionRequired,
-	"approving a high-risk, irreversible or authority-widening effect needs the approver's own passkey assertion (owner_assertion), "+
-		"verified by the gateway; a step-up proof the Control Plane's issuer signs is not accepted for it")
+	"an approval needs the approver's own passkey assertion (owner_assertion), verified by the gateway; "+
+		"a decide token and a step-up proof that the Control Plane's issuer signs are not accepted in its place")
 
 // satisfyStepUp settles the step-up of an approval whose effect needs one
 // (§10.1, helm-tracker#334): the approver's verified owner assertion satisfies
@@ -251,48 +311,74 @@ type verifiedAssertion struct {
 	signCount uint32
 }
 
-// verifyOwnerAssertion verifies the approver's assertion in the approval's
-// transaction: the approver's own enrolled passkey (the row locked FOR UPDATE),
-// the challenge OwnerChallengeV1 of this tenant, approver, attempt and
-// digest, VerifyAssertion, then the assertion recorded once in
-// authority_token_replay and its counter stored. Any failure is
-// OWNER_ASSERTION_REQUIRED, and the transaction rolls back with nothing used.
-func (s *Service) verifyOwnerAssertion(ctx context.Context, tx *sql.Tx, caller Caller, a lockedAttempt, as OwnerAssertion) (*verifiedAssertion, error) {
-	refused := func(format string, args ...any) error {
-		return refuse(CodePermissionDenied, contracts.ReasonOwnerAssertionRequired, "the owner assertion is not accepted: "+format, args...)
-	}
+// verifyOwnerAssertion verifies, in the transaction of the act it is for, that
+// person's own enrolled passkey signed challenge: VerifyAssertion against the
+// credential's row, locked FOR UPDATE, whose counter is then stored. Every act
+// that takes an owner's assertion verifies it here.
+//
+// The assertion is accepted once: authority_token_replay keeps it until
+// expires, so challenge names an act that ends by then. It is recorded before
+// the credential is locked, because an approval has already locked the expired
+// rows of that table (its decide token): the same order for all, no deadlock.
+//
+// Any failure is OWNER_ASSERTION_REQUIRED, and the transaction rolls back with
+// nothing used.
+func (s *Service) verifyOwnerAssertion(ctx context.Context, tx *sql.Tx, person Caller, challenge []byte, expires time.Time, as OwnerAssertion) (*verifiedAssertion, error) {
 	if err := CheckAssertionShape(as); err != nil {
-		return nil, refused("%v", err)
+		return nil, refuseAssertion("%v", err)
 	}
-	cred, count, err := provision.LoadCredential(ctx, tx, caller.TenantID, as.CredentialID, true)
-	if errors.Is(err, provision.ErrNoCredential) {
-		return nil, refused("the tenant has no passkey with this credential id")
-	}
-	if err != nil {
-		return nil, err
-	}
-	if cred.PrincipalID != caller.PrincipalID {
-		return nil, refused("the passkey is not the approver's")
-	}
-	challenge := OwnerChallengeV1(caller.TenantID, caller.PrincipalID, a.id, a.approvalDigest)
-	next, err := VerifyAssertion(cred.Credential, count, as, challenge, s.cfg.OwnerOrigins...)
-	if err != nil {
-		return nil, refused("%v", err)
-	}
-	once := Token{Issuer: ownerAssertionIssuer, ID: hex.EncodeToString(signedPayloadDigest(as)), Scope: scopeOwnerAssertion, ExpiresAt: a.approvalExpiresAt}
-	if err := consumeToken(ctx, tx, caller.TenantID, once); err != nil {
-		var refusal *Error
-		if errors.As(err, &refusal) {
-			return nil, refused("this assertion was already presented")
+	once := Token{Issuer: ownerAssertionIssuer, ID: hex.EncodeToString(signedPayloadDigest(as)), Scope: scopeOwnerAssertion, ExpiresAt: expires}
+	if err := consumeToken(ctx, tx, person.TenantID, once); err != nil {
+		if _, ok := errors.AsType[*Error](err); ok {
+			return nil, refuseAssertion("this assertion was already presented, or its time is over")
 		}
 		return nil, err
 	}
+	cred, count, err := provision.LoadCredential(ctx, tx, person.TenantID, as.CredentialID, true)
+	if errors.Is(err, provision.ErrNoCredential) {
+		return nil, refuseAssertion("the tenant has no passkey with this credential id")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if cred.PrincipalID != person.PrincipalID {
+		return nil, refuseAssertion("the passkey is another person's")
+	}
+	if err := s.requireRooted(ctx, tx, person.TenantID, as.CredentialID); err != nil {
+		return nil, err
+	}
+	next, err := VerifyAssertion(cred.Credential, count, as, challenge, s.cfg.OwnerOrigins...)
+	if err != nil {
+		return nil, refuseAssertion("%v", err)
+	}
 	if next != count {
-		if err := provision.SetSignCount(ctx, tx, caller.TenantID, as.CredentialID, next); err != nil {
+		if err := provision.SetSignCount(ctx, tx, person.TenantID, as.CredentialID, next); err != nil {
 			return nil, err
 		}
 	}
 	return &verifiedAssertion{assertion: as, challenge: challenge, signCount: next}, nil
+}
+
+// requireRooted refuses, with Config.OwnerAssertionRequired on, a passkey that no
+// person stands behind (credentialRooted): what the Control Plane's
+// issuer enrolled alone while the setting was off has no power once it is on.
+func (s *Service) requireRooted(ctx context.Context, tx *sql.Tx, tenantID string, credentialID []byte) error {
+	if !s.cfg.OwnerAssertionRequired {
+		return nil
+	}
+	rooted, err := credentialRooted(ctx, tx, tenantID, credentialID)
+	if err != nil {
+		return err
+	}
+	if !rooted {
+		return refuseAssertion("no person stands behind this passkey's enrolment: neither the tenant's genesis nor a plan signed with such a passkey enrolled it. " +
+			"The operator can confirm it (helm-gateway confirm-passkey)")
+	}
+	return nil
+}
+
+func refuseAssertion(format string, args ...any) error {
+	return refuse(CodePermissionDenied, contracts.ReasonOwnerAssertionRequired, "the owner assertion is not accepted: "+format, args...)
 }
 
 // usable reports whether p is a proof of this contract: a helm.gateway.stepup
@@ -363,11 +449,11 @@ func (s *Service) readmit(ctx context.Context, tx *sql.Tx, a lockedAttempt, appr
 	}
 	args, err := validateArguments(a.effectType, a.target, content)
 	if err != nil {
-		return err
+		return refuse(CodeFailedPrecondition, contracts.ReasonSchemaViolation, "this gateway no longer reads the attempt's arguments, ask again: %v", err)
 	}
 	in := ProposeInput{
 		MandateID: a.mandateID, EffectType: a.effectType, Target: a.target, Arguments: content,
-		Quote: a.quote, Distinct: a.distinct,
+		Quote: a.quote, Distinct: a.distinct, mandateFree: a.liftOfAService(),
 	}
 	requester := a.originalCaller()
 	if requester.PrincipalID == projectionPrincipal {
@@ -421,6 +507,10 @@ func (s *Service) Cancel(ctx context.Context, caller Caller, token Token, attemp
 		default:
 			return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege, "the token's scope does not cover Cancel")
 		}
+		// What a session asked for outlives it (EndEpisode).
+		if err := requireOpenEpisode(ctx, tx, caller); err != nil {
+			return err
+		}
 		switch a.state {
 		case "DENIED", "REJECTED", "EXPIRED", "CANCELLED":
 			existing = true
@@ -428,15 +518,7 @@ func (s *Service) Cancel(ctx context.Context, caller Caller, token Token, attemp
 		case "ESCALATED":
 			return transition(ctx, tx, caller.TenantID, a.id, "ESCALATED", "CANCELLED", "")
 		case "ADMITTED":
-			if _, err := tx.ExecContext(ctx, `UPDATE authority_permits SET voided_at = now()
-				WHERE tenant_id = $1 AND attempt_id = $2 AND consumed_at IS NULL AND voided_at IS NULL`,
-				caller.TenantID, a.id); err != nil {
-				return err
-			}
-			if err := release(ctx, tx, caller.TenantID, a.id, "cancel"); err != nil {
-				return err
-			}
-			return transition(ctx, tx, caller.TenantID, a.id, "ADMITTED", "CANCELLED", "")
+			return cancelAdmitted(ctx, tx, caller.TenantID, a.id, "cancel", "")
 		}
 		return refuse(CodeFailedPrecondition, "", "an attempt in %s can no longer be cancelled; a dispatched call cannot be retracted", a.state)
 	})
@@ -445,6 +527,66 @@ func (s *Service) Cancel(ctx context.Context, caller Caller, token Token, attemp
 	}
 	attempt, err := s.Get(ctx, caller, attemptID)
 	return attempt, existing, err
+}
+
+// cancelAdmitted voids an admitted attempt's unused permit and releases every
+// exposure it holds. The caller holds the attempt's row lock.
+func cancelAdmitted(ctx context.Context, tx *sql.Tx, tenantID, attemptID, cause string, reason contracts.ReasonCode) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE authority_permits SET voided_at = now(), void_reason_code = NULLIF($3, '')
+		WHERE tenant_id = $1 AND attempt_id = $2 AND consumed_at IS NULL AND voided_at IS NULL`,
+		tenantID, attemptID, string(reason)); err != nil {
+		return err
+	}
+	if err := release(ctx, tx, tenantID, attemptID, cause); err != nil {
+		return err
+	}
+	return transition(ctx, tx, tenantID, attemptID, "ADMITTED", "CANCELLED", reason)
+}
+
+// cancelUnsent cancels an admitted attempt that the gateway will not send,
+// though nobody decided against the act: the same work may propose it again.
+// An attempt that a person or its own requester cancelled stays the answer.
+func cancelUnsent(ctx context.Context, tx *sql.Tx, tenantID, attemptID, cause string, reason contracts.ReasonCode) error {
+	if err := cancelAdmitted(ctx, tx, tenantID, attemptID, cause, reason); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE authority_effect_attempts SET certainly_failed = true
+		WHERE tenant_id = $1 AND attempt_id = $2`, tenantID, attemptID)
+	return err
+}
+
+// CancelReaching cancels the workspace's admitted attempts whose target reaches
+// reports true for: an account was disconnected, so their permits are voided
+// and their reservations released. Nothing was sent, so each act may be
+// proposed again.
+func (s *Service) CancelReaching(ctx context.Context, tenantID, workspaceID string, reaches func(target string) bool) error {
+	return s.inTenant(ctx, tenantID, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT attempt_id, target FROM authority_effect_attempts
+			WHERE tenant_id = $1 AND workspace_id = $2 AND state = 'ADMITTED' ORDER BY attempt_id FOR UPDATE`, tenantID, workspaceID)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = rows.Close() }()
+		var ids []string
+		for rows.Next() {
+			var id, target string
+			if err := rows.Scan(&id, &target); err != nil {
+				return err
+			}
+			if reaches(target) {
+				ids = append(ids, id)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if err := cancelUnsent(ctx, tx, tenantID, id, "connection-revoked", contracts.ReasonPreconditionFailed); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // transition moves the attempt from one state to another and bumps its
@@ -472,9 +614,12 @@ func release(ctx context.Context, tx *sql.Tx, tenantID, attemptID, cause string)
 // confirmed, in the transaction that makes the transition (ADR-0003). Each
 // move is a reversing held posting and, for confirmed, a confirmed posting of
 // the same amount; the counter moves the amount out of reserved, and into
-// used for confirmed.
+// used for confirmed. A distinct value keeps its place in used even when the
+// attempt's exposure is released: the value stays recorded as seen, so a later
+// call that names it adds nothing, and to give its place back would admit one
+// value more each time.
 func settleHeld(ctx context.Context, tx *sql.Tx, tenantID, attemptID, kind, cause string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.measure='sum' AND l.window_kind<>'none'
+	rows, err := tx.QueryContext(ctx, `SELECT e.limit_id::text, e.bucket_start, e.amount, l.measure='sum' AND l.window_kind<>'none', l.measure='distinct'
 		FROM authority_exposures e JOIN authority_limits l USING (tenant_id,limit_id)
 		WHERE e.tenant_id = $1 AND e.attempt_id = $2 AND e.kind = 'held'
 		ORDER BY e.limit_id, e.bucket_start FOR UPDATE OF e`, tenantID, attemptID)
@@ -486,14 +631,16 @@ func settleHeld(ctx context.Context, tx *sql.Tx, tenantID, attemptID, kind, caus
 		start   time.Time
 		amount  int64
 		rolling bool
+		stays   bool // the amount moves into used, not back to the limit
 	}
 	var exposures []held
 	for rows.Next() {
 		var h held
-		if err := rows.Scan(&h.limitID, &h.start, &h.amount, &h.rolling); err != nil {
+		if err := rows.Scan(&h.limitID, &h.start, &h.amount, &h.rolling, &h.stays); err != nil {
 			_ = rows.Close()
 			return err
 		}
+		h.stays = h.stays || kind == "confirmed"
 		exposures = append(exposures, h)
 	}
 	if err := rows.Close(); err != nil {
@@ -506,11 +653,11 @@ func settleHeld(ctx context.Context, tx *sql.Tx, tenantID, attemptID, kind, caus
 			}
 		}
 	}
-	used := int64(0)
-	if kind == "confirmed" {
-		used = 1
-	}
 	for _, h := range exposures {
+		used := int64(0)
+		if h.stays {
+			used = 1
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE authority_counters SET reserved = reserved - $4, used = used + $4 * $5
 			WHERE tenant_id = $1 AND limit_id = $2 AND bucket_start = $3`, tenantID, h.limitID, h.start, h.amount, used); err != nil {
 			return err
@@ -572,6 +719,15 @@ func consumeToken(ctx context.Context, tx *sql.Tx, tenantID string, token Token)
 	if n, err := res.RowsAffected(); err != nil || n != 1 {
 		return refuseUsedToken()
 	}
+	// now() is when this transaction began. One that waited since then may find
+	// the record of an earlier use purged by another act, so the token is
+	// compared with the time once more, after its own record is written.
+	if err := tx.QueryRowContext(ctx, `SELECT $1::timestamptz < clock_timestamp() - interval '30 seconds'`, token.ExpiresAt).Scan(&stale); err != nil {
+		return err
+	}
+	if stale {
+		return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege, "the token has expired")
+	}
 	return nil
 }
 
@@ -593,8 +749,9 @@ func checkUnused(ctx context.Context, tx *sql.Tx, tenantID string, token Token) 
 	return nil
 }
 
-// requireActiveHuman: approvers and operators are active human principals of
-// the tenant, per the gateway's own principal rows, never a token claim.
+// requireActiveHuman: approvers, operators and people who connect accounts are
+// active human principals of the tenant, per the gateway's own principal rows,
+// never a token claim.
 func requireActiveHuman(ctx context.Context, tx *sql.Tx, caller Caller, role string) error {
 	var kind, status string
 	err := tx.QueryRowContext(ctx, `SELECT kind, status FROM authority_principals WHERE tenant_id = $1 AND principal_id = $2`,
@@ -603,6 +760,25 @@ func requireActiveHuman(ctx context.Context, tx *sql.Tx, caller Caller, role str
 		return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege, "%s must be an active human principal of the tenant", role)
 	}
 	return err
+}
+
+// requireNoStop refuses the act of a person when a stop covers one of
+// principals: the person, or a workload that carries the act. who names them in
+// the refusal.
+func requireNoStop(ctx context.Context, tx *sql.Tx, tenantID, who string, principals ...string) error {
+	stops, err := principalStops(ctx, tx, tenantID, principals...)
+	if err != nil {
+		return err
+	}
+	if len(stops) > 0 {
+		return refuse(CodePermissionDenied, contracts.ReasonEmergencyStopFenced, "%s is stopped", who)
+	}
+	return nil
+}
+
+// liftOfAService reports a lift that a service asked for: it has no mandate.
+func (a lockedAttempt) liftOfAService() bool {
+	return a.effectType == effectargs.AuthorityLift && a.mandateID == ""
 }
 
 // lockedAttempt is an attempt row locked FOR UPDATE, with the database time.

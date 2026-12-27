@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -79,10 +80,11 @@ func TestPostgresTwoWorkItemsKeepUnresolvedExposureAcrossWindows(t *testing.T) {
 	go func() {
 		resp, err := requestOnce(url+"/v1/messages", workerHeaders(tokenAgent), budgetMessage("first work", 500))
 		if err == nil {
-			_, _ = io.Copy(io.Discard, resp.Body)
+			body, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()
-			if resp.StatusCode != http.StatusBadGateway {
-				err = fmt.Errorf("lost acknowledgement returned HTTP %d", resp.StatusCode)
+			// Its hold stays, so it is not the 502 of a call that never left.
+			if resp.StatusCode != http.StatusGatewayTimeout || !strings.Contains(string(body), "no answer came back") {
+				err = fmt.Errorf("lost acknowledgement returned HTTP %d: %s", resp.StatusCode, body)
 			}
 		}
 		finished <- err

@@ -138,10 +138,10 @@ content holds a digest and a size, never a prompt.
    listed below. When the request may write a
    prompt cache (any decoded JSON key of it is `cache_control`, so an escaped
    spelling cannot avoid this), the input rate is the dearest of the input and
-   cache-write prices; on an `anthropic` or `openai-compatible` route that
-   names no cache-write price, those are Anthropic's published premium, 1.25
-   times the input price for a 5-minute write and 2 times for a 1-hour
-   write. The quote names a zero amount for every other unit the mandate
+   cache-write prices. OpenAI writes its cache unasked, so on an `openai`
+   route the input rate always covers its shorter write. A route that names no
+   cache-write price gets the provider's published premium, and an `openai`
+   route its long-context tariff (see the prices below). The quote names a zero amount for every other unit the mandate
    chain sums.
 4. Propose the attempt under the key `mi:<scope>:<request sha256>:<n>`. The
    mandates, limits, stops and idempotency of any other effect apply. `DENIED`
@@ -178,16 +178,18 @@ and bills above its hold is a bug:
   more input tokens than their bytes; the gateway cannot read what they
   decrypt to.
 - A prompt-cache write bills at most the route's cache-write price: the
-  configured one, or on an `anthropic` or `openai-compatible` route that names
-  none, 1.25 times input for a 5-minute write and 2 times for a 1-hour write.
-  On an `openai-compatible` route the gateway reads no cache-write count from
-  the usage, so a write is settled at the input price; the hold still covers
-  it.
+  configured one, or the published premium for a route that names none. A
+  usage report whose written tokens do not fit into its input tokens has no
+  price, so the call keeps its hold as an estimate. So does a report with the
+  input count and no output count, or the reverse; the output count that an
+  Anthropic stream opens with is a placeholder and does not count. An upstream
+  that reports no written tokens is settled at the input price.
 - The route's price is the provider's highest for a request of
-  `max_request_bytes` on the tier the gateway sends or leaves: a provider that
-  charges more above a context length needs that price on the route, and on
-  an `openai-compatible` route an absent service tier is assumed to bill at
-  the route's price.
+  `max_request_bytes` on the tier the gateway sends or leaves. OpenAI's higher
+  tariff for a long context is priced, so an `openai` route names the price
+  below the mark. Another provider that charges more above a context length
+  needs that price on the route, and on an `openai-compatible` route an absent
+  service tier is assumed to bill at the route's price.
 - An input item that carries its content is billed for that content, not for
   a stored item of the same id.
 - Headers other than `anthropic-beta` change nothing the provider bills;
@@ -207,6 +209,11 @@ resolved. A rolling sum limit continues to count that estimate and any open
 reservation from an earlier bucket. Confirmed usage belongs to the original
 admission bucket. Repeated delivery of a final usage report posts the correction
 once.
+
+When the database does not take a settlement, the gateway writes it again until
+the call's fence, two minutes after its `call_timeout`. The client does not wait
+for that. A gateway process that ends before leaves the call `UNKNOWN` with its
+hold.
 
 A completed response retained in `authority_model_replays` can satisfy the
 same request in the same scope without contacting the provider. Replay is
@@ -272,12 +279,21 @@ a refusal; at most 1 MiB):
 - A route id is what a mandate's targets name; a request's model may be the id
   or the provider's own model id. Prices are integer
   `usd_micros_per_million_tokens`, so no tariff is rounded; an unpriced route is
-  refused. `cache_read` defaults to the input price. `cache_write_5m` and
-  `cache_write_1h` default, on an `anthropic` or `openai-compatible` route, to
-  Anthropic's published premium (1.25 times the input price, rounded up, and 2
-  times), because the provider or an upstream that passes Anthropic's tariff
-  through bills a write above the input price; on an `openai` route they
-  default to the input price, as OpenAI bills no write.
+  refused. `cache_read` defaults to the input price. `cache_write_5m` prices a
+  write of the shorter lifetime (5 minutes at Anthropic, 30 minutes at OpenAI)
+  and `cache_write_1h` of the longer (1 hour, 12 hours). They default to the
+  published premium: 1.25 times the input price, rounded up, and 2 times, or 2.5
+  times on an `openai` route. OpenAI writes its cache without a marker in the
+  request, so a hold on an `openai` route covers the shorter write. An
+  `openai-compatible` route that forwards to such a provider names
+  `cache_write_5m` to get the same hold. `long_context_above` is the number of
+  input tokens above which OpenAI bills the whole request at 2 times the input
+  prices and 1.5 times the output price. An `openai` route defaults to OpenAI's
+  mark, 272,000, so its prices are the ones below the mark. For a model without
+  this surcharge, set it to twice `max_request_bytes`: a hold counts bytes as
+  tokens and adds a floor for each image and tool. Another route has no surcharge unless it names the mark.
+- The gateway sends the provider the route's `model`, whichever name the request
+  used.
 - An OpenRouter route can set `openrouter_upstream` to an object containing the
   provider's base `slug` from the OpenRouter endpoint catalogue and its reported
   display `name`. The gateway sends the configured model and the provider object

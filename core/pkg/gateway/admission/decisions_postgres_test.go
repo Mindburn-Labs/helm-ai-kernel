@@ -179,7 +179,9 @@ func TestPostgresApproveRereadsStopsAndTheMandate(t *testing.T) {
 	if got.Permit != nil || got.Approval == nil {
 		t.Fatalf("stopped re-admission = %+v", got)
 	}
-	must(t, f.rows.Lift(ctx, tenantA, stop.ID, authorityrows.WideningApproval{RequesterID: "agent-a", ApproverID: "human-c"}))
+	must(t, f.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+		return tx.Lift(ctx, stop.Scope, []uuid.UUID{stop.ID}, authorityrows.WideningApproval{RequesterID: "agent-a", ApproverID: "human-c"})
+	}))
 
 	b := f.escalated("revoked")
 	must(t, f.rows.Revoke(ctx, tenantA, f.mandate.ID))
@@ -393,5 +395,55 @@ func TestPostgresSingleUseSurvivesClockSkew(t *testing.T) {
 	wantRefusal(t, "a replay inside the window", err, CodePermissionDenied, contracts.ReasonInsufficientPrivilege)
 	if got, _ := f.svc.Get(ctx, human, b.ID); got.State != "ESCALATED" {
 		t.Fatalf("a replayed token decided another attempt: %s", got.State)
+	}
+}
+
+// A single-use token is used once, also by a request that began while its record
+// was kept, waited for a row, and went on after another act had purged the
+// record: the token is over by then.
+func TestPostgresASingleUseTokenIsUsedOnceAcrossThePurge(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	must(t, f.rows.CreateEffectType(ctx, tenantA, effectargs.AuthorityLift, authorityrows.RiskLow))
+	mandate := f.rootMandate(tenantA, "human-c", authorityrows.Terms{
+		EffectTypes: []string{effectargs.AuthorityLift}, ValidFrom: f.now.Add(-time.Hour), ValidUntil: f.now.Add(24 * time.Hour)})
+	stop, _, err := f.svc.Stop(ctx, operator, stopToken(), StopInput{IdempotencyKey: "s", ScopeKind: "effect_type", ScopeKey: noteType, Reason: "incident"})
+	must(t, err)
+	waiting := f.escalated("waits")
+	var now time.Time
+	must(t, f.owner.QueryRow(`SELECT clock_timestamp()`).Scan(&now))
+	token := stopToken()
+	token.ExpiresAt = now.Add(-24 * time.Second) // accepted for six seconds more
+	lift := func(key string) error {
+		_, _, err := f.svc.Lift(ctx, operator, token, LiftInput{IdempotencyKey: key, StopID: stop.ID, MandateID: mandate.ID.String()})
+		return err
+	}
+	must(t, lift("lift-1"))
+	wantRefusal(t, "control: a second use", lift("lift-2"), CodePermissionDenied, contracts.ReasonInsufficientPrivilege)
+
+	act, err := f.owner.Begin()
+	must(t, err)
+	defer func() { _ = act.Rollback() }()
+	var pid int
+	must(t, act.QueryRow(`SELECT pg_backend_pid() FROM authority_mandates WHERE mandate_id = $1 FOR UPDATE`, mandate.ID).Scan(&pid))
+	done := make(chan error, 1)
+	go func() { done <- lift("lift-3") }()
+	for blocked := 0; blocked == 0; time.Sleep(10 * time.Millisecond) {
+		select {
+		case err := <-done:
+			t.Fatalf("the request did not wait for the mandate's row: %v", err)
+		default:
+		}
+		must(t, f.owner.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&blocked))
+	}
+	for over := false; !over; time.Sleep(50 * time.Millisecond) {
+		must(t, f.owner.QueryRow(`SELECT clock_timestamp() > $1::timestamptz + interval '31 seconds'`, token.ExpiresAt).Scan(&over))
+	}
+	_, _, err = f.svc.Reject(ctx, approverB, decideToken("helm.gateway.decide"), approval(waiting, "no"))
+	must(t, err) // an act with a single-use token purges the records that are over
+	must(t, act.Rollback())
+	wantRefusal(t, "a request that waited across the purge", <-done, CodePermissionDenied, contracts.ReasonInsufficientPrivilege)
+	if n := f.count(tenantA, `SELECT count(*) FROM authority_effect_attempts WHERE effect_type = $1`, effectargs.AuthorityLift); n != 1 {
+		t.Fatalf("one token made %d lifts", n)
 	}
 }

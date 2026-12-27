@@ -135,22 +135,24 @@ func TestPostgresApprovalBindsRepositoryAndBranchBase(t *testing.T) {
 	}
 
 	// Positive control: the originally approved request still dispatches,
-	// reads back successfully and is not dispatched a second time on retry.
+	// reads back successfully and is not dispatched a second time on retry. The
+	// credential is asked for six times: for the reads, before the blob, the tree,
+	// the commit and the ref, and for the read-back.
 	dispatched, err := client.Dispatch(ctx, withToken(&gatewayv1.DispatchRequest{AttemptId: first.GetAttemptId()}, executor))
 	must(t, err)
 	wantAttempt(t, "the originally approved request dispatches", dispatched.Msg.GetAttempt(), "OBSERVED", gatewayv1.EffectOutcome_EFFECT_OUTCOME_SUCCEEDED, "")
-	if dispatched.Msg.GetExisting() || github.dispatchCalls.Load() != 1 || github.observeCalls.Load() != 1 || github.credentialCalls.Load() != 2 || github.branchWrites("helm/binding") != 1 {
+	if dispatched.Msg.GetExisting() || github.dispatchCalls.Load() != 1 || github.observeCalls.Load() != 1 || github.credentialCalls.Load() != 6 || github.branchWrites("helm/binding") != 1 {
 		t.Fatalf("the original request did not dispatch exactly once: existing=%v dispatches=%d observations=%d credentials=%d writes=%d", dispatched.Msg.GetExisting(), github.dispatchCalls.Load(), github.observeCalls.Load(), github.credentialCalls.Load(), github.branchWrites("helm/binding"))
 	}
 	again, err := client.Dispatch(ctx, withToken(&gatewayv1.DispatchRequest{AttemptId: first.GetAttemptId()}, executor))
 	must(t, err)
-	if !again.Msg.GetExisting() || github.dispatchCalls.Load() != 1 || github.observeCalls.Load() != 1 || github.credentialCalls.Load() != 2 || github.branchWrites("helm/binding") != 1 {
+	if !again.Msg.GetExisting() || github.dispatchCalls.Load() != 1 || github.observeCalls.Load() != 1 || github.credentialCalls.Load() != 6 || github.branchWrites("helm/binding") != 1 {
 		t.Fatal("a retry dispatched the original request again")
 	}
 	baseApproved, err := approve(base.GetAttemptId(), base.GetPendingApproval().GetApprovalDigest())
 	must(t, err)
 	wantAttempt(t, "the changed base can receive its own approval", baseApproved.Msg.GetAttempt(), "ADMITTED", gatewayv1.EffectOutcome_EFFECT_OUTCOME_UNSPECIFIED, "")
-	if github.dispatchCalls.Load() != 1 || github.observeCalls.Load() != 1 || github.credentialCalls.Load() != 2 {
+	if github.dispatchCalls.Load() != 1 || github.observeCalls.Load() != 1 || github.credentialCalls.Load() != 6 {
 		t.Fatal("approving the changed base dispatched it")
 	}
 }
@@ -160,12 +162,7 @@ func TestPostgresDraftApprovalBindsReviewedDestination(t *testing.T) {
 	for _, variant := range []string{"base", "fork"} {
 		t.Run(variant, func(t *testing.T) {
 			github := newBindingGitHub(t)
-			installations, err := json.Marshal(map[string]any{"installations": []map[string]any{
-				{"tenant_id": "tenant-a", "owner": "Mindburn-Labs", "installation_id": 7, "repositories": []string{"Mindburn-Labs/example"}},
-				{"tenant_id": "tenant-a", "owner": "Another-Owner", "installation_id": 8, "repositories": []string{"Another-Owner/example"}},
-			}})
-			must(t, err)
-			client, iss, db := newWire(t, admission.Config{Adapters: []adapters.Adapter{github}, Credentials: github.credentials(t, installations)})
+			client, iss, db := newWire(t, admission.Config{Adapters: []adapters.Adapter{github}, Credentials: github.credentials(t)})
 			ctx := context.Background()
 			rows, err := authorityrows.New(db)
 			must(t, err)
@@ -365,13 +362,14 @@ func TestPostgresDraftApprovalBindsReviewedDestination(t *testing.T) {
 			}
 
 			// Count from the prerequisite baseline: exactly one draft effect,
-			// with no extra dispatch/readback on the original's retry.
+			// with no extra dispatch/readback on the original's retry. The credential
+			// is asked for the reads, before the write and for the read-back.
 			for call := 0; call < 2; call++ {
 				result, err := client.Dispatch(ctx, withToken(&gatewayv1.DispatchRequest{AttemptId: first.GetAttemptId()}, executor))
 				must(t, err)
 				wantAttempt(t, "original draft positive control", result.Msg.GetAttempt(), "OBSERVED", gatewayv1.EffectOutcome_EFFECT_OUTCOME_SUCCEEDED, "")
 				if result.Msg.GetExisting() != (call == 1) || github.dispatchCalls.Load() != dispatches+1 ||
-					github.observeCalls.Load() != observations+1 || github.credentialCalls.Load() != credentials+2 || github.pullWrites("helm/reviewed-destination") != 1 {
+					github.observeCalls.Load() != observations+1 || github.credentialCalls.Load() != credentials+3 || github.pullWrites("helm/reviewed-destination") != 1 {
 					t.Fatal("the original reviewed draft did not execute exactly once")
 				}
 			}

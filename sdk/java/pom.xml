@@ -6,7 +6,7 @@
 
     <groupId>io.github.mindburnlabs</groupId>
     <artifactId>helm-sdk</artifactId>
-    <version>0.14.1</version>
+    <version>0.15.0</version>
     <packaging>jar</packaging>
 
     <name>HELM SDK</name>

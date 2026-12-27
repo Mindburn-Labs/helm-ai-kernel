@@ -37,8 +37,8 @@ const (
 	GitHubPullRequestCreate       = "github.pull_request.create"
 	GitHubPullRequestMerge        = "github.pull_request.merge"
 	GitHubRepositoryGet           = "github.repository.get"
-	// AuthorityLift lifts one stop (Lift, HELM-751 s3b). Its target is
-	// "stop:<stop_id>".
+	// AuthorityLift ends the active stops of one scope (Lift). Its target is
+	// "stop:<stop_id>", one of them.
 	AuthorityLift = "helm.authority.lift"
 	// ModelInference is one call to a model API through the model gateway
 	// (HELM-752). Its target is the priced route.
@@ -151,21 +151,8 @@ func Validate(effectType, target string, raw []byte) (map[string]any, error) {
 			}
 		}
 	case AuthorityLift:
-		var args AuthorityLiftArgs
-		if err := requireExactKeys(raw, "schema", "stop_id"); err != nil {
+		if _, err := ParseAuthorityLift(raw, target); err != nil {
 			return nil, err
-		}
-		if err := strictDecode(raw, &args); err != nil {
-			return nil, err
-		}
-		if err := constant("schema", args.Schema, "helm.authority.lift.v1"); err != nil {
-			return nil, err
-		}
-		if err := match("stop_id", args.StopID, uuidPattern); err != nil {
-			return nil, err
-		}
-		if target != "stop:"+*args.StopID {
-			return nil, invalid("target must be stop:<stop_id>")
 		}
 	case ModelInference:
 		var args ModelInferenceArgs
@@ -225,14 +212,6 @@ type BranchFile struct {
 	Path        *string `json:"path"`
 	Mode        *string `json:"mode"`
 	ContentUTF8 *string `json:"content_utf8"`
-}
-
-// AuthorityLiftArgs is helm.authority.lift v1: the stop to lift. Contract 5
-// will version the full authority-change payloads; this is the one the
-// gateway's Lift writes.
-type AuthorityLiftArgs struct {
-	Schema *string `json:"schema"`
-	StopID *string `json:"stop_id"`
 }
 
 // RepositoryGet is github.repository.get v1, a read.

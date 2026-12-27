@@ -98,6 +98,19 @@ func TestPostgresApprovedPullWritesFailClosedOnHeadAndArgumentDrift(t *testing.T
 			} else {
 				args["title"] = "Different reviewed title"
 			}
+			// While the head is still moved, the changed request is refused
+			// before anyone is asked to approve it.
+			stale, failed := e.callTool(t, tokenSeat1Ep1, "drift-stale", s.tool, changed).structured(t)
+			if !failed || stale["status"] != "refused" || stale["reason_code"] != string(contracts.ReasonPreconditionFailed) || stale["attempt_id"] != nil {
+				t.Fatalf("a request for a moved head was not refused outright: %v failed=%t", stale, failed)
+			}
+			if tc.effectType == effectargs.GitHubPullRequestMerge {
+				fake.EditPull(fake.PullNumber(head), func(p *testkit.PullRequest) {
+					p.HeadSHA = args["head_sha"].(string)
+				})
+			} else {
+				fake.RewindBranch(head)
+			}
 			second, failed := e.callTool(t, tokenSeat1Ep1, "drift-a2", s.tool, changed).structured(t)
 			if failed || second["status"] != "escalated" {
 				t.Fatalf("changed request did not need its own approval: %v failed=%t", second, failed)

@@ -220,6 +220,18 @@ func TestDecideAllowsDeniesAndEscalatesInOrder(t *testing.T) {
 			in.Chain = append(in.Chain, child)
 			return in
 		}, Allow, ""},
+		{"a service on a mandate it delegates from", func(_ *testing.T, in Input) Input {
+			in.PrincipalKind, in.Chain[0].Mandate.Delegates = string(mandates.PrincipalService), true
+			return in
+		}, Deny, contracts.ReasonInsufficientPrivilege},
+		{"a service on a mandate of its own", func(_ *testing.T, in Input) Input {
+			in.PrincipalKind = string(mandates.PrincipalService)
+			return in
+		}, Allow, ""},
+		{"an agent on a mandate it delegates from", func(_ *testing.T, in Input) Input {
+			in.PrincipalKind, in.Chain[0].Mandate.Delegates = string(mandates.PrincipalAgent), true
+			return in
+		}, Allow, ""},
 	} {
 		got := Decide(test.edit(t, decideBase(t)))
 		if got.Verdict != test.verdict || got.Reason != test.reason {

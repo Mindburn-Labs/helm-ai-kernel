@@ -124,26 +124,3 @@ func (w *TONWallets) Token(_ context.Context, tenantID string, effect adapters.E
 	}
 	return secret, nil
 }
-
-// Source is a connection custody, as admission.Credentials.
-type Source interface {
-	Token(ctx context.Context, tenantID string, effect adapters.Effect) (string, error)
-}
-
-// Routed sends a TON effect to the wallet custody and every other effect to
-// the default (GitHub) custody. A custody left nil answers with an error.
-type Routed struct {
-	Default, TON Source
-}
-
-// Token implements the custody interface.
-func (r Routed) Token(ctx context.Context, tenantID string, effect adapters.Effect) (string, error) {
-	src := r.Default
-	if strings.HasPrefix(effect.EffectType, tonActonPrefix) {
-		src = r.TON
-	}
-	if src == nil {
-		return "", errors.New("custody: no credential source for this effect type")
-	}
-	return src.Token(ctx, tenantID, effect)
-}

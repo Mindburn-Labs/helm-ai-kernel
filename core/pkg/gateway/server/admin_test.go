@@ -8,8 +8,8 @@ package server
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -27,7 +27,7 @@ type declared []adapters.Declaration
 func (d declared) Declarations() []adapters.Declaration { return d }
 
 func (declared) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, errors.New("not used")
+	return &adapters.Preparation{}, nil
 }
 
 func (declared) Dispatch(context.Context, adapters.TokenSource, adapters.Effect, []byte) adapters.DispatchResult {
@@ -197,5 +197,33 @@ func TestAdminHandlerMountsTheService(t *testing.T) {
 	path, handler := (&AdminServer{}).Handler()
 	if path != gatewayv1.AuthorityAdminServiceName+"/" && path != "/"+gatewayv1.AuthorityAdminServiceName+"/" || handler == nil {
 		t.Fatalf("Handler() = %q, %v", path, handler)
+	}
+}
+
+type reading struct{ declared }
+
+func (reading) Assess(adapters.Effect) (adapters.Assessment, error) {
+	return adapters.Assessment{}, nil
+}
+
+// Whoever writes a mandate learns from the catalogue whose number a limit counts.
+func TestTheCatalogSaysWhoseAmountALimitCounts(t *testing.T) {
+	const callers = "count the amounts the caller quotes"
+	effect := func(name string) adapters.Declaration {
+		return adapters.Declaration{EffectType: name, Description: "Pays.", Grantable: true}
+	}
+	fixed, authority, model := effect("probe.fixed"), effect("probe.authority"), effect(effectargs.ModelInference)
+	fixed.Quote, authority.Grantable = []adapters.Amount{{Unit: "runs", Amount: 1}}, false
+	catalog, err := BuildCatalog([]adapters.Adapter{declared{effect("probe.blind")}, declared{fixed}, declared{authority}, declared{model}, reading{declared{effect("probe.read")}}})
+	must(t, err)
+	for _, got := range catalog {
+		var want bool
+		switch got.GetEffectType() {
+		case "probe.blind", "probe.fixed":
+			want = true
+		}
+		if d := got.GetDescription(); strings.Contains(d, callers) != want || !strings.HasPrefix(d, "Pays.") || strings.Contains(d, "never less") != (got.GetEffectType() == "probe.fixed") {
+			t.Errorf("%s: %q", got.GetEffectType(), d)
+		}
 	}
 }

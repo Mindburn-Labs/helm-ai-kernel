@@ -1,12 +1,12 @@
 package shellscan
 
 import (
+	"cmp"
 	"fmt"
-	"io"
 	"net/url"
-	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
@@ -37,6 +37,9 @@ const (
 // maxWrapperDepth bounds recursive unwrapping of eval / sh -c payloads so
 // adversarial nesting cannot exhaust the classifier.
 const maxWrapperDepth = 8
+
+// maxReasons bounds the reasons kept for one decision.
+const maxReasons = 64
 
 // Command is one statically classified command node from the parsed AST.
 type Command struct {
@@ -88,6 +91,19 @@ type Result struct {
 	// protects, or empty. It is set whatever command or syntax carried the
 	// reference, and no effect class describes it: the caller refuses.
 	ProtectedPath string
+	// RefusedScripts are the script files whose own text is a reason of the
+	// decision, up to a small number of them. A caller that comes to vouch for
+	// all of them (ScriptTrust) gets no such reason again.
+	RefusedScripts []ScriptFile
+	// ScriptCommands are the commands seen in the script files that were judged
+	// by their text, and the strings of programs read as commands.
+	ScriptCommands []Command
+	// InstructionWrites are the files the command writes that a coding agent
+	// takes its instructions from.
+	InstructionWrites []string
+	// KeptRecord is set when the command changes what the guard's KeepTree
+	// keeps.
+	KeptRecord string
 }
 
 // legacyNeedles is the pre-AST substring list from hook_cmd.go, kept verbatim
@@ -140,22 +156,16 @@ var sensitiveFileRules = []string{
 	".mcp.json",
 	".claude.json",
 	"managed-settings.json",
+	"sdkman-init.sh",
 }
 
 // sensitivePathRules match the normalized write target resolved against the
-// working directory: repository internals, agent hook and client
-// configuration, credential directories, and scheduler, privilege and
-// autostart locations.
+// working directory: repository internals, credential directories, and
+// scheduler, privilege and autostart locations. agentConfigRules are matched
+// with them.
 var sensitivePathRules = []string{
 	".git/",
 	".ssh/",
-	".claude/settings.json",
-	".claude/settings.local.json",
-	".codex/hooks.json",
-	".codex/config.toml",
-	".hermes/config.yaml",
-	".dsh/hooks.json",
-	".dsh/cordis.patch.yml",
 	".aws/credentials",
 	".aws/config",
 	".kube/config",
@@ -174,6 +184,7 @@ var sensitivePathRules = []string{
 	"/var/spool/cron/",
 	"/usr/lib/cron/",
 	"/etc/sudoers",
+	"nvm/nvm.sh",
 }
 
 // SensitiveWriteTarget reports whether writing target could rewrite
@@ -217,9 +228,11 @@ func sensitiveWriteSpelling(target, cwd string) (string, bool) {
 	// Wrapping in slashes lets a directory rule such as ".git/" match the
 	// directory itself as well as anything below it.
 	wrapped := "/" + strings.ToLower(resolved) + "/"
-	for _, rule := range sensitivePathRules {
-		if strings.Contains(wrapped, rule) {
-			return rule, true
+	for _, rules := range [][]string{sensitivePathRules, agentConfigRules} {
+		for _, rule := range rules {
+			if strings.Contains(wrapped, rule) {
+				return rule, true
+			}
 		}
 	}
 	return "", false
@@ -323,7 +336,7 @@ func newCollector(cwd string, opts []Option) *collector {
 	if cwd != "" {
 		cwd = path.Clean(cwd)
 	}
-	c := &collector{parseOK: true, cwd: cwd}
+	c := &collector{parseOK: true, cwd: cwd, work: newWorkBudget()}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -334,6 +347,10 @@ func (c *collector) result() Result {
 	if c.quotedEndpoint && c.nameReference {
 		c.decide(ghComputedArgument)
 	}
+	if c.work.spent() {
+		c.recordDestructiveEffect()
+		c.decide("reading what it runs takes more work than one call may ask for (fail-closed)")
+	}
 	effectFacts, factCrossesIndirection := classifyEffectFacts(c.commands, c.facts, c.env)
 	if len(effectFacts) > 0 && (c.hasIndirection || factCrossesIndirection) {
 		// Parsed syntax can identify a potential effect, but it cannot prove
@@ -342,6 +359,7 @@ func (c *collector) result() Result {
 		// the fact into a runtime claim.
 		c.decide("shell effect crosses an indirection boundary (fail-closed)")
 	}
+	c.protectedPath = cmp.Or(c.protectedPath, c.work.protected)
 	res := Result{
 		Decide:                  c.decideFlag || len(effectFacts) > 0 || c.protectedPath != "",
 		Reason:                  strings.Join(c.reasons, "; "),
@@ -353,6 +371,10 @@ func (c *collector) result() Result {
 		SensitiveTarget:         c.sensitiveTarget,
 		RequiresShellPermission: c.requiresShellPermission,
 		ProtectedPath:           c.protectedPath,
+		RefusedScripts:          c.work.refused,
+		ScriptCommands:          c.work.scripted,
+		InstructionWrites:       c.work.instructions,
+		KeptRecord:              c.work.record,
 	}
 	if res.Reason == "" && len(effectFacts) > 0 {
 		res.Reason = effectFacts[0].Reason
@@ -366,37 +388,25 @@ func (c *collector) guardText(text string) {
 	if c.protectedPath != "" {
 		return
 	}
-	if rule, ok := c.guard.MatchText(text); ok {
+	if rule, ok := c.guard.matchCommandText(text); ok {
 		c.protectedPath = rule
+	}
+	if rule, ok := c.guard.MatchKeptText(text); ok {
+		c.work.recordNamed, c.work.typed = rule, text
 	}
 }
 
-// maxGuardedScriptBytes bounds how much of a script file guardScript reads.
-const maxGuardedScriptBytes = 1 << 20
-
-// guardScript checks a script file that is about to be run for a reference to
-// protected material. The script was written by a call that named only its
-// own path, so its content is the first place the reference can be seen. The
-// check is textual and the file can change before it runs: it catches the
-// plain form, not a path the script computes.
-func (c *collector) guardScript(script string) {
-	if c.guard == nil || c.protectedPath != "" || script == "" {
+// guardFile checks the text of a script file the call runs.
+func (c *collector) guardFile(content []byte) {
+	if c.guard == nil || c.work.protected != "" {
 		return
 	}
-	if !path.IsAbs(slashPath(script)) && (c.cwd == "" || c.cwdUnknown) {
-		return
+	if rule, ok := c.guard.matchCommandText(string(content)); ok {
+		c.work.protected = rule
 	}
-	//nolint:gosec // G304: reading the script the caller is about to execute is the purpose; the content is only searched.
-	file, err := os.Open(c.normalizedPath(script))
-	if err != nil {
-		return
+	if rule, ok := c.guard.MatchKeptText(string(content)); ok {
+		c.work.recordNamed = rule
 	}
-	defer file.Close()
-	content, err := io.ReadAll(io.LimitReader(file, maxGuardedScriptBytes))
-	if err != nil {
-		return
-	}
-	c.guardText(string(content))
 }
 
 func (c *collector) guardWord(word *syntax.Word) {
@@ -703,7 +713,10 @@ type collector struct {
 	parseOK        bool
 	hasIndirection bool
 
-	writtenPaths            map[string]bool
+	writtenPaths map[string]bool
+	// handled holds the files a program in a script was given by name, and
+	// false for one a compiler made.
+	handled                 map[string]bool
 	cwd                     string
 	cwdUnknown              bool // a directory change the classifier could not resolve
 	sensitiveTarget         string
@@ -731,16 +744,73 @@ type collector struct {
 	// argument is quoted, and nameReference when a name may stand for a list,
 	// quoted or not. Together they need a decision, in whatever order.
 	quotedEndpoint, nameReference bool
+
+	// remote is set while the command another machine runs is read.
+	remote bool
+	// conditionalCD is set by a "cd" that ran only on a condition, and
+	// cdFuncs names the functions that change directory when called.
+	conditionalCD bool
+	cdFuncs       map[string]bool
+	// seen holds the reasons that also refuse a script file that gives them:
+	// data deleted, or text run that nobody read.
+	seen []string
+	// deleted holds the reasons of seen that are deletes.
+	deleted []string
+	// fromStrings is set while the strings of a program are read as commands.
+	fromStrings bool
+	// script is set while a script file is read, and elsewhere lists the other
+	// folders it may be in then.
+	script    *scriptContext
+	elsewhere []string
+	// given holds the variables a typed command sets for the scripts it runs.
+	given map[string][]shellValue
+	// builds is set once a command that builds programs is among the first
+	// looked commands.
+	builds bool
+	looked int
+	// work bounds what one classification reads and keeps.
+	work *workBudget
+	// mayRewrite is set by a command that changes files it does not name.
+	mayRewrite bool
+	// trust knows the scripts that are not judged by their text. trusted is
+	// set while one of them is followed, and began is the collector that met it.
+	trust   ScriptTrust
+	trusted bool
+	began   *collector
 }
 
 func (c *collector) decide(reason string) {
 	c.decideFlag = true
+	if len(c.reasons) >= maxReasons {
+		return
+	}
 	for _, existing := range c.reasons {
 		if existing == reason {
 			return
 		}
 	}
 	c.reasons = append(c.reasons, reason)
+}
+
+// note records a reason that also refuses a script file that gives it.
+func (c *collector) note(reason string) {
+	reason = c.placed(reason)
+	c.decide(reason)
+	if c.trusted {
+		return
+	}
+	if len(c.seen) < maxReasons && !slices.Contains(c.seen, reason) {
+		c.seen = append(c.seen, reason)
+	}
+}
+
+// destroy records a command seen to delete or overwrite data.
+func (c *collector) destroy(reason string) {
+	if c.trusted {
+		c.note(reason)
+		return
+	}
+	c.report(reason)
 }
 
 func (c *collector) signal(name string) {
@@ -853,6 +923,7 @@ var interpreterSpecs = map[string]interpreterSpec{
 		valueShort:   "WX",
 		valueLong:    []string{"--check-hash-based-pycs"},
 		noValueShort: "BEIOqsuv",
+		noValueAlone: []string{"-S"}, // leaves the site module out
 		noValueLong: []string{
 			"--help", "--version", "--verbose", "--quiet", "--isolated",
 			"--ignore-environment", "--no-site", "--no-user-site",
@@ -861,11 +932,13 @@ var interpreterSpecs = map[string]interpreterSpec{
 	},
 	"perl": {
 		codeShort:    "eE",
+		joinedShort:  "MmIxDCiF",
 		noValueShort: "v",
 		noValueLong:  []string{"--help", "--version"},
 	},
 	"ruby": {
 		codeShort:    "e",
+		joinedShort:  "rICEFiKTWx",
 		noValueShort: "v",
 		noValueLong:  []string{"--help", "--version"},
 	},
@@ -882,6 +955,12 @@ var interpreterSpecs = map[string]interpreterSpec{
 // executorWrappers are process-executor prefixes (UNKNOWN_WRAPPER_BYPASS).
 // Unknown flags on these wrappers route to the decision path.
 var executorWrappers = map[string]executorSpec{
+	"script": { // runs a command in a terminal of its own and keeps what it prints
+		valueShort: "cEoIOBTmt", valueLong: []string{"--command", "--echo", "--output-limit", "--log-in", "--log-out", "--log-io", "--log-timing", "--logging-format"},
+		noValueShort: "adefFkpqr", noValueLong: []string{"--append", "--return", "--flush", "--force", "--quiet", "--help", "--version"},
+		commandShort: "c", commandLong: []string{"--command"},
+		skip: 1, // the file it writes
+	},
 	"timeout": {
 		valueShort: "sk", valueLong: []string{"--signal", "--kill-after"},
 		noValueShort: "v", noValueLong: []string{"--preserve-status", "--foreground"},

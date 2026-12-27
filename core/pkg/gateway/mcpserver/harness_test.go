@@ -84,7 +84,12 @@ func (a *scriptedAdapter) Declarations() []adapters.Declaration {
 		{effectargs.GitHubPullRequestCreateDraft, adapters.RiskMedium, adapters.ReversibleYes},
 	} {
 		schema, _ := effectargs.ArgumentSchema(d.effect)
-		out = append(out, adapters.Declaration{EffectType: d.effect, RiskClass: d.risk, Idempotent: adapters.IdempotentConditional,
+		// As the GitHub adapter declares them: only the read is freely repeatable.
+		idempotent := adapters.IdempotentConditional
+		if d.reversible == adapters.ReversibleNotApplicable {
+			idempotent = adapters.IdempotentYes
+		}
+		out = append(out, adapters.Declaration{EffectType: d.effect, RiskClass: d.risk, Idempotent: idempotent,
 			Observable: adapters.ObservableYes, Reversible: d.reversible, Mediation: adapters.MediationEnforced,
 			TargetForm: "github.com/{owner}/{repo}", Description: "A scripted " + d.effect + ".", ArgumentSchema: schema, Grantable: true})
 	}
@@ -92,7 +97,7 @@ func (a *scriptedAdapter) Declarations() []adapters.Declaration {
 }
 
 func (*scriptedAdapter) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, adapters.Refuse("SCHEMA_VIOLATION", "not used")
+	return &adapters.Preparation{}, nil
 }
 
 func (a *scriptedAdapter) Dispatch(_ context.Context, _ adapters.TokenSource, effect adapters.Effect, digest []byte) adapters.DispatchResult {

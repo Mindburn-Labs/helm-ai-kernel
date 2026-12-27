@@ -59,8 +59,12 @@ func doomLoopSteeringText(classification hookClassification, runLength int) stri
 	return actioninbox.RenderSteeringText(d)
 }
 
-func emitHookDenyOrFail(stdout, stderr io.Writer, client, reason string) int {
-	if client == "hermes" {
+func emitHookDenyOrFail(stdout, stderr io.Writer, opts hookOptions, reason string) int {
+	if opts.ExplicitAllow {
+		fmt.Fprintln(stderr, reason)
+		return 2
+	}
+	if opts.Client == "hermes" {
 		if err := writeHermesHookBlock(stdout, reason); err != nil {
 			fmt.Fprintf(stderr, "hook pre-tool: emit denial: %v\n", err)
 			return hermesBlockExitCode
@@ -70,7 +74,7 @@ func emitHookDenyOrFail(stdout, stderr io.Writer, client, reason string) int {
 		// Hermes block — that combination is fail-open.
 		return hermesBlockExitCode
 	}
-	if client == "deepseek" {
+	if opts.Client == "deepseek" {
 		if err := writeDeepSeekHookDeny(stdout, stderr, reason); err != nil {
 			fmt.Fprintf(stderr, "hook pre-tool: emit denial: %v\n", err)
 			return deepseekBlockExitCode

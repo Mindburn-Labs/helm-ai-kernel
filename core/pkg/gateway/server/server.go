@@ -261,23 +261,44 @@ func (s *Server) GetStopOutcome(ctx context.Context, req *connect.Request[gatewa
 }
 
 // Lift proposes lifting a stop: a helm.authority.lift attempt, normally
-// ESCALATED (token scope helm.gateway.stop, single-use, bound to the stop by
-// its helm_stop_lift authorization_details entry).
+// ESCALATED. An operator asks with a helm.gateway.stop token, single-use and
+// bound to the stop by its helm_stop_lift authorization_details entry. A service
+// asks as it does for a plan, with helm.gateway.propose.
 func (s *Server) Lift(ctx context.Context, req *connect.Request[gatewayv1.LiftRequest]) (*connect.Response[gatewayv1.LiftResponse], error) {
-	id, err := s.Auth.Authenticate(ctx, req.Header(), ScopeStop)
+	id, err := s.Auth.Authenticate(ctx, req.Header(), ScopeStop, ScopePropose)
 	if err != nil {
 		return nil, err
 	}
-	if err := checkBinding(id.AuthorizationDetails, "helm_stop_lift", map[string]string{"stop_id": req.Msg.GetStopId()}); err != nil {
-		return nil, err
+	if id.Scope == ScopeStop {
+		if err := checkBinding(id.AuthorizationDetails, "helm_stop_lift", map[string]string{"stop_id": req.Msg.GetStopId()}); err != nil {
+			return nil, err
+		}
 	}
 	attempt, existing, err := s.Admission.Lift(ctx, id.Caller, id.token(), admission.LiftInput{
-		IdempotencyKey: req.Msg.GetIdempotencyKey(), StopID: req.Msg.GetStopId(), MandateID: req.Msg.GetMandateId(),
+		IdempotencyKey: req.Msg.GetIdempotencyKey(), StopID: req.Msg.GetStopId(), MandateID: req.Msg.GetMandateId(), AsService: id.Scope != ScopeStop,
 	})
 	if err != nil {
 		return nil, toRPCError(ctx, "Lift", err)
 	}
 	return connect.NewResponse(&gatewayv1.LiftResponse{Attempt: attemptProto(attempt), Existing: existing}), nil
+}
+
+// EndEpisode ends the authority of the tokens of one episode. A tenant has other
+// services, so the token must be the Control Plane's own workload's, the one that
+// it dispatches with.
+func (s *Server) EndEpisode(ctx context.Context, req *connect.Request[gatewayv1.EndEpisodeRequest]) (*connect.Response[gatewayv1.EndEpisodeResponse], error) {
+	id, err := s.Auth.Authenticate(ctx, req.Header(), ScopeExecute)
+	if err != nil {
+		return nil, err
+	}
+	if s.Auth.Actor == "" || id.Caller.PrincipalID != s.Auth.Actor {
+		return nil, permissionDenied("only the Control Plane's own workload ends an episode")
+	}
+	ended, err := s.Admission.EndEpisode(ctx, id.Caller, req.Msg.GetEpisodeId())
+	if err != nil {
+		return nil, toRPCError(ctx, "EndEpisode", err)
+	}
+	return connect.NewResponse(&gatewayv1.EndEpisodeResponse{EndedAt: timestamppb.New(ended)}), nil
 }
 
 var stopKinds = map[gatewayv1.StopScopeKind]string{

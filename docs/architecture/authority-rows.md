@@ -75,6 +75,12 @@ no shipped caller and are not part of it.
   is lifted. `ActiveStops` takes the time as an input, and it ignores
   `created_at` on purpose: a stop that committed while admission waited for a
   lock must still be seen.
+- **A unit does not act.** A service principal whose mandate others hold a part
+  of (an organization, a department, a team or a seat) gets
+  `INSUFFICIENT_PRIVILEGE` for an effect of its own. Its mandate bounds the ones
+  below it and carries none of the conditions, per-call limits and approval
+  rules that they add. An agent or a human may act on a mandate it delegates
+  from, and a service on one it does not.
 - **Amounts are integer minor units.** Negative amounts are refused. A
   version overflow is a database error, not a wrap-around.
 

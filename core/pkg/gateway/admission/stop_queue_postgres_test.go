@@ -282,6 +282,42 @@ func TestPostgresWaitingTenantsHoldUpNoOther(t *testing.T) {
 	}
 }
 
+// The end of a session waits in the same queue, and the session's own calls do
+// not hold it off.
+func TestPostgresTheEndOfASessionGetsInWhileItsActsPour(t *testing.T) {
+	const calls = 16
+	f := newFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	worker := episodeWorker("ep-1", "ver-1")
+	var admitted atomic.Int64
+	ends := make(chan error, calls)
+	for c := range calls {
+		go func() {
+			for n := 0; ; n++ {
+				if _, _, err := f.svc.Propose(ctx, worker, workerNote(fmt.Sprintf("pour-%d-%d", c, n))); err != nil {
+					ends <- err
+					return
+				}
+				admitted.Add(1)
+			}
+		}()
+	}
+	for admitted.Load() < 3*calls && ctx.Err() == nil {
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := f.svc.EndEpisode(ctx, controlPlane, "ep-1"); err != nil {
+		t.Fatalf("the end did not get in: %v", err)
+	}
+	after := f.count(tenantA, `SELECT count(*) FROM authority_effect_attempts WHERE episode_id = 'ep-1'`)
+	for range calls {
+		wantRefusal(t, "a call of the ended session", <-ends, CodePermissionDenied, contracts.ReasonInsufficientPrivilege)
+	}
+	if n := f.count(tenantA, `SELECT count(*) FROM authority_effect_attempts WHERE episode_id = 'ep-1'`); n != after {
+		t.Fatalf("%d acts were stored after the end", n-after)
+	}
+}
+
 // anotherRuntime is a second pool of connections with the runtime's role.
 func (f *fixture) anotherRuntime() *sql.DB {
 	f.t.Helper()

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -32,12 +33,17 @@ type PathGuard struct {
 	containers []guardedPath // directories protected only when named themselves
 	needles    []string      // text that names protected material wherever it appears
 	names      []string      // file names protected wherever they are, in lower case
+	phrases    []*regexp.Regexp
+	kept       *PathGuard // what may be read and not changed; see KeepTree
 
 	// resolved caches resolveExisting by path, so a command that names one
-	// directory many times looks it up once. targets is protectedTargets,
-	// built once, when listed is set.
+	// directory many times looks it up once, and missing holds where a path
+	// that is not there resolves: nothing below it is looked up, which takes
+	// long under an automounted directory. targets is protectedTargets, built
+	// once, when listed is set.
 	mu       sync.Mutex
 	resolved map[string]string
+	missing  map[string]string
 	targets  []globTarget
 	listed   bool
 
@@ -55,6 +61,7 @@ const stoppedRule = "classification stopped at its deadline"
 func (g *PathGuard) Stop() {
 	if g != nil {
 		g.stop.Store(true)
+		g.kept.Stop()
 	}
 }
 
@@ -191,6 +198,30 @@ func (g *PathGuard) MatchText(text string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ProtectPhrase protects a command by the words that ask for it, whatever name
+// the program goes by: a command line or a script that holds them is a match.
+func (g *PathGuard) ProtectPhrase(words *regexp.Regexp) {
+	g.phrases = append(g.phrases, words)
+}
+
+// withoutQuotes joins a word that is written in parts, as in ap""prove.
+var withoutQuotes = strings.NewReplacer("'", "", `"`, "", `\`, "", "$", "")
+
+// matchCommandText is MatchText for text that runs.
+func (g *PathGuard) matchCommandText(text string) (string, bool) {
+	if g == nil {
+		return "", false
+	}
+	for _, phrase := range g.phrases {
+		for _, words := range []string{text, withoutQuotes.Replace(text)} {
+			if found := phrase.FindString(words); found != "" {
+				return found, true
+			}
+		}
+	}
+	return g.MatchText(text)
 }
 
 func pathNameByte(b byte) bool {
@@ -1093,20 +1124,35 @@ func (g *PathGuard) resolve(value string) string {
 	if ok {
 		return cached
 	}
-	resolved := ""
+	var resolved string
+	var absent absentPath
 	dir, base := filepath.Split(clean)
+	deep := strings.Count(clean, string(filepath.Separator)) > maxCachedResolveDepth
+	below, known := "", false
+	if !deep {
+		below, known = g.belowAbsent(clean)
+	}
 	switch {
-	case base == "" || dir == "" || strings.Count(clean, string(filepath.Separator)) > maxCachedResolveDepth:
-		resolved = resolveExisting(clean)
+	case known:
+		resolved = below
+	case base == "" || dir == "" || deep:
+		resolved, absent = resolveWalk(clean)
 	default:
 		joined := filepath.Join(filepath.FromSlash(g.resolve(dir)), base)
-		if info, err := os.Lstat(joined); err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		resolved = filepath.ToSlash(joined)
+		if info, err := os.Lstat(joined); err != nil {
+			absent = absentPath{clean, joined}
+		} else if info.Mode()&fs.ModeSymlink != 0 {
 			resolved = resolveExisting(joined)
-		} else {
-			resolved = filepath.ToSlash(joined)
 		}
 	}
 	g.mu.Lock()
+	if absent.spelled != "" && len(g.missing) < maxResolvedPaths {
+		if g.missing == nil {
+			g.missing = map[string]string{}
+		}
+		g.missing[absent.spelled] = absent.resolved
+	}
 	if g.resolved == nil {
 		g.resolved = map[string]string{}
 	}
@@ -1115,6 +1161,30 @@ func (g *PathGuard) resolve(value string) string {
 	}
 	g.mu.Unlock()
 	return resolved
+}
+
+// absentPath is the start of a path up to the first name that is not there, as
+// it was spelled and with the links before it followed.
+type absentPath struct{ spelled, resolved string }
+
+// belowAbsent resolves a path below one that is known not to be there, which
+// is kept as written from there on. A ".." may lead back to names that are
+// there, so a path with one is walked as usual.
+func (g *PathGuard) belowAbsent(clean string) (string, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.missing) == 0 {
+		return "", false
+	}
+	for i := 1; i < len(clean); i++ {
+		if clean[i] != filepath.Separator {
+			continue
+		}
+		if at, ok := g.missing[clean[:i]]; ok && !strings.Contains(clean[i:], "..") {
+			return filepath.ToSlash(filepath.Join(at, clean[i+1:])), true
+		}
+	}
+	return "", false
 }
 
 // resolveExisting follows symbolic links in the part of a path that exists
@@ -1127,11 +1197,16 @@ func (g *PathGuard) resolve(value string) string {
 // square of the path's length, which a caller sending a long path could use
 // to hold the hook past its client's timeout.
 func resolveExisting(value string) string {
+	resolved, _ := resolveWalk(value)
+	return resolved
+}
+
+func resolveWalk(value string) (string, absentPath) {
 	current := filepath.FromSlash(value)
 	// EvalSymlinks walks the original components before resolving "..".
 	// Cleaning first changes which parent follows a symlink.
 	if resolved, err := filepath.EvalSymlinks(current); err == nil {
-		return filepath.ToSlash(resolved)
+		return filepath.ToSlash(resolved), absentPath{}
 	}
 	separator := string(filepath.Separator)
 	existing := filepath.VolumeName(current)
@@ -1147,18 +1222,19 @@ func resolveExisting(value string) string {
 		next := filepath.Join(existing, name)
 		info, err := os.Lstat(next)
 		if err != nil {
-			return filepath.ToSlash(filepath.Join(next, after))
+			spelled := strings.TrimRight(current[:len(current)-len(after)], separator)
+			return filepath.ToSlash(filepath.Join(next, after)), absentPath{spelled, next}
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
 			resolved, err := filepath.EvalSymlinks(next)
 			if err != nil {
-				return filepath.ToSlash(filepath.Join(next, after))
+				return filepath.ToSlash(filepath.Join(next, after)), absentPath{}
 			}
 			next = resolved
 		}
 		existing, remaining = next, after
 	}
-	return filepath.ToSlash(existing)
+	return filepath.ToSlash(existing), absentPath{}
 }
 
 // globEscape quotes glob syntax so literal text survives matchPattern.

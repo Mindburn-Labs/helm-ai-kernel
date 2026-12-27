@@ -410,6 +410,10 @@ func checkSetupLifecycle(verbose bool) CheckResult {
 				degraded = append(degraded, label)
 				inspect.Workspace = summary.Workspace
 				inspect.DataDir = summary.DataDir
+				if summary.ForeignHookBlocks || summary.HooksDisabledIn != "" {
+					repairPreviews = append(repairPreviews, summary.Warnings...)
+					continue
+				}
 				repairPreviews = append(repairPreviews, "Run: "+setupRepairCommand(inspect, "--dry-run"))
 			case "configured", "pending", "active":
 				configured = append(configured, label)

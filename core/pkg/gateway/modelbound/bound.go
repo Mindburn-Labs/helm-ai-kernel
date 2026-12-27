@@ -624,7 +624,7 @@ func choiceRefusal(fields []Field, allowed func(toolType string) bool) *Refusal 
 
 // responsesItemMembers are the members each input item type may have.
 var responsesItemMembers = map[string][]string{
-	"message":                 {"type", "id", "role", "content", "status"},
+	"message":                 {"type", "id", "role", "content", "status", "phase"},
 	"function_call":           {"type", "id", "call_id", "name", "arguments", "status"},
 	"function_call_output":    {"type", "id", "call_id", "output", "status"},
 	"custom_tool_call":        {"type", "id", "call_id", "name", "input", "status"},

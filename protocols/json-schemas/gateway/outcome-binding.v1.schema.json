@@ -78,7 +78,7 @@
       "required": ["id", "source", "trust_class", "outcome", "evidence_digest", "result_kind", "result_ref", "observed_at"],
       "properties": {
         "id": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
-        "source": {"type": "string", "minLength": 1},
+        "source": {"type": "string", "minLength": 1, "description": "Where the observation came from. For a completed model call, gateway.model, the provider behind a router if there is one, and ?model= with the model the provider's response named, in URL query encoding."},
         "trust_class": {"type": "string", "minLength": 1},
         "outcome": {"enum": ["SUCCEEDED", "FAILED"], "description": "Always the outcome the receipt records."},
         "evidence_digest": {"type": "string", "pattern": "^(|[0-9a-f]{64})$", "description": "SHA-256 of the provider evidence (for a model call, the delivered response bytes); empty when there is none."},

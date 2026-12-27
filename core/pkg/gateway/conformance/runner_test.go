@@ -42,6 +42,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	testkit "github.com/Mindburn-Labs/helm-ai-kernel/core/internal/testkit/github"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/auth/jwks"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
@@ -722,7 +723,7 @@ func (s *scripted) Declarations() []adapters.Declaration {
 }
 
 func (s *scripted) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, adapters.Refuse(contracts.ReasonSchemaViolation, "not used by the gateway")
+	return &adapters.Preparation{}, nil
 }
 
 func (s *scripted) Dispatch(ctx context.Context, creds adapters.TokenSource, effect adapters.Effect, digest []byte) adapters.DispatchResult {
@@ -801,20 +802,9 @@ func githubApp(t *testing.T, tenants []string) (*custody.GitHubApp, error) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"token": fmt.Sprintf("ghs_conformance_%d", n.Add(1)), "expires_at": time.Now().Add(time.Hour).UTC()})
 	}))
 	t.Cleanup(api.Close)
-	type installation struct {
-		TenantID       string   `json:"tenant_id"`
-		Owner          string   `json:"owner"`
-		InstallationID int64    `json:"installation_id"`
-		Repositories   []string `json:"repositories"`
-	}
-	var installations []installation
+	installed := map[[2]string]int64{}
 	for i, tenant := range tenants {
-		installations = append(installations, installation{TenantID: tenant, Owner: "Mindburn-Labs", InstallationID: int64(i + 1),
-			Repositories: []string{"Mindburn-Labs/example", "Mindburn-Labs/other"}})
+		installed[[2]string{tenant, "mindburn-labs"}] = int64(i + 1)
 	}
-	file, err := json.Marshal(map[string]any{"installations": installations})
-	if err != nil {
-		return nil, err
-	}
-	return custody.NewGitHubApp("1234", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), file, api.URL)
+	return custody.NewGitHubApp("1234", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}), testkit.Installed(installed), api.URL)
 }

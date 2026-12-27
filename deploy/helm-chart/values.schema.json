@@ -1125,6 +1125,15 @@
           "default": "",
           "description": "HELM_GATEWAY_APPROVAL_WINDOW, a Go duration. Empty keeps the binary default (24h)."
         },
+        "tenantLimit": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "What one tenant may spend, in whole dollars, beside its organizations' own limits. Empty makes no limit and leaves one that was made before.",
+          "properties": {
+            "lifetimeUsd": {"type": "string", "pattern": "^[0-9]{0,9}$", "default": "", "description": "HELM_GATEWAY_TENANT_LIFETIME_USD"},
+            "monthlyUsd": {"type": "string", "pattern": "^[0-9]{0,9}$", "default": "", "description": "HELM_GATEWAY_TENANT_MONTHLY_USD"}
+          }
+        },
         "ownerAssertionRequired": {
           "type": "boolean",
           "default": false,
@@ -1348,7 +1357,7 @@
         "github": {
           "type": "object",
           "additionalProperties": false,
-          "description": "GitHub App credentials for the gateway's connection custody (HELM-751 s3): existingSecret and installationsFile together or not at all.",
+          "description": "GitHub App credentials for the gateway's connection custody (HELM-751 s3): without existingSecret every GitHub dispatch is refused.",
           "properties": {
             "existingSecret": {
               "type": "string",
@@ -1365,15 +1374,64 @@
               "default": "private-key.pem",
               "description": "Key of the App private key in existingSecret."
             },
-            "installationsFile": {
-              "type": "string",
-              "default": "",
-              "description": "Installations file contents (JSON): {\"installations\": [{\"tenant_id\", \"owner\", \"installation_id\", \"repositories\": [\"owner/name\"]}]}, no other fields. Rendered into a ConfigMap and mounted at /etc/helm-gateway/github/installations.json. Set together with existingSecret or not at all."
-            },
             "apiURL": {
               "type": "string",
               "default": "",
-              "description": "HELM_GATEWAY_GITHUB_API_URL, the GitHub Enterprise Server API root (https). Empty uses https://api.github.com. Requires existingSecret and installationsFile."
+              "description": "HELM_GATEWAY_GITHUB_API_URL, the GitHub Enterprise Server API root (https). Empty uses https://api.github.com. Requires existingSecret."
+            }
+          }
+        },
+        "connect": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Accounts owners connect, on only when configMap and secret are both set.",
+          "properties": {
+            "configMap": {
+              "type": "string",
+              "default": "",
+              "description": "ConfigMap holding the connect file under connect.json."
+            },
+            "secret": {
+              "type": "string",
+              "default": "",
+              "description": "Secret holding the keystore under keys.json and the client secrets the connect file names, mounted at /var/run/secrets/helm-gateway-connect/."
+            }
+          }
+        },
+        "pages": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Public pages. All six are set, or none.",
+          "properties": {
+            "endpoint": {
+              "type": "string",
+              "default": "",
+              "description": "S3 endpoint of the two buckets the page edge reads (https)."
+            },
+            "bucket": {
+              "type": "string",
+              "default": "",
+              "description": "The bucket with the releases. The gateway only reads it."
+            },
+            "recordsBucket": {
+              "type": "string",
+              "default": "",
+              "description": "The bucket with the signed records. Only the gateway may write it."
+            },
+            "domain": {
+              "type": "string",
+              "default": "",
+              "description": "The domain under which every site gets a name."
+            },
+            "publicKeys": {
+              "type": "string",
+              "default": "",
+              "description": "The page edge's PAGE_KEYS: raw Ed25519 public keys in base64, separated by commas."
+            },
+            "existingSecret": {
+              "type": "string",
+              "default": "",
+              "description": "Secret holding the bucket's credential under credential and the Ed25519 seed under signing-key."
             }
           }
         },
@@ -1522,6 +1580,25 @@
                   "additionalProperties": true,
                   "default": {},
                   "description": "Pods that may call the API port; combined with namespaceSelector when both are set."
+                }
+              }
+            },
+            "connect": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "Explicit peers admitted only to the connect listener on 8446: the tunnel or ingress that forwards /connect/*.",
+              "properties": {
+                "namespaceSelector": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "default": {},
+                  "description": "Namespaces whose Pods may call the connect port."
+                },
+                "podSelector": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "default": {},
+                  "description": "Pods that may call the connect port; combined with namespaceSelector when both are set."
                 }
               }
             }

@@ -62,31 +62,48 @@ enforced boundary. See
 
 ### When the hook itself fails
 
-By default Codex runs the action when a hook crashes, times out or cannot start.
-Setup guards against that in two ways:
+Setup starts the hook command with a check that `/bin/sh` runs. The action goes
+through only when the HELM program ends with exit code 90, which setup asks for
+with `--explicit-allow`. Any other end blocks with exit code 2 and a reason. That
+covers a program that is missing, crashes, is killed or ends quietly, and an
+empty file, which an interrupted upgrade can leave. What the program prints on
+standard output never reaches Codex. The check does not
+depend on the Codex version.
 
-- It writes `"onFailure": "block"` into the HELM hook. Codex 0.173.0 and later
-  then block the action when the hook is missing, crashes, is killed, times out
-  or answers with malformed output. Older versions ignore the field.
-- It ends the hook command with
-  `|| /bin/sh -c 'echo "The HELM hook did not allow this action." >&2; exit 2'`.
-  Every failure of the program then gives the exit code that blocks, with the
-  reason on stderr that Codex asks for. In older versions too, this covers a
-  program that is missing, crashes or is killed.
+By default Codex also runs the action when a hook times out or its shell cannot
+start. Setup writes `"onFailure": "block"` into the HELM hook, and Codex 0.173.0
+and later then block it. Older versions ignore the field.
 
 A hook that has not answered after 20 seconds refuses the call itself, before
 the 30-second timeout. A frozen process cannot do that. Codex 0.173.0 and later
 block at the timeout; older versions run the action.
 
-What Codex does here was read in its source (0.180.0), and the command was run
-in `sh`, `bash`, `zsh`, `dash` and `tcsh`. It was not tried in a live Codex session.
+This was tried in Codex 0.174.0 on macOS with a stand-in model. The action ran
+after a yes. It was blocked after a refusal, and when the HELM program was
+missing, killed, failing, silent, an empty file or printed something else. A
+second trial, with a real model, blocked the action also when the program was
+frozen until the timeout. Tests run the command
+in `sh`, `bash`, `zsh`, `dash` and `tcsh`.
 
 On Windows neither guard is written. Codex runs hooks there with PowerShell or
 `cmd.exe`, which cannot read the command as setup quotes it, so the hook does
 not start and calls go through unchecked.
 
-An install made by v0.14.1 or earlier has neither guard. `setup status codex`
-reports it and prints the `setup repair` command. Codex skips a user or project
+An older HELM program does not know `--explicit-allow`, so this command blocks
+every matched call with it, and an older `setup` does not recognise the command.
+Before you go back to an older release, run `setup remove` with this one.
+
+An install made by v0.14.1 or earlier has neither guard. To bring it up to date,
+run this in each project folder:
+
+```bash
+helm-ai-kernel setup status
+```
+
+It reports an old hook and prints the `setup repair` command for it. Leave the
+client name out: `setup status codex` looks only at the current project, calls an
+install for your whole user account `absent` and prints a repair for the project,
+and the old hook stays as it is. Codex skips a user or project
 hook that is new or changed until you approve it, so open `/hooks` in Codex
 after a setup or repair and approve the HELM hook. Until then it checks nothing.
 `codex exec` skips it without asking. HELM cannot see whether you have approved

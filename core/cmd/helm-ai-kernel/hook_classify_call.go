@@ -20,11 +20,21 @@ type hookClassification struct {
 	// TrustMaterial marks a call that reaches the hook's own signing or
 	// trust material. It is denied under every profile.
 	TrustMaterial bool
+	// OutOfTime marks a call the hook did not finish reading before its
+	// deadline. It is denied as one that reaches trust material, and the
+	// refusal says that nothing was found against it.
+	OutOfTime bool
 	// InputTooLarge marks a call whose payload exceeded hookMaxInputBytes and
 	// was not read in full. It is denied under every profile, and InputRead
 	// says what was read.
 	InputTooLarge bool
 	InputRead     *hookOversizedPayload
+	// Instructions marks a write to the agent's own instructions, which is
+	// decided by where the file is seen from the working directory.
+	Instructions bool
+	// RefusedScripts are the script files the call is refused for, which the
+	// owner can approve as they are.
+	RefusedScripts []shellscan.ScriptFile
 }
 
 func classifyPreToolPayload(payload preToolPayload) hookClassification {
@@ -42,7 +52,21 @@ func classifyPreToolPayload(payload preToolPayload) hookClassification {
 func classifyPreToolPayloads(payload preToolPayload, guard *shellscan.PathGuard) []hookClassification {
 	tool := strings.TrimSpace(payload.ToolName)
 	kind := hookToolKindOf(tool)
-	if kind == hookToolShell {
+	if kind == hookToolMonitor {
+		if socket, watches := payload.ToolInput["ws"]; watches {
+			if target, reason, found := guardedToolTarget(guard, hookToolUnknown, payload, newSearchCall(payload)); found {
+				return trustMaterialClassification(tool, target, reason, nil)
+			}
+			input, _ := socket.(map[string]any)
+			decisions := fetchClassifications(tool, []string{inputString(input, "url")}, true)
+			if _, both := payload.ToolInput["command"]; both {
+				decisions = append(decisions, opaqueShellClassification(canonicalToolInput(payload.ToolInput), "the call names a WebSocket and a command"))
+			}
+			return decisions
+		}
+		kind = hookToolShell
+	}
+	if kind == hookToolShell || kind == hookToolPowerShell {
 		command, ok := shellCommandText(payload.ToolInput)
 		if !ok {
 			// A command that is missing or is not a string cannot be read, so
@@ -53,23 +77,30 @@ func classifyPreToolPayloads(payload preToolPayload, guard *shellscan.PathGuard)
 			}
 			return []hookClassification{opaqueShellClassification(canonicalToolInput(payload.ToolInput), "the command is missing or is not a string")}
 		}
+		if kind == hookToolPowerShell {
+			return powershellClassifications(tool, command, payload, guard)
+		}
 		// Structural (AST-based) pre-flight classification. The classifier is
 		// advisory input only: it decides whether the command reaches the
 		// existing signed decision path; the permit/receipt verdict is still
 		// produced by workstation.Decide, fail-closed as before.
-		scan := shellscan.ClassifyAt(command, payload.CWD, shellscan.WithPathGuard(guard))
+		scan := shellscan.ClassifyAt(command, payload.CWD, shellscan.WithPathGuard(guard), shellscan.WithScriptTrust(payload.scripts))
 		return shellClassifications(tool, command, scan)
 	}
 	search := newSearchCall(payload)
 	if target, reason, ok := guardedToolTarget(guard, kind, payload, search); ok {
 		return trustMaterialClassification(tool, target, reason, nil)
 	}
+	if record, ok := changedRecord(guard, kind, payload); ok {
+		return trustMaterialClassification(tool, record, hookRecordReason, nil)
+	}
 	switch kind {
 	case hookToolMCP:
 		// Claude/Codex emit mcp__server__tool. Hermes has used that shape and
 		// the older mcp_server_tool form. mcp__ is a prefix of mcp_. Only the
 		// HELM server that setup installs is exempt; it governs its own tools.
-		if isHelmSelfMCPTool(tool) {
+		// The name alone does not make a server that one.
+		if isHelmSelfMCPTool(tool) && payload.runsOwnServer() {
 			return nil
 		}
 		return []hookClassification{{
@@ -99,7 +130,17 @@ func classifyPreToolPayloads(payload preToolPayload, guard *shellscan.PathGuard)
 				Reason:       "sensitive file write",
 			}}
 		}
-		return nil
+		targets := []string{target}
+		if patch {
+			targets = append(targets, applyPatchTargets(inputString(payload.ToolInput, "command", "cmd", "patch", "diff"))...)
+		}
+		var decisions []hookClassification
+		for _, written := range targets {
+			if file, ok := shellscan.InstructionWriteTarget(written, payload.CWD); ok {
+				decisions = append(decisions, instructionClassification(tool, file, nil))
+			}
+		}
+		return decisions
 	case hookToolRead:
 		return readToolClassifications(tool, payload, search)
 	case hookToolFetch:
@@ -164,6 +205,7 @@ func shellscanGenericClassification(command string, scan shellscan.Result, scanM
 		Reason:                  reason,
 		Metadata:                maps.Clone(scanMetadata),
 		RequiresShellPermission: scan.RequiresShellPermission,
+		RefusedScripts:          scan.RefusedScripts,
 	}
 }
 

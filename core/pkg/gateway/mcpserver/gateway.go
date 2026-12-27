@@ -247,6 +247,7 @@ func refusedOr(err error) error {
 
 // quoteFor includes every summed unit, using the adapter's fixed cost where
 // declared. A replay produces the same quote without reading provider state.
+// Admission replaces the units an adapter assesses from the arguments.
 func quoteFor(g admission.Grants, fixed []adapters.Amount) []admission.Amount {
 	amounts := make(map[string]int64, len(g.SumUnits)+len(fixed))
 	for _, unit := range g.SumUnits {

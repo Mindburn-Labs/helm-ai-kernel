@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
@@ -59,25 +58,6 @@ func TestTONWalletsFileIsClosed(t *testing.T) {
 		if _, err := NewTONWallets([]byte(doc)); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
-	}
-}
-
-func TestRoutedSendsTONEffectsToTheWalletsOnly(t *testing.T) {
-	gh := stubSource("gh-token")
-	ton := stubSource("ton-secret")
-	r := Routed{Default: gh, TON: ton}
-	ctx := context.Background()
-	if got, _ := r.Token(ctx, "t", adapters.Effect{EffectType: "github.git.push"}); got != "gh-token" {
-		t.Fatalf("github effect: %q", got)
-	}
-	if got, _ := r.Token(ctx, "t", adapters.Effect{EffectType: "ton.acton.script.testnet"}); got != "ton-secret" {
-		t.Fatalf("ton effect: %q", got)
-	}
-	if _, err := (Routed{TON: ton}).Token(ctx, "t", adapters.Effect{EffectType: "github.git.push"}); err == nil || !strings.Contains(err.Error(), "no credential") {
-		t.Fatalf("a missing default custody must fail closed: %v", err)
-	}
-	if _, err := (Routed{Default: gh}).Token(ctx, "t", adapters.Effect{EffectType: "ton.acton.script.testnet"}); err == nil {
-		t.Fatal("a TON effect must never fall back to the GitHub custody")
 	}
 }
 

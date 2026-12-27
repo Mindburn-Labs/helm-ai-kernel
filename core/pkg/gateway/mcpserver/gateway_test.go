@@ -23,7 +23,7 @@ type declared []adapters.Declaration
 
 func (d declared) Declarations() []adapters.Declaration { return d }
 func (declared) Prepare(context.Context, adapters.TokenSource, adapters.Effect) (*adapters.Preparation, error) {
-	return nil, errors.New("not used")
+	return &adapters.Preparation{}, nil
 }
 func (declared) Dispatch(context.Context, adapters.TokenSource, adapters.Effect, []byte) adapters.DispatchResult {
 	return adapters.DispatchResult{}

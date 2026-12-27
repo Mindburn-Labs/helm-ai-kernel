@@ -12,6 +12,8 @@ import (
 	"hash"
 	"io"
 	"strings"
+
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/shellscan"
 )
 
 // hookMaxInputBytes bounds what the hook reads from standard input. A client
@@ -27,7 +29,16 @@ type preToolPayload struct {
 	Args           map[string]any `json:"args"`
 	SessionID      string         `json:"session_id"`
 	CWD            string         `json:"cwd"`
+
+	// scripts knows the scripts that run without being judged. The hook sets
+	// it; the client has no part in it.
+	scripts shellscan.ScriptTrust
+	// ownServer reports whether HELM's MCP server is the one setup wrote. The
+	// hook sets it; without it no server is exempt.
+	ownServer func() bool
 }
+
+func (p preToolPayload) runsOwnServer() bool { return p.ownServer != nil && p.ownServer() }
 
 // hookOversizedPayload is what the hook knows of a payload over
 // hookMaxInputBytes: the SHA-256 of the bytes it read and how many there

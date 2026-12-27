@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
@@ -110,9 +111,14 @@ func loadProjection(dir, digest string, caller Caller, in ProposeInput) (*projec
 
 // Lock the applied plan before using its node. An issuer-only step-up, a
 // narrowed plan with an unsigned replacement, and an ordinary worker all fail.
+//
+// The gateway's own database account writes every row that the query reads, so
+// they only name the plan. Whether the tenant's genesis owner granted exactly this
+// computation is read from the plan that the owner's kept signature covers.
 func (p *projectionManifest) authorize(ctx context.Context, tx *sql.Tx, digest string) (string, string, error) {
-	var mandate, provisionID string
-	err := tx.QueryRowContext(ctx, `SELECT m.mandate_id, p.attempt_id FROM authority_provisions p
+	var mandate, provisionID, owner string
+	node, condition := projectionPrefix+digest, "input.projection == '"+digest+"'"
+	err := tx.QueryRowContext(ctx, `SELECT m.mandate_id, p.attempt_id, a.approver_principal_id FROM authority_provisions p
 		JOIN authority_approvals a USING (tenant_id, attempt_id)
 		JOIN authority_effect_attempts e USING (tenant_id, attempt_id)
 		CROSS JOIN LATERAL jsonb_array_elements(p.nodes) node
@@ -125,12 +131,26 @@ func (p *projectionManifest) authorize(ctx context.Context, tx *sql.Tx, digest s
 			WHERE owner.tenant_id=p.tenant_id AND owner.enrolled_by='genesis'
 			AND owner.principal_id=a.approver_principal_id)
 		AND e.effect_type='helm.authority.provision.v1'
-		FOR SHARE OF p`, p.Tenant, p.Organization, projectionPrefix+digest, projectionPrincipal,
-		"input.projection == '"+digest+"'").Scan(&mandate, &provisionID)
+		FOR SHARE OF p`, p.Tenant, p.Organization, node, projectionPrincipal, condition).Scan(&mandate, &provisionID, &owner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", projectionRefusal()
 	}
-	return mandate, provisionID, err
+	if err != nil {
+		return "", "", err
+	}
+	plan, err := planSignedBy(ctx, tx, p.Tenant, provisionID, owner)
+	if errors.Is(err, errPlanUnsigned) {
+		return "", "", projectionRefusal()
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if plan.OrgRef != p.Organization || !slices.ContainsFunc(plan.Mandates, func(m effectargs.PlanMandate) bool {
+		return m.Node == node && m.Holder == projectionPrincipal && m.Terms.Condition == condition
+	}) {
+		return "", "", projectionRefusal()
+	}
+	return mandate, provisionID, nil
 }
 
 func (p *projectionManifest) materialize(dir string) ([]byte, error) {
@@ -178,7 +198,7 @@ func (s *Service) proposeProjection(ctx context.Context, caller Caller, in Propo
 	}
 	var id string
 	var existing bool
-	err = s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
+	err = s.proposing(ctx, caller, &in, func(tx *sql.Tx) error {
 		mandate, provisionID, err := p.authorize(ctx, tx, digest)
 		if err != nil {
 			return err
@@ -211,6 +231,9 @@ func (s *Service) proposeProjection(ctx context.Context, caller Caller, in Propo
 			return err
 		}
 		if err = s.validateArgumentSchema(in); err != nil {
+			return err
+		}
+		if in, err = s.assess(in); err != nil {
 			return err
 		}
 		if err = s.requireFixedQuote(in); err != nil {

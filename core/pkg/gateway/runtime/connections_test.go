@@ -2,22 +2,19 @@ package runtime
 
 import (
 	"testing"
-
-	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 )
 
-func TestStopsHaveConnectionsBesideTheActs(t *testing.T) {
-	var cfg admission.Config
-	db, err := openDatabases(func(string) string { return "postgres://gateway@127.0.0.1:1/ledger" }, &cfg)
+// Each kind of work has connections of its own: acts, stops, and the calls to
+// the providers of connected accounts.
+func TestStopsAndProviderCallsHaveConnectionsBesideTheActs(t *testing.T) {
+	d, err := openDatabases(func(string) string { return "postgres://gateway@127.0.0.1:1/ledger" })
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close() }()
-	if cfg.Fences == nil {
-		t.Fatal("stops share the connections of the acts")
-	}
-	defer func() { _ = cfg.Fences.Close() }()
-	if a, f := db.Stats().MaxOpenConnections, cfg.Fences.Stats().MaxOpenConnections; a < 1 || f < 1 || a+f > 48 {
-		t.Fatalf("%d connections for acts and %d for stops: want a limit on both, and two gateways under 100", a, f)
+	defer d.close()
+	acts, fences, accounts := d.acts.Stats().MaxOpenConnections, d.fences.Stats().MaxOpenConnections, d.accounts.Stats().MaxOpenConnections
+	if acts < 36 || fences < 1 || accounts < 1 || acts+fences+accounts != 44 {
+		t.Fatalf("%d connections for acts, %d for stops and %d for providers: want at least 36 for acts, a limit on each, and the 44 the changelog names",
+			acts, fences, accounts)
 	}
 }

@@ -23,6 +23,8 @@
 --                                   single-use token rows are purged; a row
 --                                   is never updated). ADR-0004 amendment
 --                                   of 2026-09-26.
+--   authority_confirmed_passkeys    SELECT (only the operator confirms a
+--                                   passkey: helm-gateway confirm-passkey)
 --   gateway_schema_migrations       SELECT (/readyz compares the version)
 --   gateway_activity_schema_migrations SELECT (/readyz compares the version)
 --   gateway_activity_* data tables  SELECT, INSERT, UPDATE; no DELETE
@@ -64,12 +66,12 @@ BEGIN
         ORDER BY c.relname
     LOOP
         privileges := CASE
-            WHEN t.relname IN ('gateway_schema_migrations', 'gateway_policy_generation') THEN 'SELECT'
+            WHEN t.relname IN ('gateway_schema_migrations', 'gateway_policy_generation', 'authority_confirmed_passkeys') THEN 'SELECT'
             WHEN t.relname = 'gateway_activity_schema_migrations' THEN 'SELECT'
             WHEN t.relname IN ('gateway_activity_sources', 'gateway_activity_observations', 'gateway_activity_evidence') THEN 'SELECT, INSERT, UPDATE'
             WHEN t.relname IN ('authority_postings', 'authority_distinct_values', 'authority_provision_limits',
                 'authority_recovery_fences','authority_recovery_members','authority_recovery_checkpoints',
-                'authority_receipts', 'authority_disclosure_sources', 'authority_disclosure_restrictions','authority_projection_scopes','authority_projection_bindings') THEN 'SELECT, INSERT'
+                'authority_receipts', 'authority_disclosure_sources', 'authority_disclosure_restrictions','authority_projection_scopes','authority_projection_bindings', 'authority_ended_episodes') THEN 'SELECT, INSERT'
             WHEN t.relname = 'authority_token_replay' THEN 'SELECT, INSERT, DELETE'
             WHEN t.relname LIKE 'authority\_%' THEN 'SELECT, INSERT, UPDATE'
             WHEN t.relname IN ('river_job', 'river_leader', 'river_queue', 'river_notification')

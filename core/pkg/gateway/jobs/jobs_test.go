@@ -16,7 +16,7 @@ type fakeService struct {
 	finals    []bool
 }
 
-func (f *fakeService) ExpireEscalation(context.Context, string, string, string) (time.Time, error) {
+func (f *fakeService) Expire(context.Context, string, string, string) (time.Time, error) {
 	return f.notBefore, nil
 }
 
@@ -53,7 +53,7 @@ func TestReconcileWorkerEscalatesOnlyOnTheLastAttempt(t *testing.T) {
 		t.Fatalf("inside the fence = %v, want a snooze", err)
 	}
 	e := &expireWorker{r: r}
-	if err := e.Work(context.Background(), &river.Job[ExpireEscalationArgs]{JobRow: &rivertype.JobRow{}}); !errors.As(err, &snooze) {
+	if err := e.Work(context.Background(), &river.Job[ExpireArgs]{JobRow: &rivertype.JobRow{}}); !errors.As(err, &snooze) {
 		t.Fatalf("an early expiry = %v, want a snooze", err)
 	}
 }

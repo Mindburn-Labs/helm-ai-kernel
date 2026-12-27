@@ -132,16 +132,26 @@ type Route struct {
 	// names no maximum: max_completion_tokens (the default for openai) or
 	// max_tokens (the default for openai-compatible).
 	ChatMaxTokensField string `json:"chat_max_tokens_field,omitempty"`
+
+	// writesCacheUnasked: the provider writes the prompt cache without a marker
+	// in the request, as OpenAI does. An openai-compatible route says so by
+	// naming a cache_write_5m price, whichever API it serves.
+	writesCacheUnasked bool
 }
 
 // Price is a tariff in PriceUnit. Input and Output are required (an unpriced
 // route is refused, ADR-0003). CacheRead defaults to Input, which claims no
-// discount. On an anthropic or openai-compatible route the cache-write prices
-// default to Anthropic's published premium, 1.25 times Input for a 5-minute
-// write (rounded up) and 2 times for a 1-hour write, because the provider, or
-// an upstream that passes Anthropic's tariff through, bills a write above the
-// input price; on an openai route they default to Input, as OpenAI bills no
-// write (helm-tracker#313 r2, finding 6).
+// discount. The cache-write prices default to the provider's published premium,
+// because a write is billed above the input price: 1.25 times Input (rounded up)
+// for the shorter lifetime, and for the longer one 2 times on an anthropic or
+// openai-compatible route and 2.5 times on an openai route (helm-tracker#313 r2,
+// finding 6). CacheWrite5m is the shorter lifetime, 30 minutes at OpenAI, and
+// CacheWrite1h the longer, 12 hours at OpenAI. OpenAI bills a write from GPT-5.6
+// on; a route of an older model names Input as its write price.
+// LongContextAbove is the input-token count above which OpenAI bills the whole
+// request at its long-context tariff. It defaults to OpenAI's published mark on
+// an openai route, and to no surcharge on any other; a route of a model without
+// the surcharge names the model's whole context.
 type Price struct {
 	Unit         string `json:"unit"`
 	Input        *int64 `json:"input"`
@@ -149,6 +159,8 @@ type Price struct {
 	CacheRead    *int64 `json:"cache_read,omitempty"`
 	CacheWrite5m *int64 `json:"cache_write_5m,omitempty"`
 	CacheWrite1h *int64 `json:"cache_write_1h,omitempty"`
+
+	LongContextAbove *int64 `json:"long_context_above,omitempty"`
 }
 
 // Limits bounds what the gateway buffers and how long a call runs. Durations
@@ -371,9 +383,8 @@ func (r *Route) validate(p *Provider) error {
 	if err := r.Price.validate(); err != nil {
 		return err
 	}
-	if p.Kind == KindAnthropic || p.Kind == KindOpenAICompatible {
-		r.Price.defaultCacheWrites()
-	}
+	r.writesCacheUnasked = p.Kind == KindOpenAI || (p.Kind == KindOpenAICompatible && r.Price.CacheWrite5m != nil)
+	r.Price.setDefaults(p.Kind)
 	if r.DefaultMaxOutputTokens < 1 || r.MaxOutputTokens < r.DefaultMaxOutputTokens || r.MaxOutputTokens > maxOutputTokensCeiling {
 		return fmt.Errorf("default_max_output_tokens and max_output_tokens must satisfy 1 <= default <= max <= %d", maxOutputTokensCeiling)
 	}
@@ -406,13 +417,23 @@ func (pr *Price) validate() error {
 			return fmt.Errorf("price.%s must be from 0 to %d", name, maxPriceMicros)
 		}
 	}
+	if pr.LongContextAbove != nil && *pr.LongContextAbove < 1 {
+		return errors.New("price.long_context_above must be at least 1")
+	}
 	return nil
 }
 
-// defaultCacheWrites sets the cache-write prices a route names none of to
-// Anthropic's published premium on the input price: 1.25 times for a
-// 5-minute write, rounded up, and 2 times for a 1-hour write.
-func (pr *Price) defaultCacheWrites() {
+// openAILongContext is the input-token count above which OpenAI bills a request
+// at its long-context tariff.
+const openAILongContext = 272_000
+
+// setDefaults sets what a route leaves out to the provider's published tariff.
+// A cache write costs 1.25 times the input price, rounded up, for the shorter
+// lifetime, and for the longer one 2 times, or 2.5 times at OpenAI.
+func (pr *Price) setDefaults(kind string) {
+	if pr.LongContextAbove == nil && kind == KindOpenAI {
+		pr.LongContextAbove = new(int64(openAILongContext))
+	}
 	input := *pr.Input
 	if pr.CacheWrite5m == nil {
 		v := (input*5 + 3) / 4
@@ -420,6 +441,9 @@ func (pr *Price) defaultCacheWrites() {
 	}
 	if pr.CacheWrite1h == nil {
 		v := input * 2
+		if kind == KindOpenAI {
+			v = (input*5 + 1) / 2
+		}
 		pr.CacheWrite1h = &v
 	}
 }

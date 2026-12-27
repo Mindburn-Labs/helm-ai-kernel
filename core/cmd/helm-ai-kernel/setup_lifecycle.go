@@ -84,6 +84,8 @@ func runSetupStatusCmd(args []string, stdout, stderr io.Writer) int {
 	summary.HookInstalled = setupHookInstalled(opts, summary.HookConfigPath, summary.BinaryPath)
 	observeSetupClientState(opts, &summary)
 	observeSetupHookMatcher(opts, &summary)
+	observeForeignHooks(opts, &summary)
+	observeDisabledHooks(opts, &summary)
 	if grade := readSetupScanGrade(filepath.Join(opts.DataDir, "autoconfigure", "inventory.json")); grade != "" {
 		summary.ScanGrade = grade
 	}
@@ -280,6 +282,8 @@ func inspectSetupTarget(opts setupOptions, target string) (setupSummary, error) 
 	summary.HookInstalled = setupHookInstalled(normalized, summary.HookConfigPath, summary.BinaryPath)
 	observeSetupClientState(normalized, &summary)
 	observeSetupHookMatcher(normalized, &summary)
+	observeForeignHooks(normalized, &summary)
+	observeDisabledHooks(normalized, &summary)
 	assignSetupLifecycle(&summary)
 	return summary, nil
 }
@@ -458,6 +462,8 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	observeSetupClientState(opts, &summary)
 	observeSetupHookMatcher(opts, &summary)
+	observeForeignHooks(opts, &summary)
+	observeDisabledHooks(opts, &summary)
 	printSetupSummary(stdout, summary, opts.JSON)
 	return 0
 }
@@ -567,7 +573,7 @@ func printHooksOfOtherScopes(w io.Writer, opts setupOptions) {
 }
 
 func setupStatusHealthy(summary setupSummary) bool {
-	if !summary.HookInstalled || !summary.ClientDetected || !summary.NativeLoaded || summary.CodexTrustPending || summary.HookMatcherOutdated || summary.HookFailsOpen {
+	if !summary.HookInstalled || !summary.ClientDetected || !summary.NativeLoaded || summary.CodexTrustPending || summary.HookMatcherOutdated || summary.HookFailsOpen || summary.ForeignHookBlocks || summary.HooksDisabledIn != "" {
 		return false
 	}
 	if setupIncludesMCP(summary.Target) && !summary.MCPInstalled {

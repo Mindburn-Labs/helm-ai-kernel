@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/testkit/passkey"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
@@ -71,10 +72,48 @@ func TestOwnerChallengesAreBoundToEveryInput(t *testing.T) {
 	}
 }
 
+// A connect link's challenge moves with everything it names, and with the act.
+func TestConnectChallengeIsBoundToEveryTerm(t *testing.T) {
+	terms := func(edit func(*ConnectTerms)) []byte {
+		c := ConnectTerms{TenantID: "tenant-a", WorkspaceID: "ws-a", PrincipalID: "usr_owner", Provider: "github",
+			ReturnURL: "https://app.example.com/connections", BrowserBinding: bytes.Repeat([]byte{7}, 32),
+			ExpiresAt: time.Date(2026, 9, 26, 12, 0, 0, 0, time.UTC)}
+		edit(&c)
+		return ConnectChallengeV1(c)
+	}
+	base := terms(func(*ConnectTerms) {})
+	for name, edit := range map[string]func(*ConnectTerms){
+		"tenant":     func(c *ConnectTerms) { c.TenantID = "tenant-b" },
+		"workspace":  func(c *ConnectTerms) { c.WorkspaceID = "ws-b" },
+		"person":     func(c *ConnectTerms) { c.PrincipalID = "usr_other" },
+		"provider":   func(c *ConnectTerms) { c.Provider = "google" },
+		"return URL": func(c *ConnectTerms) { c.ReturnURL += "/" },
+		"browser":    func(c *ConnectTerms) { c.BrowserBinding = bytes.Repeat([]byte{8}, 32) },
+		"expiry":     func(c *ConnectTerms) { c.ExpiresAt = c.ExpiresAt.Add(time.Second) },
+		"boundary":   func(c *ConnectTerms) { c.TenantID, c.WorkspaceID = "tenant-aw", "s-a" },
+	} {
+		if bytes.Equal(base, terms(edit)) {
+			t.Errorf("the challenge does not move with the %s", name)
+		}
+	}
+	// The zone and the fraction of the time are not part of it.
+	if !bytes.Equal(base, terms(func(c *ConnectTerms) {
+		c.ExpiresAt = c.ExpiresAt.Add(time.Millisecond).In(time.FixedZone("", 3600))
+	})) {
+		t.Error("one time in another zone is another challenge")
+	}
+	// The vector that gateway-connections.md publishes, computed apart from this
+	// code (Python: struct, hashlib).
+	if got := hex.EncodeToString(base); got != connectVector {
+		t.Fatalf("connect challenge vector = %s", got)
+	}
+}
+
 // Test vectors of docs/architecture/gateway-provisioning-api.md.
 const (
 	ownerVector   = "d2e4e465b01baf195c7c40b8a6e204934a4ab7c4ebda7b231503dbc300714859"
 	genesisVector = "830fd3d75a171a0829096b3fb2e10b844df3146b35efecbceb3c1945993dbb23"
+	connectVector = "2084978def94fd210b7c923c8d889fa15e3b0c9fd4576b60d44382b656f8efa2"
 )
 
 // Known good: an ES256 and an EdDSA passkey each sign an assertion the
@@ -193,7 +232,7 @@ func TestSignedPayloadDigestIgnoresTheSignature(t *testing.T) {
 	}
 }
 
-// Every effect needing step-up requires the owner's own act when enabled.
+// Every approval requires the owner's own act when enabled, whatever the risk.
 func TestOwnerAssertionRequiredCoversEveryStepUp(t *testing.T) {
 	s := &Service{cfg: Config{OwnerAssertionRequired: true}}
 	if err := s.satisfyStepUp(context.Background(), nil, "tenant-a", &ApprovalState{}); err != errOwnerAssertionRequired {
@@ -202,5 +241,13 @@ func TestOwnerAssertionRequiredCoversEveryStepUp(t *testing.T) {
 	state := &ApprovalState{OwnerAssertionVerified: true}
 	if err := s.satisfyStepUp(context.Background(), nil, "tenant-a", state); err != nil || !state.StepUpVerified || state.proofUsed {
 		t.Fatalf("verified owner assertion: %+v, %v", state, err)
+	}
+	for risk, flagOff := range map[string]bool{"low": false, "medium": false, "high": true, "irreversible": true} {
+		if !s.approvalNeedsProof(risk, "github.issue.comment") {
+			t.Errorf("a %s effect is approved without the owner's passkey", risk)
+		}
+		if got := (&Service{}).approvalNeedsProof(risk, "github.issue.comment"); got != flagOff {
+			t.Errorf("flag off: a %s effect needs step-up = %v, want %v", risk, got, flagOff)
+		}
 	}
 }

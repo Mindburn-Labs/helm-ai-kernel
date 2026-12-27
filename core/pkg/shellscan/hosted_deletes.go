@@ -205,8 +205,7 @@ func (c *collector) matchGH(args []wordTok) {
 			switch {
 			case line.inert():
 			case deletes:
-				c.recordDestructiveEffect()
-				c.decide("gh " + path + " " + word)
+				c.destroy("gh " + path + " " + word)
 			default:
 				c.matchGHAPI(line, rest)
 			}
@@ -224,8 +223,7 @@ func (c *collector) matchGHAPI(line commandLine, args []wordTok) {
 	method := strings.ToUpper(strings.TrimPrefix(line.options["method"], "="))
 	switch {
 	case method == "DELETE":
-		c.recordDestructiveEffect()
-		c.decide("gh api with method DELETE")
+		c.destroy("gh api with method DELETE")
 	case isComputed(method):
 		c.decide("gh api with a method that cannot be resolved statically (fail-closed)")
 	case line.unresolved && !onlyEndpointComputed(args):
@@ -337,11 +335,9 @@ func (c *collector) matchVolumes(name, group string, args []wordTok) {
 		c.decide(name + " with a dynamic subcommand (fail-closed)")
 	case !deletes || line.inert():
 	case needed == "":
-		c.recordDestructiveEffect()
-		c.decide(name + " " + command)
+		c.destroy(name + " " + command)
 	case line.switchedOn(needed):
-		c.recordDestructiveEffect()
-		c.decide(name + " " + command + " --" + needed)
+		c.destroy(name + " " + command + " --" + needed)
 	case line.unresolved:
 		c.decide(name + " " + command + " with unresolvable flags (fail-closed)")
 	}

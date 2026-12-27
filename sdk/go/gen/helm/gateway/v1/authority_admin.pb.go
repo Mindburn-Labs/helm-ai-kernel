@@ -15,20 +15,24 @@
 //     effect can be proposed (its requester is a registered service principal)
 //     and approved (its approver is a registered human principal) at all;
 //   - GetProvisioning reads what a provision effect applied;
-//   - GetProvisionBudget reads the applied node's native lifetime USD usage;
+//   - GetProvisionBudget reads the applied node's native USD usage;
 //   - GetCurrentWorkReassignment reads one work item's native grant generation;
 //   - ListEffectTypes reads the catalog of effect types the gateway performs,
-//     with their argument schemas.
+//     with their argument schemas;
+//   - CreateConnectLink, ListConnections and RevokeConnection connect and
+//     disconnect the provider accounts an owner grants
+//     (docs/architecture/gateway-connections.md).
 //
 // Wire rules, as for gateway.proto (rule R9, ADR-0005):
 //
 //   - Identity. The tenant comes only from the caller's token. No request
 //     message carries a tenant or a workspace.
-//   - Token scopes. EnsurePrincipals takes helm.gateway.provision, which the
-//     Control Plane's issuer mints for its service principal only, and which no
-//     other RPC takes. GetProvisioning, GetProvisionBudget,
-//     GetCurrentWorkReassignment and ListEffectTypes take helm.gateway.read.
-//     ADR-0005 allows one scope per token.
+//   - Token scopes. EnsurePrincipals, CreateConnectLink and RevokeConnection
+//     take helm.gateway.provision, which the Control Plane's issuer mints for
+//     its service principal only, and which no RPC of another service takes.
+//     GetProvisioning, GetProvisionBudget, GetCurrentWorkReassignment,
+//     ListEffectTypes and ListConnections take helm.gateway.read. ADR-0005
+//     allows one scope per token.
 //   - Errors carry one helm.errors.v1.ErrorDetail, as in gateway.proto.
 //
 // quantum_posture: this contract carries SHA-256 digests as opaque strings and
@@ -439,8 +443,13 @@ type GetProvisionBudgetResponse struct {
 	EnforcementAvailable bool `protobuf:"varint,8,opt,name=enforcement_available,json=enforcementAvailable,proto3" json:"enforcement_available,omitempty"`
 	// SHA-256 of the read snapshot; not a signed receipt or verifier verdict.
 	EvidenceDigest []byte `protobuf:"bytes,9,opt,name=evidence_digest,json=evidenceDigest,proto3" json:"evidence_digest,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The day or month (UTC) the amounts are for, from its start up to its end.
+	// Absent for a lifetime limit. Holds of an earlier window that are still open
+	// are in set_aside, because admission counts them against this one.
+	WindowStart   *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=window_start,json=windowStart,proto3" json:"window_start,omitempty"`
+	WindowEnd     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=window_end,json=windowEnd,proto3" json:"window_end,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetProvisionBudgetResponse) Reset() {
@@ -532,6 +541,20 @@ func (x *GetProvisionBudgetResponse) GetEnforcementAvailable() bool {
 func (x *GetProvisionBudgetResponse) GetEvidenceDigest() []byte {
 	if x != nil {
 		return x.EvidenceDigest
+	}
+	return nil
+}
+
+func (x *GetProvisionBudgetResponse) GetWindowStart() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowStart
+	}
+	return nil
+}
+
+func (x *GetProvisionBudgetResponse) GetWindowEnd() *timestamppb.Timestamp {
+	if x != nil {
+		return x.WindowEnd
 	}
 	return nil
 }
@@ -1803,6 +1826,423 @@ func (x *EffectTypeDeclaration) GetGrantable() bool {
 	return false
 }
 
+type CreateConnectLinkRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A provider this gateway connects, such as "github".
+	Provider string `protobuf:"bytes,1,opt,name=provider,proto3" json:"provider,omitempty"`
+	// Where the browser lands afterwards: a URL on the origin of the gateway's
+	// callback.
+	ReturnUrl string `protobuf:"bytes,2,opt,name=return_url,json=returnUrl,proto3" json:"return_url,omitempty"`
+	// The SHA-256 of the value of the __Host-helm_connect cookie the caller set
+	// on the owner's browser.
+	BrowserBinding []byte `protobuf:"bytes,3,opt,name=browser_binding,json=browserBinding,proto3" json:"browser_binding,omitempty"`
+	// The WebAuthn assertion of the person who connects the account, verified as
+	// ApproveRequest.owner_assertion is, against the passkey that person enrolled.
+	// Required with HELM_GATEWAY_OWNER_ASSERTION_REQUIRED on. Its clientDataJSON
+	// challenge is SHA-256 over, in order, the domain tag
+	// "helm.gateway.v1.connect-link.v1", the token's tenant and workspace, the
+	// person's principal id, provider, return_url, browser_binding and
+	// owner_assertion_expires_at, each prefixed with its length as a big-endian
+	// uint64. The time is its RFC 3339 UTC text in whole seconds with a "Z"
+	// suffix (2026-09-26T12:00:00Z). The caller computes the challenge from what
+	// it sends here; no other call is needed.
+	OwnerAssertion *OwnerAssertion `protobuf:"bytes,4,opt,name=owner_assertion,json=ownerAssertion,proto3" json:"owner_assertion,omitempty"`
+	// When owner_assertion stops being good, which it signs: later than the
+	// gateway's database time and at most ten minutes after it. A fraction of a
+	// second is dropped. Required with owner_assertion, and not read without it.
+	OwnerAssertionExpiresAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=owner_assertion_expires_at,json=ownerAssertionExpiresAt,proto3" json:"owner_assertion_expires_at,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *CreateConnectLinkRequest) Reset() {
+	*x = CreateConnectLinkRequest{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateConnectLinkRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateConnectLinkRequest) ProtoMessage() {}
+
+func (x *CreateConnectLinkRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateConnectLinkRequest.ProtoReflect.Descriptor instead.
+func (*CreateConnectLinkRequest) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *CreateConnectLinkRequest) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *CreateConnectLinkRequest) GetReturnUrl() string {
+	if x != nil {
+		return x.ReturnUrl
+	}
+	return ""
+}
+
+func (x *CreateConnectLinkRequest) GetBrowserBinding() []byte {
+	if x != nil {
+		return x.BrowserBinding
+	}
+	return nil
+}
+
+func (x *CreateConnectLinkRequest) GetOwnerAssertion() *OwnerAssertion {
+	if x != nil {
+		return x.OwnerAssertion
+	}
+	return nil
+}
+
+func (x *CreateConnectLinkRequest) GetOwnerAssertionExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OwnerAssertionExpiresAt
+	}
+	return nil
+}
+
+type CreateConnectLinkResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The connection this link makes.
+	ConnectionId string `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	// The provider page to send the browser to.
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"`
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateConnectLinkResponse) Reset() {
+	*x = CreateConnectLinkResponse{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateConnectLinkResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateConnectLinkResponse) ProtoMessage() {}
+
+func (x *CreateConnectLinkResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateConnectLinkResponse.ProtoReflect.Descriptor instead.
+func (*CreateConnectLinkResponse) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *CreateConnectLinkResponse) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *CreateConnectLinkResponse) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *CreateConnectLinkResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type ListConnectionsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListConnectionsRequest) Reset() {
+	*x = ListConnectionsRequest{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListConnectionsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListConnectionsRequest) ProtoMessage() {}
+
+func (x *ListConnectionsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListConnectionsRequest.ProtoReflect.Descriptor instead.
+func (*ListConnectionsRequest) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{22}
+}
+
+type ListConnectionsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connections   []*Connection          `protobuf:"bytes,1,rep,name=connections,proto3" json:"connections,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListConnectionsResponse) Reset() {
+	*x = ListConnectionsResponse{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListConnectionsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListConnectionsResponse) ProtoMessage() {}
+
+func (x *ListConnectionsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListConnectionsResponse.ProtoReflect.Descriptor instead.
+func (*ListConnectionsResponse) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ListConnectionsResponse) GetConnections() []*Connection {
+	if x != nil {
+		return x.Connections
+	}
+	return nil
+}
+
+type RevokeConnectionRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ConnectionId  string                 `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeConnectionRequest) Reset() {
+	*x = RevokeConnectionRequest{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeConnectionRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeConnectionRequest) ProtoMessage() {}
+
+func (x *RevokeConnectionRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeConnectionRequest.ProtoReflect.Descriptor instead.
+func (*RevokeConnectionRequest) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *RevokeConnectionRequest) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+type RevokeConnectionResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Connection    *Connection            `protobuf:"bytes,1,opt,name=connection,proto3" json:"connection,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeConnectionResponse) Reset() {
+	*x = RevokeConnectionResponse{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeConnectionResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeConnectionResponse) ProtoMessage() {}
+
+func (x *RevokeConnectionResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeConnectionResponse.ProtoReflect.Descriptor instead.
+func (*RevokeConnectionResponse) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *RevokeConnectionResponse) GetConnection() *Connection {
+	if x != nil {
+		return x.Connection
+	}
+	return nil
+}
+
+// Connection is one provider account the workspace connected, or an open link to
+// connect one. It carries no credential.
+type Connection struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// An effect that acts with a connected account names it in its target, as
+	// "<family>/<connection_id>". GitHub effects keep their repository targets.
+	ConnectionId string `protobuf:"bytes,1,opt,name=connection_id,json=connectionId,proto3" json:"connection_id,omitempty"`
+	Provider     string `protobuf:"bytes,2,opt,name=provider,proto3" json:"provider,omitempty"`
+	// The account's name at the provider, such as a GitHub login. Empty when
+	// the provider names none.
+	AccountName string `protobuf:"bytes,3,opt,name=account_name,json=accountName,proto3" json:"account_name,omitempty"`
+	// Not set for an open link: nobody has connected an account through it yet.
+	ConnectedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=connected_at,json=connectedAt,proto3" json:"connected_at,omitempty"`
+	// Set once the connection is disconnected or the link is ended.
+	RevokedAt *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=revoked_at,json=revokedAt,proto3" json:"revoked_at,omitempty"`
+	// Whether the provider has dropped the grant too.
+	RevokedAtProvider bool `protobuf:"varint,6,opt,name=revoked_at_provider,json=revokedAtProvider,proto3" json:"revoked_at_provider,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *Connection) Reset() {
+	*x = Connection{}
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Connection) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Connection) ProtoMessage() {}
+
+func (x *Connection) ProtoReflect() protoreflect.Message {
+	mi := &file_helm_gateway_v1_authority_admin_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Connection.ProtoReflect.Descriptor instead.
+func (*Connection) Descriptor() ([]byte, []int) {
+	return file_helm_gateway_v1_authority_admin_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *Connection) GetConnectionId() string {
+	if x != nil {
+		return x.ConnectionId
+	}
+	return ""
+}
+
+func (x *Connection) GetProvider() string {
+	if x != nil {
+		return x.Provider
+	}
+	return ""
+}
+
+func (x *Connection) GetAccountName() string {
+	if x != nil {
+		return x.AccountName
+	}
+	return ""
+}
+
+func (x *Connection) GetConnectedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ConnectedAt
+	}
+	return nil
+}
+
+func (x *Connection) GetRevokedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RevokedAt
+	}
+	return nil
+}
+
+func (x *Connection) GetRevokedAtProvider() bool {
+	if x != nil {
+		return x.RevokedAtProvider
+	}
+	return false
+}
+
 var File_helm_gateway_v1_authority_admin_proto protoreflect.FileDescriptor
 
 const file_helm_gateway_v1_authority_admin_proto_rawDesc = "" +
@@ -1826,7 +2266,7 @@ const file_helm_gateway_v1_authority_admin_proto_rawDesc = "" +
 	"\x03cap\x18\x01 \x01(\x03R\x03cap\x12\x1f\n" +
 	"\vspent_final\x18\x02 \x01(\x03R\n" +
 	"spentFinal\x12\x1b\n" +
-	"\tset_aside\x18\x03 \x01(\x03R\bsetAside\"\xe7\x03\n" +
+	"\tset_aside\x18\x03 \x01(\x03R\bsetAside\"\xe1\x04\n" +
 	"\x1aGetProvisionBudgetResponse\x12A\n" +
 	"\abinding\x18\x01 \x01(\v2'.helm.gateway.v1.ProvisionBudgetBindingR\abinding\x12/\n" +
 	"\x05as_of\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampR\x04asOf\x12+\n" +
@@ -1836,7 +2276,11 @@ const file_helm_gateway_v1_authority_admin_proto_rawDesc = "" +
 	"\aamounts\x18\x06 \x01(\v2'.helm.gateway.v1.ProvisionBudgetAmountsR\aamounts\x12)\n" +
 	"\x10overage_detected\x18\a \x01(\bR\x0foverageDetected\x123\n" +
 	"\x15enforcement_available\x18\b \x01(\bR\x14enforcementAvailable\x12'\n" +
-	"\x0fevidence_digest\x18\t \x01(\fR\x0eevidenceDigest\"9\n" +
+	"\x0fevidence_digest\x18\t \x01(\fR\x0eevidenceDigest\x12=\n" +
+	"\fwindow_start\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\vwindowStart\x129\n" +
+	"\n" +
+	"window_end\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\twindowEnd\"9\n" +
 	"\x0fExternalSubject\x12\x16\n" +
 	"\x06system\x18\x01 \x01(\tR\x06system\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\"\xfb\x01\n" +
@@ -1953,7 +2397,37 @@ const file_helm_gateway_v1_authority_admin_proto_rawDesc = "" +
 	"\vdescription\x18\b \x01(\tR\vdescription\x12'\n" +
 	"\x0fargument_schema\x18\t \x01(\fR\x0eargumentSchema\x12\x1c\n" +
 	"\tgrantable\x18\n" +
-	" \x01(\bR\tgrantable*\xc3\x01\n" +
+	" \x01(\bR\tgrantable\"\xa1\x02\n" +
+	"\x18CreateConnectLinkRequest\x12\x1a\n" +
+	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x1d\n" +
+	"\n" +
+	"return_url\x18\x02 \x01(\tR\treturnUrl\x12'\n" +
+	"\x0fbrowser_binding\x18\x03 \x01(\fR\x0ebrowserBinding\x12H\n" +
+	"\x0fowner_assertion\x18\x04 \x01(\v2\x1f.helm.gateway.v1.OwnerAssertionR\x0eownerAssertion\x12W\n" +
+	"\x1aowner_assertion_expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\x17ownerAssertionExpiresAt\"\x8d\x01\n" +
+	"\x19CreateConnectLinkResponse\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x10\n" +
+	"\x03url\x18\x02 \x01(\tR\x03url\x129\n" +
+	"\n" +
+	"expires_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"\x18\n" +
+	"\x16ListConnectionsRequest\"X\n" +
+	"\x17ListConnectionsResponse\x12=\n" +
+	"\vconnections\x18\x01 \x03(\v2\x1b.helm.gateway.v1.ConnectionR\vconnections\">\n" +
+	"\x17RevokeConnectionRequest\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\"W\n" +
+	"\x18RevokeConnectionResponse\x12;\n" +
+	"\n" +
+	"connection\x18\x01 \x01(\v2\x1b.helm.gateway.v1.ConnectionR\n" +
+	"connection\"\x9a\x02\n" +
+	"\n" +
+	"Connection\x12#\n" +
+	"\rconnection_id\x18\x01 \x01(\tR\fconnectionId\x12\x1a\n" +
+	"\bprovider\x18\x02 \x01(\tR\bprovider\x12!\n" +
+	"\faccount_name\x18\x03 \x01(\tR\vaccountName\x12=\n" +
+	"\fconnected_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vconnectedAt\x129\n" +
+	"\n" +
+	"revoked_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\trevokedAt\x12.\n" +
+	"\x13revoked_at_provider\x18\x06 \x01(\bR\x11revokedAtProvider*\xc3\x01\n" +
 	"\x17ProvisionBudgetActivity\x12)\n" +
 	"%PROVISION_BUDGET_ACTIVITY_UNSPECIFIED\x10\x00\x12*\n" +
 	"&PROVISION_BUDGET_ACTIVITY_NOT_REPORTED\x10\x01\x12)\n" +
@@ -1967,13 +2441,16 @@ const file_helm_gateway_v1_authority_admin_proto_rawDesc = "" +
 	"\x0fPrincipalStatus\x12 \n" +
 	"\x1cPRINCIPAL_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17PRINCIPAL_STATUS_ACTIVE\x10\x01\x12\x1d\n" +
-	"\x19PRINCIPAL_STATUS_DISABLED\x10\x022\xd7\x04\n" +
+	"\x19PRINCIPAL_STATUS_DISABLED\x10\x022\x97\a\n" +
 	"\x15AuthorityAdminService\x12g\n" +
 	"\x10EnsurePrincipals\x12(.helm.gateway.v1.EnsurePrincipalsRequest\x1a).helm.gateway.v1.EnsurePrincipalsResponse\x12i\n" +
 	"\x0fGetProvisioning\x12'.helm.gateway.v1.GetProvisioningRequest\x1a(.helm.gateway.v1.GetProvisioningResponse\"\x03\x90\x02\x01\x12r\n" +
 	"\x12GetProvisionBudget\x12*.helm.gateway.v1.GetProvisionBudgetRequest\x1a+.helm.gateway.v1.GetProvisionBudgetResponse\"\x03\x90\x02\x01\x12\x8a\x01\n" +
 	"\x1aGetCurrentWorkReassignment\x122.helm.gateway.v1.GetCurrentWorkReassignmentRequest\x1a3.helm.gateway.v1.GetCurrentWorkReassignmentResponse\"\x03\x90\x02\x01\x12i\n" +
-	"\x0fListEffectTypes\x12'.helm.gateway.v1.ListEffectTypesRequest\x1a(.helm.gateway.v1.ListEffectTypesResponse\"\x03\x90\x02\x01B(Z&helm.mindburn.run/gateway/v1;gatewayv1b\x06proto3"
+	"\x0fListEffectTypes\x12'.helm.gateway.v1.ListEffectTypesRequest\x1a(.helm.gateway.v1.ListEffectTypesResponse\"\x03\x90\x02\x01\x12j\n" +
+	"\x11CreateConnectLink\x12).helm.gateway.v1.CreateConnectLinkRequest\x1a*.helm.gateway.v1.CreateConnectLinkResponse\x12i\n" +
+	"\x0fListConnections\x12'.helm.gateway.v1.ListConnectionsRequest\x1a(.helm.gateway.v1.ListConnectionsResponse\"\x03\x90\x02\x01\x12g\n" +
+	"\x10RevokeConnection\x12(.helm.gateway.v1.RevokeConnectionRequest\x1a).helm.gateway.v1.RevokeConnectionResponseB(Z&helm.mindburn.run/gateway/v1;gatewayv1b\x06proto3"
 
 var (
 	file_helm_gateway_v1_authority_admin_proto_rawDescOnce sync.Once
@@ -1988,7 +2465,7 @@ func file_helm_gateway_v1_authority_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_helm_gateway_v1_authority_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_helm_gateway_v1_authority_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_helm_gateway_v1_authority_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
 var file_helm_gateway_v1_authority_admin_proto_goTypes = []any{
 	(ProvisionBudgetActivity)(0),               // 0: helm.gateway.v1.ProvisionBudgetActivity
 	(PrincipalKind)(0),                         // 1: helm.gateway.v1.PrincipalKind
@@ -2013,48 +2490,70 @@ var file_helm_gateway_v1_authority_admin_proto_goTypes = []any{
 	(*ListEffectTypesRequest)(nil),             // 20: helm.gateway.v1.ListEffectTypesRequest
 	(*ListEffectTypesResponse)(nil),            // 21: helm.gateway.v1.ListEffectTypesResponse
 	(*EffectTypeDeclaration)(nil),              // 22: helm.gateway.v1.EffectTypeDeclaration
-	(*timestamppb.Timestamp)(nil),              // 23: google.protobuf.Timestamp
-	(*OwnerAssertion)(nil),                     // 24: helm.gateway.v1.OwnerAssertion
-	(RiskClass)(0),                             // 25: helm.gateway.v1.RiskClass
+	(*CreateConnectLinkRequest)(nil),           // 23: helm.gateway.v1.CreateConnectLinkRequest
+	(*CreateConnectLinkResponse)(nil),          // 24: helm.gateway.v1.CreateConnectLinkResponse
+	(*ListConnectionsRequest)(nil),             // 25: helm.gateway.v1.ListConnectionsRequest
+	(*ListConnectionsResponse)(nil),            // 26: helm.gateway.v1.ListConnectionsResponse
+	(*RevokeConnectionRequest)(nil),            // 27: helm.gateway.v1.RevokeConnectionRequest
+	(*RevokeConnectionResponse)(nil),           // 28: helm.gateway.v1.RevokeConnectionResponse
+	(*Connection)(nil),                         // 29: helm.gateway.v1.Connection
+	(*timestamppb.Timestamp)(nil),              // 30: google.protobuf.Timestamp
+	(*OwnerAssertion)(nil),                     // 31: helm.gateway.v1.OwnerAssertion
+	(RiskClass)(0),                             // 32: helm.gateway.v1.RiskClass
 }
 var file_helm_gateway_v1_authority_admin_proto_depIdxs = []int32{
 	3,  // 0: helm.gateway.v1.GetProvisionBudgetRequest.binding:type_name -> helm.gateway.v1.ProvisionBudgetBinding
 	3,  // 1: helm.gateway.v1.GetProvisionBudgetResponse.binding:type_name -> helm.gateway.v1.ProvisionBudgetBinding
-	23, // 2: helm.gateway.v1.GetProvisionBudgetResponse.as_of:type_name -> google.protobuf.Timestamp
+	30, // 2: helm.gateway.v1.GetProvisionBudgetResponse.as_of:type_name -> google.protobuf.Timestamp
 	0,  // 3: helm.gateway.v1.GetProvisionBudgetResponse.activity:type_name -> helm.gateway.v1.ProvisionBudgetActivity
 	5,  // 4: helm.gateway.v1.GetProvisionBudgetResponse.amounts:type_name -> helm.gateway.v1.ProvisionBudgetAmounts
-	1,  // 5: helm.gateway.v1.PrincipalSpec.kind:type_name -> helm.gateway.v1.PrincipalKind
-	7,  // 6: helm.gateway.v1.PrincipalSpec.external_subject:type_name -> helm.gateway.v1.ExternalSubject
-	9,  // 7: helm.gateway.v1.PrincipalSpec.credentials:type_name -> helm.gateway.v1.PrincipalCredential
-	8,  // 8: helm.gateway.v1.EnsurePrincipalsRequest.principals:type_name -> helm.gateway.v1.PrincipalSpec
-	24, // 9: helm.gateway.v1.EnsurePrincipalsRequest.genesis_assertion:type_name -> helm.gateway.v1.OwnerAssertion
-	12, // 10: helm.gateway.v1.EnsurePrincipalsResponse.principals:type_name -> helm.gateway.v1.AuthorityPrincipal
-	1,  // 11: helm.gateway.v1.AuthorityPrincipal.kind:type_name -> helm.gateway.v1.PrincipalKind
-	2,  // 12: helm.gateway.v1.AuthorityPrincipal.status:type_name -> helm.gateway.v1.PrincipalStatus
-	7,  // 13: helm.gateway.v1.AuthorityPrincipal.external_subject:type_name -> helm.gateway.v1.ExternalSubject
-	17, // 14: helm.gateway.v1.GetProvisioningResponse.provisioning:type_name -> helm.gateway.v1.Provisioning
-	23, // 15: helm.gateway.v1.GetCurrentWorkReassignmentResponse.revoked_at:type_name -> google.protobuf.Timestamp
-	23, // 16: helm.gateway.v1.GetCurrentWorkReassignmentResponse.expires_at:type_name -> google.protobuf.Timestamp
-	18, // 17: helm.gateway.v1.Provisioning.nodes:type_name -> helm.gateway.v1.ProvisionedNode
-	23, // 18: helm.gateway.v1.Provisioning.applied_at:type_name -> google.protobuf.Timestamp
-	19, // 19: helm.gateway.v1.ProvisionedNode.limits:type_name -> helm.gateway.v1.ProvisionedLimit
-	22, // 20: helm.gateway.v1.ListEffectTypesResponse.effect_types:type_name -> helm.gateway.v1.EffectTypeDeclaration
-	25, // 21: helm.gateway.v1.EffectTypeDeclaration.risk_class:type_name -> helm.gateway.v1.RiskClass
-	10, // 22: helm.gateway.v1.AuthorityAdminService.EnsurePrincipals:input_type -> helm.gateway.v1.EnsurePrincipalsRequest
-	13, // 23: helm.gateway.v1.AuthorityAdminService.GetProvisioning:input_type -> helm.gateway.v1.GetProvisioningRequest
-	4,  // 24: helm.gateway.v1.AuthorityAdminService.GetProvisionBudget:input_type -> helm.gateway.v1.GetProvisionBudgetRequest
-	15, // 25: helm.gateway.v1.AuthorityAdminService.GetCurrentWorkReassignment:input_type -> helm.gateway.v1.GetCurrentWorkReassignmentRequest
-	20, // 26: helm.gateway.v1.AuthorityAdminService.ListEffectTypes:input_type -> helm.gateway.v1.ListEffectTypesRequest
-	11, // 27: helm.gateway.v1.AuthorityAdminService.EnsurePrincipals:output_type -> helm.gateway.v1.EnsurePrincipalsResponse
-	14, // 28: helm.gateway.v1.AuthorityAdminService.GetProvisioning:output_type -> helm.gateway.v1.GetProvisioningResponse
-	6,  // 29: helm.gateway.v1.AuthorityAdminService.GetProvisionBudget:output_type -> helm.gateway.v1.GetProvisionBudgetResponse
-	16, // 30: helm.gateway.v1.AuthorityAdminService.GetCurrentWorkReassignment:output_type -> helm.gateway.v1.GetCurrentWorkReassignmentResponse
-	21, // 31: helm.gateway.v1.AuthorityAdminService.ListEffectTypes:output_type -> helm.gateway.v1.ListEffectTypesResponse
-	27, // [27:32] is the sub-list for method output_type
-	22, // [22:27] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	30, // 5: helm.gateway.v1.GetProvisionBudgetResponse.window_start:type_name -> google.protobuf.Timestamp
+	30, // 6: helm.gateway.v1.GetProvisionBudgetResponse.window_end:type_name -> google.protobuf.Timestamp
+	1,  // 7: helm.gateway.v1.PrincipalSpec.kind:type_name -> helm.gateway.v1.PrincipalKind
+	7,  // 8: helm.gateway.v1.PrincipalSpec.external_subject:type_name -> helm.gateway.v1.ExternalSubject
+	9,  // 9: helm.gateway.v1.PrincipalSpec.credentials:type_name -> helm.gateway.v1.PrincipalCredential
+	8,  // 10: helm.gateway.v1.EnsurePrincipalsRequest.principals:type_name -> helm.gateway.v1.PrincipalSpec
+	31, // 11: helm.gateway.v1.EnsurePrincipalsRequest.genesis_assertion:type_name -> helm.gateway.v1.OwnerAssertion
+	12, // 12: helm.gateway.v1.EnsurePrincipalsResponse.principals:type_name -> helm.gateway.v1.AuthorityPrincipal
+	1,  // 13: helm.gateway.v1.AuthorityPrincipal.kind:type_name -> helm.gateway.v1.PrincipalKind
+	2,  // 14: helm.gateway.v1.AuthorityPrincipal.status:type_name -> helm.gateway.v1.PrincipalStatus
+	7,  // 15: helm.gateway.v1.AuthorityPrincipal.external_subject:type_name -> helm.gateway.v1.ExternalSubject
+	17, // 16: helm.gateway.v1.GetProvisioningResponse.provisioning:type_name -> helm.gateway.v1.Provisioning
+	30, // 17: helm.gateway.v1.GetCurrentWorkReassignmentResponse.revoked_at:type_name -> google.protobuf.Timestamp
+	30, // 18: helm.gateway.v1.GetCurrentWorkReassignmentResponse.expires_at:type_name -> google.protobuf.Timestamp
+	18, // 19: helm.gateway.v1.Provisioning.nodes:type_name -> helm.gateway.v1.ProvisionedNode
+	30, // 20: helm.gateway.v1.Provisioning.applied_at:type_name -> google.protobuf.Timestamp
+	19, // 21: helm.gateway.v1.ProvisionedNode.limits:type_name -> helm.gateway.v1.ProvisionedLimit
+	22, // 22: helm.gateway.v1.ListEffectTypesResponse.effect_types:type_name -> helm.gateway.v1.EffectTypeDeclaration
+	32, // 23: helm.gateway.v1.EffectTypeDeclaration.risk_class:type_name -> helm.gateway.v1.RiskClass
+	31, // 24: helm.gateway.v1.CreateConnectLinkRequest.owner_assertion:type_name -> helm.gateway.v1.OwnerAssertion
+	30, // 25: helm.gateway.v1.CreateConnectLinkRequest.owner_assertion_expires_at:type_name -> google.protobuf.Timestamp
+	30, // 26: helm.gateway.v1.CreateConnectLinkResponse.expires_at:type_name -> google.protobuf.Timestamp
+	29, // 27: helm.gateway.v1.ListConnectionsResponse.connections:type_name -> helm.gateway.v1.Connection
+	29, // 28: helm.gateway.v1.RevokeConnectionResponse.connection:type_name -> helm.gateway.v1.Connection
+	30, // 29: helm.gateway.v1.Connection.connected_at:type_name -> google.protobuf.Timestamp
+	30, // 30: helm.gateway.v1.Connection.revoked_at:type_name -> google.protobuf.Timestamp
+	10, // 31: helm.gateway.v1.AuthorityAdminService.EnsurePrincipals:input_type -> helm.gateway.v1.EnsurePrincipalsRequest
+	13, // 32: helm.gateway.v1.AuthorityAdminService.GetProvisioning:input_type -> helm.gateway.v1.GetProvisioningRequest
+	4,  // 33: helm.gateway.v1.AuthorityAdminService.GetProvisionBudget:input_type -> helm.gateway.v1.GetProvisionBudgetRequest
+	15, // 34: helm.gateway.v1.AuthorityAdminService.GetCurrentWorkReassignment:input_type -> helm.gateway.v1.GetCurrentWorkReassignmentRequest
+	20, // 35: helm.gateway.v1.AuthorityAdminService.ListEffectTypes:input_type -> helm.gateway.v1.ListEffectTypesRequest
+	23, // 36: helm.gateway.v1.AuthorityAdminService.CreateConnectLink:input_type -> helm.gateway.v1.CreateConnectLinkRequest
+	25, // 37: helm.gateway.v1.AuthorityAdminService.ListConnections:input_type -> helm.gateway.v1.ListConnectionsRequest
+	27, // 38: helm.gateway.v1.AuthorityAdminService.RevokeConnection:input_type -> helm.gateway.v1.RevokeConnectionRequest
+	11, // 39: helm.gateway.v1.AuthorityAdminService.EnsurePrincipals:output_type -> helm.gateway.v1.EnsurePrincipalsResponse
+	14, // 40: helm.gateway.v1.AuthorityAdminService.GetProvisioning:output_type -> helm.gateway.v1.GetProvisioningResponse
+	6,  // 41: helm.gateway.v1.AuthorityAdminService.GetProvisionBudget:output_type -> helm.gateway.v1.GetProvisionBudgetResponse
+	16, // 42: helm.gateway.v1.AuthorityAdminService.GetCurrentWorkReassignment:output_type -> helm.gateway.v1.GetCurrentWorkReassignmentResponse
+	21, // 43: helm.gateway.v1.AuthorityAdminService.ListEffectTypes:output_type -> helm.gateway.v1.ListEffectTypesResponse
+	24, // 44: helm.gateway.v1.AuthorityAdminService.CreateConnectLink:output_type -> helm.gateway.v1.CreateConnectLinkResponse
+	26, // 45: helm.gateway.v1.AuthorityAdminService.ListConnections:output_type -> helm.gateway.v1.ListConnectionsResponse
+	28, // 46: helm.gateway.v1.AuthorityAdminService.RevokeConnection:output_type -> helm.gateway.v1.RevokeConnectionResponse
+	39, // [39:47] is the sub-list for method output_type
+	31, // [31:39] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_helm_gateway_v1_authority_admin_proto_init() }
@@ -2069,7 +2568,7 @@ func file_helm_gateway_v1_authority_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_helm_gateway_v1_authority_admin_proto_rawDesc), len(file_helm_gateway_v1_authority_admin_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   20,
+			NumMessages:   27,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

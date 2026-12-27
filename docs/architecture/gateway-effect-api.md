@@ -55,7 +55,7 @@ eight RPCs for them. WS-B's review adds two more, `Cancel` and
 `Lift` widens authority, so it does not lift anything by itself. It creates a
 `helm.authority.lift` effect attempt, which is approved with `Approve` (with
 step-up) and applied by `Dispatch` like any other attempt (§4.1 item 7,
-ADR-0001 §1). Its payload belongs to contract 5.
+ADR-0001 §1). "Stop, Lift and jobs" gives its arguments.
 
 `Cancel` handles two states:
 
@@ -98,7 +98,7 @@ Two rules apply everywhere:
 | `EffectAttempt.risk_class` | Effect-type control row. Never read from the request. |
 | `EffectAttempt.reason_code` | ADR-0001 §6, registry strings. |
 | `EffectAttempt.workspace_id` | The proposer's token (R9, ADR-0005). Output only. |
-| `EffectAttempt.episode` (`EpisodeRef`), `ListAttemptsRequest.episode_id` | The token's `helm_episode` claim (HELM-752 K7): the worker run an attempt was proposed in. Output only, except the list filter; a request cannot name an episode. See "Episode attempts". |
+| `EffectAttempt.episode` (`EpisodeRef`), `ListAttemptsRequest.episode_id` | The token's `helm_episode` claim (HELM-752 K7): the worker run an attempt was proposed in. Output only, except the list filter; no request sets it. See "Episode attempts". |
 | `EffectAttempt.requester_actor_id`, `Approval.approver_actor_id` | The token's `act.sub` (RFC 8693, ADR-0005 §2). Output only; empty for a direct call. See "The delegated requester". |
 | `PendingApproval.approval_digest`, `ApproveRequest.approval_digest` | §10.1 approval digest, v1 below. An approval binds to the digest the approver saw. |
 | `ApproveRequest.reason`, `RejectRequest.reason`, `Approval.reason` | WS-B review item 2. At most 2000 bytes; required on `Reject`. The log carries the digest (R13). |
@@ -178,7 +178,9 @@ on a mismatch. The construction is SHA-256 over the concatenation of:
 `u64(n)` is an 8-byte big-endian unsigned integer, and `field(b)` is
 `u64(len(b)) || b`. The attempt ID binds the effect type, mandate and
 requester on the server, so the digest follows §10.1's list of fields and
-adds nothing.
+adds nothing. The approval signature therefore holds the effect type, the
+workspace, the requester and the mandate only through the attempt ID: for these
+it rests on the gateway's own database.
 
 **Timestamps are whole seconds (s1b).** Every timestamp in the digest is
 encoded as RFC 3339 UTC text with `Z` and whole seconds. The gateway
@@ -311,6 +313,8 @@ the gateway enforces beyond the schema:
 - `head` starts with the mandate's branch prefix, `helm/` for the skeleton, and
   is not the repository's default branch, read at Prepare and again at
   Dispatch.
+- A `head` that already exists is refused at Prepare unless it already holds
+  this very change, which Dispatch then reports without a second write.
 - `.github/workflows/` is refused. A workflow file is code execution and gets
   its own effect type.
 
@@ -327,7 +331,8 @@ the same commit reconciles to SUCCEEDED and a different one is
 `READBACK_MISMATCH`. Nothing is ever overwritten.
 
 **Push.** `github.git.push` advances an existing non-default branch. Its
-`base_sha` must equal that branch's current head at Prepare and Dispatch. The
+`base_sha` must equal that branch's current head at Prepare and Dispatch,
+unless the head already holds this very push. The
 adapter creates a commit with `base_sha` as its sole parent, then uses the
 atomic GitHub `updateRefs` mutation with `beforeOid=base_sha` and `force=false`.
 The expected OID check refuses concurrent head changes, including rewinds.
@@ -462,11 +467,11 @@ names:
 
 | Scope | RPCs | Minted for | Token rules |
 |---|---|---|---|
-| `helm.gateway.propose` | `Propose`; `Cancel` of one's own attempt | any principal, humans included | — |
+| `helm.gateway.propose` | `Propose`; `Cancel` of one's own attempt; `Lift`, for a registered service only | any principal, humans included | — |
 | `helm.gateway.decide` | `Approve`, `Reject` | a human principal only, from an interactive session, never a worker | single-use; bound by `authorization_details` |
 | `helm.gateway.read` | `GetAttempt` (§4.2's `Get`), `GetAttemptContent`, `ListAttempts`, `GetAttemptReceipts`, `ExportReceiptChain`, `result_ref` blobs, and `GetProvisioning` and `ListEffectTypes` of `AuthorityAdminService` | any principal with workspace read | — |
 | `helm.gateway.stop` | `Stop`, `Lift`; `Cancel` of another principal's attempt | human operators and admins only | single-use; a `Lift` token is bound by `authorization_details` |
-| `helm.gateway.execute` | `Dispatch`, `Observe`, and the model gateway's inference endpoint (§8) | workload principals only: the Control Plane backend and SDK agent runtimes. Never a human session, and never a worker's propose token | — |
+| `helm.gateway.execute` | `Dispatch`, `Observe`, the model gateway's inference endpoint (§8), and `EndEpisode` for the Control Plane's own workload only | workload principals only: the Control Plane backend and SDK agent runtimes. Never a human session, and never a worker's propose token | — |
 
 Two scopes serve one RPC each. `helm.gateway.provision` belongs to
 `AuthorityAdminService.EnsurePrincipals` alone: the Control Plane's service
@@ -496,7 +501,7 @@ For `Approve` and `Reject`, the claim is:
 this type. Its `attempt_id` must equal the request's, and its `action` must
 match the RPC; otherwise the call is `permission_denied`.
 
-For `Lift`, the claim is:
+For `Lift` with a stop token, the claim is:
 
 ```json
 "authorization_details": [
@@ -539,6 +544,23 @@ A model call is admitted like any other effect, then dispatched differently
    with a `helm.gateway.execute` token.
 3. The gateway injects the provider key (R8), claims the permit, streams the
    response and settles it (ADR-0003).
+
+The status of a failed call says whether money is still held for it. The names
+in brackets are the `code` of an error in the OpenAI form; the Anthropic form
+has none.
+
+- 502 from the gateway: the provider did nothing, for example because it could
+  not be reached (`provider_unavailable`). The hold is released, so a repeat
+  costs nothing more.
+- 504 from the gateway: the request left, and no usable answer came back
+  (`provider_answer_lost`, `provider_response_failed`,
+  `provider_response_too_large`, `upstream_unverified`). The provider may
+  charge for it, so the hold stays, and a repeat takes a hold of its own.
+- A stream that breaks after its first bytes ends with a cut connection, and
+  its hold stays too.
+
+A provider's own error, a 502 or a 504 included, is relayed as it came, and its
+hold is released.
 
 Model calls keep this inference-endpoint path. Other effects are dispatched
 through the `Dispatch` RPC. HELM-752 names the model-call effect type and the
@@ -684,7 +706,70 @@ transaction bound to the token's tenant:
    case-sensitively: `Head` or `ſchema` is an unknown field, never a spelling
    of `head` or `schema`. The walking-skeleton effect types
    are checked against their HELM-753 schemas and the rules those schemas
-   state in prose (`core/pkg/gateway/effectargs`).
+   state in prose (`core/pkg/gateway/effectargs`). An adapter that is an
+   `Assessor` then reads what the effect spends from those bytes: each
+   assessed amount replaces the caller's for its unit, so a money limit counts
+   a worker whose tool call quoted zero. An assessed amount above zero that no
+   sum limit in the mandate's chain counts needs a person's approval of the act
+   itself; otherwise the proposal is `failed_precondition` with `BUDGET_ERROR`
+   and no attempt, so an act in euros does not pass a mandate that limits
+   dollars. The adapter names the distinct values it can read, such as the
+   recipient, in the same way. An amount or a value for a unit it does not name
+   stays what the caller declared. Where the adapter is no `Assessor`, sum
+   limits, `approval_threshold` and `per_call_limit` count the caller's own
+   numbers; `ListEffectTypes` says so in the description of each such effect.
+
+   The assessor may also name the act itself with a once-key, such as a payment
+   and the amount already refunded from it. An admitted or escalated attempt
+   claims the key's digest, and a second attempt of that act, from any work item
+   or requester, is `already_exists` with `IDEMPOTENCY_CONFLICT`. The claim ends
+   when the attempt is denied, rejected, expired or cancelled, or certainly
+   failed: `NOT_SENT`, or absent at the read-back after the dispatch fence. An
+   `UNKNOWN` attempt, and one handed to a person, keeps it: the act may have
+   happened.
+
+   The same work asked again gets the attempt it already has. It gets a new one
+   only when that attempt certainly failed, or when the gateway itself refused
+   it: it was denied, its permit lapsed unused, the claim was refused, or its
+   account was disconnected. A stop ends and a budget starts again, so a denial
+   is not the answer for ever. A person's rejection, an expired approval and a
+   cancellation by the requester or an operator stay the answer to that act.
+
+   Two kinds of call belong to the try (episode) that makes them, so a second
+   try of the work gets its own: a read, which the adapter declares as writing
+   nothing and freely repeatable, and an internal write declared `PerEpisode`,
+   a try's own statement such as its report. The composing Control Plane bounds
+   the latter itself, and the gateway does not start with the mark on a write
+   that reaches a provider.
+
+   A successor whose signed grant names an earlier try's read gets that one.
+
+   Every other act is done once for the work. Another try that asks for it word
+   for word is refused with `not_found`. When the same principal asks under the
+   same organization version, the refusal carries `IDEMPOTENCY_CONFLICT` and
+   says that an earlier try asked for the act and how it stands: done, failed,
+   unknown, waiting for a person, refused, expired or cancelled. The attempt and
+   its result come only with a signed continuation or reassignment that names
+   them.
+
+   The same act in other words has another identity, so the gateway cannot know
+   it as a repeat. It compares kind and target instead, for writes outside the
+   Control Plane (schema version 33 finds them by the work item). A session's own
+   `Propose`, under a key it chose, is compared in the same way:
+
+   - Beside an act that another try of the work has done, that a person refused
+     or has to decide, or that was cancelled, the new one is escalated to a
+     person. The reason is `APPROVAL_REQUIRED`, as for any other escalation:
+     whoever shows it to the owner should show the work's earlier act of that
+     kind beside it.
+   - Beside an act that is on its way, or whose outcome nobody knows, the new one
+     is refused with `failed_precondition` and `IDEMPOTENCY_CONFLICT`. The one
+     exception is an act that is approved and not sent yet: the successor whose
+     signed grant names it gets a person's decision too.
+   - An act that was denied, expired or certainly did not happen does not count.
+
+   The gateway does not compare acts within one try, and it leaves the Control
+   Plane's internal writes to the Control Plane.
 2. The attempt is inserted with `ON CONFLICT (tenant_id, idempotency_key) DO
    NOTHING`. The request digest covers every request field but the key, the
    token's principal and its workspace. The same key and digest return the
@@ -714,7 +799,14 @@ transaction bound to the token's tenant:
    raised by any link's `risk_classes`), on a link whose `approval_required`
    names the effect type (how the skeleton's medium draft pull request
    escalates), or on an amount at an approval threshold.
-6. ALLOW writes a conditional hold on each counter, the exposure and its
+6. Before an ALLOW or ESCALATE is stored, the effect's adapter reads the
+   provider. The transaction is abandoned, `Prepare` runs outside any
+   transaction with the tenant, workspace and requester and no claim, and the
+   transaction runs again. A refusal is `failed_precondition`
+   (`permission_denied` for `INSUFFICIENT_PRIVILEGE`) and creates no attempt,
+   so no approver is asked about an effect that cannot happen. A denial, a key
+   that already names an attempt and a model call are not prepared.
+7. ALLOW writes a conditional hold on each counter, the exposure and its
    posting, and a permit that records every locked row's version; DENY and
    ESCALATE set the state. ESCALATED carries `approval_expires_at`, the
    request's value or the approval window, whichever is sooner, truncated to
@@ -740,17 +832,20 @@ attempt `ESCALATED`:
 
 - the approver is not the requester (`APPROVER_NOT_DISTINCT`), and is an
   active human principal of the tenant in the gateway's own rows
-  (`INSUFFICIENT_PRIVILEGE`);
+  (`INSUFFICIENT_PRIVILEGE`), read under the lock, so a person who was disabled
+  while the request waited decides nothing;
 - `approval_digest` equals the attempt's (`failed_precondition`);
-- the escalation has not expired (`failed_precondition`,
-  `APPROVAL_TIMEOUT`);
+- the escalation has not expired by the database's clock when the last lock is
+  granted (`failed_precondition`, `APPROVAL_TIMEOUT`);
 - Approve only: a high, irreversible or `helm.authority.*` effect needs
   step-up: a valid `step_up_proof` (see "Step-up proof"), and without one the
   approval fails closed (`STEP_UP_REQUIRED`). The risk is the one
   re-admission computes, so a class raised since the escalation counts. A
   medium effect that a
   mandate escalates through `approval_required`, such as the skeleton's draft
-  pull request, is approved without it.
+  pull request, is approved without it, unless
+  `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` is on: then every approval needs the
+  approver's own passkey (`OWNER_ASSERTION_REQUIRED`).
 
 Approve then records the approval and re-runs admission on the stored
 request, re-reading stops, the mandate chain and counters: the attempt
@@ -788,9 +883,11 @@ code; a gateway failure is `unavailable` with `retryable` set.
 - **The approval window is gateway configuration.** The proto clamps
   `approval_expires_at` to "the mandate's approval window", but mandates have
   no such term yet; `HELM_GATEWAY_APPROVAL_WINDOW` stands in for it.
-- **A mandate may raise a risk class.** `EffectAttempt.risk_class` is the
-  effect-type row's class raised by the chain's `risk_classes`, never lowered
-  and never taken from the request.
+- **A plan and a mandate may raise a risk class.** `EffectAttempt.risk_class` is
+  the highest of the class that the adapter declares, the effect-type row's and
+  the chain's `risk_classes`. The declared class is the floor for every effect:
+  a plan that lists an effect lower does not lower it. It is never taken from
+  the request.
 - **The draft pull request's branch attempt** is accepted in
   `OBSERVED(SUCCEEDED)` or `RECONCILED(SUCCEEDED)`. Slice 3's Observe writes
   those observations.
@@ -833,11 +930,15 @@ committed before any provider I/O:
    gateway performs.
 2. The attempt's unused permit is locked. No unused permit (consumed or
    voided) is `failed_precondition`: a permit is consumed once.
-3. The authority rows are locked `FOR SHARE` again in the global order, and
-   the stops are read after the locks.
-4. `claimRefusal`, a pure function, decides in this order: an active stop
-   (`EMERGENCY_STOP_FENCED`); an expired permit (`PERMIT_EXPIRED`); any
-   difference between the permit's `authority_versions` and the rows just
+3. The authority rows are locked `FOR SHARE` again in the global order, the
+   approver's among them, and the stops and the clock are read after the locks.
+4. `claimRefusal`, a pure function, decides in this order: an active stop, also
+   of the person who approved (`EMERGENCY_STOP_FENCED`); an approval without a
+   passkey while `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` is on
+   (`OWNER_ASSERTION_REQUIRED`); an approver who is no active human any more
+   (`PRINCIPAL_INACTIVE`); a requester or a work item that has read a classified result which may not go
+   to this target (`INFORMATION_FLOW_DENIED`); an expired permit
+   (`PERMIT_EXPIRED`); a changed policy or any difference between the permit's `authority_versions` and the rows just
    locked (`AUTHORITY_CHANGED`, ADR-0001 §5.4, even for an unrelated
    widening); a chain link outside its validity window
    (`MANDATE_OUTSIDE_VALIDITY`, because a window ends without a version
@@ -873,7 +974,8 @@ this effect, `FAILED` with `READBACK_MISMATCH` if not.
   `UNKNOWN`) and records no observation.
 - A `FAILED` that rests only on the object's absence (no ref, no pull
   request; the adapter sets `ObserveResult.Absent`) is inconclusive until the
-  attempt's `dispatch_deadline` has passed. A write still in flight can make
+  attempt's `dispatch_deadline` has passed, and so is one whose read began
+  before that and ended after it. A write still in flight can make
   the object appear. The attempt stays `DISPATCHED` or `UNKNOWN`, with its
   reservation held. Only an object that contradicts the effect fails it
   early.
@@ -909,39 +1011,25 @@ two ways:
 `RECONCILED`: this slice does not write the `SETTLED` state (see the open
 points below).
 
-**Connection custody (R8).** `core/pkg/gateway/custody` mints GitHub App
-installation tokens, and the adapters never see anything else. The chart
-(#1065) mounts the files into the gateway Pod only:
+**Connection custody (R8).** `core/pkg/gateway/custody` holds every provider
+credential, routed by effect family; adapters get only a token for one call.
+The accounts owners connect are described in
+[Connected accounts](gateway-connections.md). For GitHub it mints App
+installation tokens from these files, mounted into the gateway Pod only:
 
 | Variable | Chart path | Content |
 |---|---|---|
 | `HELM_GATEWAY_GITHUB_APP_ID_FILE` | `/var/run/secrets/helm-gateway-github/app-id` | the numeric App ID |
 | `HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE` | `/var/run/secrets/helm-gateway-github/private-key.pem` | the App's RSA key, PKCS#1 or PKCS#8 PEM |
-| `HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE` | `/etc/helm-gateway/github/installations.json` | the installations file below |
 | `HELM_GATEWAY_GITHUB_API_URL` | — | optional; default `https://api.github.com`. Plain http only on loopback |
 
-The three files are set together or not at all. `serve` refuses a partial
-set. With none set, every GitHub dispatch is `NOT_SENT`
-(`PROVIDER_CREDENTIAL_REJECTED`).
+The two files are set together or not at all; `serve` refuses one alone, and it
+refuses the installations file of earlier releases. Without the App, every
+GitHub dispatch is `NOT_SENT` (`PROVIDER_CREDENTIAL_REJECTED`).
 
-The installations file maps a tenant to its installation and the
-repositories it may act on. Decoding refuses unknown fields:
-
-```json
-{"installations": [
-  {"tenant_id": "tenant-a", "owner": "Mindburn-Labs", "installation_id": 12345,
-   "repositories": ["Mindburn-Labs/example"]}
-]}
-```
-
-- `tenant_id`, `owner` and a positive `installation_id` are required.
-- A (tenant, owner) pair appears once.
-- Each repository is `owner/name` under that owner.
-
-For each call, the custody takes the owner and repository from the effect's
-target and looks up the tenant's entry for that owner. It refuses a repository
-missing from the entry. Otherwise it signs an RS256 App JWT (`iss` is the App
-ID, 9 minutes of lifetime) and posts
+For each call, the custody takes the repository from the effect's target and
+looks up the installation the caller's workspace connected for its owner. It
+signs an RS256 App JWT (`iss` is the App ID, 9 minutes of lifetime) and posts
 `/app/installations/{id}/access_tokens` with `repositories: [name]` and the
 least `permissions` the effect type needs:
 
@@ -995,11 +1083,31 @@ writes the stop row with its issuer.
   Another request under the key is `already_exists`
   (`IDEMPOTENCY_CONFLICT`).
 - **Validation.** A tenant stop names no `scope_key`, because it is always
-  the token's tenant. A scope the tenant does not have is `not_found`.
+  the token's tenant. A scope the tenant does not have is `not_found`. A
+  revoked mandate is `failed_precondition` (`PRECONDITION_FAILED`): a plan may
+  have replaced it, and a stop on the old one would stop nothing. Stop the new
+  mandate, or its holder.
 - **Effect.** Admissions after the commit are `DENIED` and admitted attempts
-  are `CANCELLED` at their dispatch claim, both `EMERGENCY_STOP_FENCED`. A
-  call already dispatched is not retracted: it is read back and recorded as
-  usual.
+  are `CANCELLED` at their dispatch claim, both `EMERGENCY_STOP_FENCED`. The
+  gateway reads the stops once more when it gives the credential out, and with
+  them whether the session that dispatches has ended. The GitHub, sandbox and page
+  adapters ask for the credential again before each request that changes
+  something. An act that was claimed and has not left ends as
+  `NOT_SENT` with that reason, or with `EMERGENCY_STOP_UNVERIFIED` when the
+  stops cannot be read. A request already on its way to the provider is not
+  recalled: it is read back and recorded as usual. What the earlier requests of
+  an act changed stays, such as the objects of a branch whose ref was not
+  written. A plan, a reassignment or a lift reads the stops in the transaction
+  that applies it. Other acts are asked less often:
+  - a sandbox on the local Docker backend and a TON act without a wallet: at the
+    claim only;
+  - a model call: once more after its claim, before the provider's key is read. A
+    call that is held back ends as `OBSERVED(FAILED)` with the same reasons, and
+    its hold is released. A stop that comes after that second look does not hold
+    the call back, and an answer that is already running continues. Each act that
+    the model then asks for is checked against the stop like any other;
+  - a TON act with a wallet: once more before the tool starts, which may run for
+    two minutes before it sends.
 - **Who a principal stop covers** (H1 of the slice 3b review):
   - the requester;
   - the workload that carries its call (the Propose token's `act.sub`, locked
@@ -1007,49 +1115,103 @@ writes the stop row with its issuer.
   - the principal that dispatches and its `act.sub`;
   - the approver and the workload carrying the decision: `Approve` is
     `permission_denied` (`EMERGENCY_STOP_FENCED`), and the attempt stays
-    `ESCALATED` for another approver.
+    `ESCALATED` for another approver;
+  - the approver of an act that is admitted and not sent, and the workload that
+    carried the approval: the claim cancels it, and a provisioning plan or a
+    reassignment that was claimed before the stop is not applied after it. An
+    approver who was disabled ends it in the same places.
+
+  A lift is the exception, see below.
 - **Concurrent Stops under one key** make one stop. The request that loses
   the race, or its token's, answers with the winner's stop.
 - **Order under load.** Every writing transaction of the gateway's admission
   first takes a place in the tenant's queue, a PostgreSQL advisory lock, and
   only then a row or another advisory lock (`mandates.SharePlace`,
   `mandates.TakePlace`). Acts share their place. What ends or narrows them has
-  its place alone: a stop, a recovery fence and its checkpoint, a plan of
-  `helm.authority.narrow.v1` and the revocation of reassigned work. Each waits
-  for the transactions already under way and no longer; later acts wait behind
-  it and then see it. A provisioning plan and a new assignment of work share a
-  place when they are applied, and refuse once a stop that covers them has
-  answered. A repeated stop, a caller who may not stop and a used token are
-  answered before the queue.
-- **How long.** A transaction never holds a provider call. The gateway ends it
-  after two minutes, and PostgreSQL ends one in the queue whose client has been
-  silent for two minutes. One whose caller gives up leaves the queue at once.
-- **Connections.** One gateway process opens at most 36 for everything else
-  and 8 for stops and fences. One tenant holds at most 16 of the first and one
-  of the second, so the others are served while the transactions of one or
-  two tenants wait. A third waiting tenant can take the rest.
-- **Not in the queue** are a lift, the registration of principals and the
-  activation of a policy generation. Under load they still wait for the rows they
-  change. While instances of an older version run beside new ones, a stop waits
-  for the older ones as it did before.
+  its place alone: a stop, the end of a session, a recovery fence and its
+  checkpoint, a plan of `helm.authority.narrow.v1` and the revocation of
+  reassigned work. Each waits for the transactions already under way and no
+  longer; later acts wait behind it and then see it. A provisioning plan, a new
+  assignment of work, the connecting of an account and a lift share a place too,
+  and refuse once a stop that covers them has answered. A repeated stop, a caller
+  who may not stop and a used token are answered before the queue.
+- **A stop of one mandate while a plan replaces it.** The stop has its turn after
+  the plan. If the plan revoked that mandate, the stop is refused
+  (`PRECONDITION_FAILED`): stop the new mandate, or its holder. A stop of the
+  tenant or of a principal does not depend on this.
+- **How long.** No transaction in the queue holds a provider call. The gateway
+  ends it after two minutes, and PostgreSQL ends one in the queue whose client
+  has been silent for two minutes. One whose caller gives up leaves the queue at
+  once.
+- **Connections.** One gateway process opens at most 44: 6 for stops and
+  fences, 2 for the calls that renew or end a connected account
+  ([Connected accounts](gateway-connections.md#using)) and 36 for everything
+  else. One tenant holds at most 16 of the 36 and one of the 6, so the others
+  are served while the transactions of one or two tenants wait. A third waiting
+  tenant can take the rest. The transaction that applies a plan or a
+  reassignment is not counted in the 16.
+- **Not in the queue** are the registration of principals and the activation of
+  a policy generation. Under load they still wait for the rows they change.
+  While instances of an older version run beside new ones, a stop waits for the
+  older ones as it did before.
 - **The Console's emergency stop (HELM-799)** is a tenant `Stop`.
+- **No stop covers the whole gateway.** A stop belongs to one tenant. To halt
+  every tenant at once, an operator stops the gateway's processes; what was
+  admitted waits for its permit to end.
 
-**Lift.** `Lift` takes a single-use `helm.gateway.stop` token bound to the
-stop (`helm_stop_lift`). It proposes a `helm.authority.lift` attempt with the
-target `stop:<stop_id>` and the arguments
-`{"schema":"helm.authority.lift.v1","stop_id":"<stop_id>"}`, under the
-operator's mandate for that effect type.
+**Lift.** `Lift` proposes a `helm.authority.lift` attempt with the target
+`stop:<stop_id>`. The caller names one stop, and the gateway writes the
+arguments from its ledger, so the approver signs what is really stopped: the
+stop's scope and every stop that is active on it, sorted.
 
+```json
+{"schema":"helm.authority.lift.v2","scope_kind":"principal","scope_key":"org:1f2e","stop_ids":["<stop_id>"]}
+```
+
+- **Who asks.** An operator, with a single-use `helm.gateway.stop` token bound
+  to the stop (`helm_stop_lift`) and a mandate for the effect type. Or a
+  registered service of the tenant, with `helm.gateway.propose` and no
+  `mandate_id`, as it asks for an authority plan. The Control Plane asks this way
+  for the owner, so one person can stop an organization and start it again. A
+  service may ask for any stop of the tenant, except one that holds only
+  organizations of other workspaces (`not_found`): asking decides nothing. A stop
+  holds an organization when it names the organization, somebody in its applied
+  plan, or a mandate that one of these holds or that stands below one.
 - **Approval.** Every `helm.authority.*` effect escalates, whatever its risk
-  row says. It needs a distinct human approver with a step-up proof (see
-  "Step-up proof"), and without one the approval fails closed
-  (`STEP_UP_REQUIRED`).
-- **Stops.** A lift is not blocked by the one stop it lifts. Every other
-  stop, the operator's own and the tenant's included, still applies, at
-  admission and at the claim.
+  row says, and needs a distinct human approver. A lift takes only that
+  person's own passkey assertion, at the approval and again at the claim, also
+  where `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` is off: whoever holds the Control
+  Plane's issuer key could mint every other proof (`OWNER_ASSERTION_REQUIRED`).
+  Any person whom an approved plan or the genesis gave a passkey in this tenant
+  may approve it. For the same reason only a passkey approves a plan that gives
+  somebody one, once a person of the tenant has one. The claim asks again, and so
+  does the transaction that applies the plan, so an approval without a passkey
+  from before that enrols nobody. The first
+  passkey of a tenant that began without one is approved like any other plan, so
+  until then the tenant is as safe as the issuer's key.
+- **Whose organization.** The gateway knows no owner of a single organization:
+  where a tenant holds several, a person with a passkey may start any of them
+  again.
+- **All at once.** Whoever asks for the end of one stop asks for the end of every
+  stop on its scope, and one approval ends them all.
+- **How many.** One lift names at most 1000 stops, the one that was asked for
+  among them. A scope with more, which only an attack makes, takes one approval
+  for each full list, and stays stopped until the last.
+- **Stops.** Only a stop on the whole tenant blocks a lift, at admission, at
+  the claim and when it is applied (`EMERGENCY_STOP_FENCED`), and nothing
+  blocks the lift of that one. End it first. A stop on the asker, on the
+  workload that carries the decision or on the effect type does not count, or
+  two stops could keep each other up. A stopped person approves nothing, a lift
+  of their own stop included, and what they approved before is not applied
+  after the stop. If that is the only person with a passkey, only somebody with
+  access to the database ends the stop.
+- **Dispatch.** The gateway's own adapter ends the stops in `stop_ids` that are
+  still active, in one transaction. When another one was pressed since, or none of
+  them is active any more, it ends none (`PRECONDITION_FAILED`): ask again.
+  `SUCCEEDED` means that every stop in the attempt's `stop_ids` has ended. Calls
+  that the stop cancelled stay cancelled.
 - **Only through Lift.** A `Propose` of `helm.authority.lift` is
-  `invalid_argument` (`SCHEMA_VIOLATION`): the lift must come with a stop
-  token bound to its stop.
+  `invalid_argument` (`SCHEMA_VIOLATION`).
 - **No limits.** Authority changes spend no resource, so no limit counts a
   `helm.authority.*` effect. `LiftRequest` carries no quote.
 - **Idempotency.** A replayed key returns the stored attempt without using
@@ -1059,7 +1221,14 @@ operator's mandate for that effect type.
 HELM-797). Admission refuses a quote that carries no amount for a unit that
 a `sum` limit counts: `invalid_argument` (`SCHEMA_VIOLATION`), and no attempt
 is created. It does not read the missing unit as zero. A zero amount is
-allowed. Distinct-value limits already worked this way.
+allowed. Distinct-value limits already worked this way. A distinct value keeps
+its place in the limit when its call is cancelled or fails: it stays recorded as
+seen, so later calls with it add nothing.
+
+A limit with a window counts a call in the window it was admitted in. A permit
+can be used until it ends (`HELM_GATEWAY_PERMIT_TTL`, 10 minutes), so around the
+end of a window up to twice the limit's value can be sent within a short time:
+what was admitted before the end, and what the new window allows.
 
 This applies to reads too: a `github.repository.get` under a mandate with a
 summed unit quotes that unit at 0. Limits belong to the mandate, not to an
@@ -1084,7 +1253,10 @@ newest release on Go 1.25, in the gateway's own Postgres.
   `expire_escalation`, due at `approval_expires_at`. The job locks the
   attempt `FOR UPDATE`, as `Approve` does, and writes `EXPIRED`
   (`APPROVAL_TIMEOUT`) if the attempt is still `ESCALATED` past its window.
-  Of an approval and the expiry, exactly one makes a transition.
+  Of an approval and the expiry, exactly one makes a transition. The
+  transaction that admits an attempt, a model call included, enqueues the same
+  job for the end of its permit. An attempt whose permit nobody used by then is
+  `CANCELLED` (`PERMIT_EXPIRED`), which releases its reservation.
 - **Reconcile job.** The dispatch claim's transaction enqueues `reconcile`,
   30 s out. The job runs `Observe`'s read-back without a caller:
   - inside a dispatch fence it snoozes to the fence, spending no attempt;
@@ -1127,12 +1299,6 @@ fixture grants exactly these:
 - **Lift is bound to the stop.** The proto binds a lift token to the stop,
   not to the attempt. The lift attempt is approved with a decide token bound
   to it, like any other attempt.
-- **No lift can be applied yet.** A `helm.authority.lift` attempt reaches
-  `ADMITTED` when a distinct approver approves it with a step-up proof, but
-  there is no dispatch-time applier for it (`Dispatch` answers
-  `failed_precondition`: no adapter). A gateway stop lasts until it expires,
-  or until the authority-row store lifts it with a distinct approver. The
-  applier is a separate change.
 - **A last try whose own hand-off transaction fails** (the database is
   unreachable) is discarded by River. The attempt stays `UNKNOWN`, with its
   hold, for `Observe`.
@@ -1182,8 +1348,9 @@ episode as a `helm_episode` claim: `episode_id`, `work_item_id` and
 - **`EffectAttempt.episode`** (`EpisodeRef`: `episode_id`, `work_item_id`,
   `organization_version_id`) is set for an attempt proposed with an episode
   token and unset for every other attempt. The gateway copies it from the
-  verified claim alone. No request message carries an episode, except the list
-  filter, which says which attempts to list and never what an attempt records.
+  verified claim alone. No request message carries an episode, except two: the list
+  filter, which says which attempts to list, and `EndEpisode`, which says whose
+  authority ends. Neither sets what an attempt records.
 - **`work_item_id` is the attempt's `case_id`.** For a token with an episode
   claim the work reference is the claim's work item: a request that names a
   commitment, or a different case, is refused, and a request that names none
@@ -1201,10 +1368,30 @@ episode as a `helm_episode` claim: `episode_id`, `work_item_id` and
   find only those attempts too. An installed work reassignment grant permits
   only the exact retained status/result reads described below; it does not
   expand ordinary content or list reads.
+- **The end of a session.** `EndEpisode` closes an episode for good, so its
+  token stops working before it expires. Once it has answered, a token of that
+  episode admits, dispatches and cancels nothing (`permission_denied`), from any
+  client. It can still read its own attempts and stored answers. A call already
+  sent runs to its end. What the session asked for and was not given yet stays
+  with the approver, and the Control Plane dispatches it. The Control Plane
+  calls `EndEpisode` when it tears the session down, with a
+  `helm.gateway.execute` token of its own workload (`HELM_CP_IDENTITY_ACTOR`),
+  the kind it dispatches with. No other service of the tenant ends a session. It
+  may repeat the call, and it may end an episode that this gateway has not seen.
+  Until it calls, the token works as long as it is valid. A gateway of an
+  earlier version does not know of the end, so the rule holds once every process
+  runs this one (schema version 32).
 - **Request digest.** Ordinary Propose binds the verified episode and principal
   in its idempotency digest. Work-effect proposals use the canonical work item,
   effect type, target and argument intent as their stable key across episodes;
   access to an older attempt still needs the live reassignment grant below.
+- **Certain failure.** The same work asked again returns its attempt, whether
+  that attempt is open, unknown, done or refused by a person. Only after an
+  attempt certainly failed (`NOT_SENT`, or absent at the read-back after the
+  dispatch fence) or was refused by the gateway itself is it a new attempt,
+  under the key `work:{digest}:{n}` where `n` counts such attempts, with full
+  admission again. A retained read skips them. A `Propose` with a caller's own key is
+  unchanged: that key keeps naming its attempt.
 - **Status.** Served: `helm-gateway` records the episode (schema version 8:
   `episode_id` and `organization_version_id` on the attempt row, with the work
   item as `case_id`), holds episode tokens to it, and honors the `episode_id`
@@ -1270,8 +1457,9 @@ for every token, and the binding below, so a compromised issuer can mint a
 proof, as it can mint a decide token. With
 `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` on, a proof no longer satisfies the
 step-up of a `helm.authority.*` widening (a provision plan, a lift, a
-reassignment grant), and of every high-risk or irreversible effect: only a verified owner assertion does
-(`OWNER_ASSERTION_REQUIRED`). A verified owner assertion satisfies step-up
+reassignment grant), and of every high-risk or irreversible effect: only an owner
+assertion does (`OWNER_ASSERTION_REQUIRED`), verified, and by a passkey that a
+person stands behind. A verified owner assertion satisfies step-up
 wherever a proof does, and a proof sent beside it is then not used.
 
 The proof is a compact token verified like any other gateway token (one
@@ -1394,7 +1582,9 @@ them (`recordOutcome`):
 These transitions are not receipted:
 
 - `REJECTED` and `EXPIRED`: the escalation was never admitted.
-- `CANCELLED`: a refused claim or a cancellation, so nothing was sent.
+- `CANCELLED`: a refused claim or a cancellation, so nothing was sent. The
+  attempt says why in its `reason_code`, its reservation is released, and the
+  receipt of its admission stays.
 - `DISPATCHING`, `DISPATCHED` and `UNKNOWN`: no outcome is known yet.
 - `ESCALATED_TO_HUMAN`: reconciliation gave up, and the reservation stays held.
 
@@ -1430,7 +1620,14 @@ stored as exact RFC 8785 bytes beside the receipt. Decision receipts keep
 - the stored `observation` the outcome rests on: its id, source, trust class,
   outcome (always the receipt's), evidence digest (for a model call, the
   digest of the delivered response bytes), typed result kind and content
-  address, and observation time;
+  address, and observation time. The source of a completed model call names
+  the model that the provider's response says it came from, as in
+  `gateway.model?model=<name>` or
+  `gateway.model/openrouter/<slug>/<provider>?model=<name>`, in URL query
+  encoding. It is the provider's own statement, which HELM signs but cannot
+  check. Without `?model=` the response named no model, named one longer than
+  256 bytes, or came before the gateway recorded it, or the price was confirmed
+  later without the response;
 - the settlement as the ledger holds it after the write: `reservation` (the
   exposure kind the held reservation moved to: `confirmed`, `released` or
   `estimated`), `readback_absent` (a read-back found the object absent after
@@ -1666,14 +1863,24 @@ operator. Data learned outside these mediated paths has no gateway read record.
 
 Postgres owns the active writer protocol, generation and digest of the parsed
 disclosure rules. Migration 19 starts at generation 1 with an empty rule list.
-Migration 23 raises the writer protocol from 1 to 2 while preserving the operator's
-generation and rule digest. A policy rollback requires a protocol-2 writer.
+Migration 23 raises the writer protocol from 1 to 2 and migration 28 from 2 to 3,
+while preserving the operator's generation and rule digest. A policy rollback
+requires a protocol-3 writer.
 Each replica pins its generation through `HELM_GATEWAY_POLICY_GENERATION`
 (default 1) and computes its digest from the rules it loaded. Every permit
 insert and consumption holds a shared lock on the active generation until
 commit. The database refuses older writers that omit this binding. An active
-replica cancels an outstanding permit from an earlier generation on claim,
-releases its reservation and requires a fresh proposal.
+replica cancels an outstanding permit from an earlier generation on claim, or
+when its timer runs, releases its reservation and requires a fresh proposal. The
+attempt is `CANCELLED` with `AUTHORITY_CHANGED`, and the same work can be
+proposed again under a new idempotency key; what waited for a person asks them
+again. `helm-gateway migrate` queues the timer for every attempt that an upgrade
+leaves behind and prints how many there are.
+
+The owner-passkey setting is part of the binding too. The first gateway that
+starts with `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` on records it for the whole
+database ([One setting for the whole
+database](gateway-provisioning-api.md#one-setting-for-the-whole-database)).
 
 1. For the first upgrade, remove pre-fence replicas from every listener, drain
    active provider calls and result streams, then stop those processes. Retire
@@ -1720,11 +1927,15 @@ an observable part of the output.
    boundary since it includes a commitment to the private input.
 2. The tenant owner signs the ordinary provision plan once. Its active leaf is
    named `projection-v1:<descriptor SHA-256>`, belongs to the scheduler, and has
-   the exact CEL condition `input.projection == '<descriptor SHA-256>'`. The
-   gateway verifies the recorded signature came from the tenant's genesis
-   owner. Parent mandates can narrow the destination, amount and approval
-   requirements. A narrower replacement plan makes the computation ineligible
-   until the owner signs a new provision.
+   the exact CEL condition `input.projection == '<descriptor SHA-256>'`. At each
+   `Propose` the gateway verifies the owner's kept signature over that plan again
+   and reads the leaf from the signed bytes: a mandate, a node or an approver that
+   only the database names computes nothing. The owner is the human of the
+   passkey that the tenant was founded with; in a tenant without one, where the
+   operator confirmed the passkey, no computation can be authorized. Parent
+   mandates can narrow the destination, amount and approval requirements. A
+   narrower replacement plan makes the computation ineligible until the owner
+   signs a new provision.
 3. The scheduler calls ordinary `Propose` with that leaf name as the idempotency
    key, the signed effect and target, and the two bytes `{}` as arguments. The
    gateway reserves the dataset and snapshot in Postgres, verifies the source
@@ -1912,6 +2123,126 @@ before the process starts and `INDEFINITE` after; an exclusive attempt marker
 keeps a run without a record `UNKNOWN`, and Observe reconciles by reading back.
 The control is CTL-061 in `controls.yaml`, with what it does and does not
 confine.
+
+The approval of a library publish covers the path of the file and not its
+content: a file that changes in the workspace after the approval is published as
+it is then.
+
+## Public pages
+
+`adapters/page` publishes and closes a site's page and says which site answers a
+host name. Its target is `page/{site}`, and `{site}` is the organization's id.
+
+| Effect | Arguments | What it writes |
+|---|---|---|
+| `page.release.publish` | `release`, `expected_release` | `site/{site}/live.json` |
+| `page.site.close` | `expected_release` | the same record, naming no release |
+| `domain.host.attach` | `host`, `name`, optional `release` | `hosts/{host}.json` |
+| `domain.host.detach` | `host` | the same record, naming no site |
+
+No site gets a name that starts with `preview-` under our own domain: the page
+edge shows an owner a page there that is not published yet, by a signed link and
+without a host record. A `release` in a host record is no such preview: whoever
+knows the host sees it.
+
+The arguments also name the act, as `schema`: `helm.{effect}.v1`, for example
+`helm.page.site.close.v1`. The approval digest covers the arguments and not the
+effect type, so this is what makes an approver sign the act itself.
+
+There are two buckets. The control plane uploads releases to one, and the gateway
+only reads it. The records are in the other, which only the gateway may write:
+its credential needs read on the first and read and write on the second, and it
+never deletes or lists. The edge believes a record only by the gateway's
+signature: DSSE over the payload types `helm.live.v1` (`site`,
+`release`, `attempt`) and `helm.host.v1` (`host`, `site`, `name`, `release`,
+`attempt`). A release is named by the SHA-256 of its manifest, which is canonical
+JSON (RFC 8785), and the manifest names every file by digest.
+
+- *Each effect is one conditional write* (`If-Match`, or `If-None-Match: *` for
+  the first), so of two publishers one wins. The request is never sent twice: a
+  repeat of a write whose answer was lost would fail its own condition and look
+  like a write that never happened.
+- *The replaced record is kept first*, under `site/{site}/history/{attempt}.json`
+  or `hosts/history/{host}/{attempt}.json`. `Observe` finds an overtaken effect
+  there. An operator puts an earlier page back in two steps: copy the current
+  `live.json` to `history/{its attempt}.json`, then the earlier record over
+  `live.json`. Without the first step a publish that is still being read back
+  would be recorded as one that never happened.
+- *Prepare refuses* a site whose organization the gateway did not set up for
+  this tenant, a page that changed meanwhile, a release without
+  `release/{digest}/verdict.json` = `{"release": digest, "verdict": "pass"}`, a
+  missing or changed file, and a page that breaks its format. It refuses a site
+  that another tenant holds without saying what that site shows. Dispatch checks
+  all of it again: an approval can wait, and a gateway that does not read pages
+  may have admitted the act.
+- *A name has one holder across all tenants*, in `authority_page_names`. It stays
+  held when its object is deleted from the bucket. A detached host is free for
+  others once `Observe` has read that it is detached and no later attempt of its
+  holder has asked for it; if one has, one more detach frees it.
+- *A host outside the pages' domain* needs a TXT record `_helm.{host}` with
+  `helm-site={site}`.
+- *Our own limits:* 30 publishes of a site in an hour, counting those on their
+  way or with an unknown outcome, 25 MiB a file, 100 MiB a
+  release.
+
+Publishing holds every page to the page format: UTF-8, at most 2 MiB, no script,
+frame or form of its own, no link into nowhere, no animation that changes a link,
+and pictures and styles only from its own release, because the edge lets a page
+load nothing else. It reads the tags and builds no tree, so the work grows with
+the page and not faster.
+
+- At most 10,000 tags may stand open, tags that a `<style>`, `<title>` or the like
+  holds as text included, and a `<select>` holds none of these. The edge's reader
+  serves neither.
+- In an `<svg>` or a `<math>` a browser reads by other rules: a `<style>` there
+  holds tags, and a slash closes a tag. The check follows them, and refuses what
+  two readers would take in two ways: an end that closes nothing in its drawing,
+  HTML in a `<foreignObject>` that is not closed in order, a tag in a CDATA
+  section.
+
+A page HELM made (`kind: made`) also follows `helm.page.v1`: every tag closed in
+the order it was opened, no tag where a browser would move it (a list in a
+paragraph, a paragraph in a table), at most 500 tags inside one another, language
+and direction on `<html>`, `--h-*` values on `:root` in the first 2 KB, a `<style>`
+in each section, a unique `data-h` name for each text, picture and section,
+`data-h-from="offer.{id}.price"` or `.name` for a fact from the record, `data-h-do`
+with `buy:{offer}`, `book`, `ask`, `give` or `file` on a link or button, and the
+meta tag `digitalSourceType` that says AI made it. A page with `data-h-missing`
+still waits for the owner and is refused.
+
+Settings, all of them or none: `HELM_GATEWAY_PAGES_ENDPOINT`, `_BUCKET` (the
+releases), `_RECORDS_BUCKET` (never the same one), `_DOMAIN`, `_CREDENTIAL_FILE` (`<access key id>:<secret>`), `_SIGNING_KEY_FILE`
+(a 32-byte Ed25519 seed) and `_PUBLIC_KEYS`, the same value as the edge's
+`PAGE_KEYS`. To replace the signing key, add the new public key to both lists and
+change the seed. Then sign every live record anew: publish the same release again
+(`release` equal to `expected_release`) and attach each host again. Drop the old
+key after that. Attaching a customer's own domain reads its TXT record again: if
+it is gone, ask the customer to put it back first, or the host goes dark with the
+old key.
+
+What this does not stop:
+
+- Whoever can write the releases, the control plane first of all, can delete the
+  files of a live page. It can write `verdict.json`, which is not signed: a
+  release that nobody screened then goes live once a mandate allows its publish,
+  or a person approves it where the mandate asks for one. And it can change offer
+  names and prices on a live page, which the edge fills in from
+  `site/{site}/offers.json` in the same bucket.
+- Whoever holds the gateway's own credential can delete a record or put an
+  earlier signed one back. With a former holder's record back in place, the
+  present holder of a host can neither attach nor detach it until an operator
+  deletes that object.
+- The buckets' rights are set at the provider. The gateway does not check that
+  nobody else can write the records.
+- A lost write can still land, and not only here. When the answer to a write is
+  lost and nothing is found after the dispatch fence (three minutes by default),
+  the gateway records the act as failed and frees its budget. The provider can
+  still carry out such a write later: look there before you ask for the act again.
+  R2 does not say when that is excluded.
+- `release` in a host record is signed, but the edge does not read it yet: the
+  host shows the live release.
+- Not checked: `url()` and `@import` in a style, words drawn inside a picture,
+  and a price typed into the text.
 
 ## Conformance table
 

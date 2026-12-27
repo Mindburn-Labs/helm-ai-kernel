@@ -69,7 +69,7 @@ tests run and pass, and deleting the control makes its removal tests fail. A
 `build` entry is held by CI gates that block pull requests. Everything else
 is `observed-only` or `unmanaged`, with the reason.
 
-97 controls: 61 enforced (1 of them by CI gates), 20 observed-only, 16 unmanaged (15 of them retired invariants).
+99 controls: 63 enforced (1 of them by CI gates), 20 observed-only, 16 unmanaged (15 of them retired invariants).
 
 | Id | Control | Status | Why it is not enforced |
 | --- | --- | --- | --- |
@@ -156,7 +156,7 @@ is `observed-only` or `unmanaged`, with the reason.
 | CTL-053 | Gateway approval decisions | enforced | — |
 | CTL-054 | Gateway dispatch claim and observation | enforced | — |
 | CTL-055 | Gateway stops and lifts | enforced | — |
-| CTL-056 | Gateway escalation timers and reconciliation jobs | enforced | — |
+| CTL-056 | Gateway expiry timers and reconciliation jobs | enforced | — |
 | CTL-057 | Gateway worker endpoint and episode isolation | enforced | — |
 | CTL-058 | Kernel bounded retained work reassignment | enforced | — |
 | CTL-059 | Gateway signed decision and outcome receipts | enforced | — |
@@ -170,6 +170,8 @@ is `observed-only` or `unmanaged`, with the reason.
 | CTL-065 | A Skill Pack is first party only by a digest compiled into the binary | enforced | — |
 | CTL-066 | A model call's hold bounds what the provider can bill | enforced | — |
 | CTL-069 | Verify the timestamp and retained S3 version of an archived EvidencePack | enforced | — |
+| CTL-073 | Gateway connected accounts | enforced | — |
+| CTL-074 | Gateway publishes a site's public page | enforced | — |
 
 ---
 

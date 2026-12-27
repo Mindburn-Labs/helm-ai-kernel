@@ -61,9 +61,16 @@ type setupSummary struct {
 	HookMatcherOutdated       bool     `json:"hook_matcher_outdated,omitempty"`
 	HookMatcherMissingTools   []string `json:"hook_matcher_missing_tools,omitempty"`
 	HookMatcherUpgradeCommand string   `json:"hook_matcher_upgrade_command,omitempty"`
-	// HookFailsOpen is set when an installed Claude Code or Codex hook lacks
-	// "onFailure": "block", so a hook that fails lets the action through.
+	// HookFailsOpen is set when an installed hook lets the action through when
+	// it fails: it lacks "onFailure": "block" in Claude Code or Codex, or its
+	// command is one of an earlier release, which does not check the answer.
 	HookFailsOpen bool `json:"hook_fails_open,omitempty"`
+	// ForeignHookBlocks is set when the hook file also holds a HELM hook of
+	// another install whose program or data folder is not on this machine.
+	ForeignHookBlocks bool `json:"foreign_hook_blocks,omitempty"`
+	// HooksDisabledIn is the Claude Code settings file that turns all hooks
+	// off, the HELM hook with them.
+	HooksDisabledIn string `json:"hooks_disabled_in,omitempty"`
 	// Warnings are what setup could not do for the user, such as a shared
 	// hook entry whose matcher it left alone.
 	Warnings []string `json:"warnings,omitempty"`

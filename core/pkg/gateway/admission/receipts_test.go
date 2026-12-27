@@ -312,7 +312,7 @@ func TestDecisionTransactionAppendsItsSignedReceiptLast(t *testing.T) {
 	var digest, receiptID string
 	mock.ExpectBegin()
 	mock.ExpectQuery(`UPDATE authority_effect_attempts\s+SET state = \$3`).
-		WithArgs(tenantA, sampleAttempt, "ADMITTED", "", sampleMandate, "low", nil, nil, "PROPOSED").
+		WithArgs(tenantA, sampleAttempt, "ADMITTED", "", sampleMandate, "low", nil, nil, "PROPOSED", []byte(nil)).
 		WillReturnRows(decisionRows("ADMITTED", 2))
 	mock.ExpectExec(`INSERT INTO authority_receipt_chains`).WithArgs(tenantA, chain, ReceiptFormat).
 		WillReturnResult(sqlmock.NewResult(0, 0))

@@ -139,6 +139,11 @@ func TestPostgresRecoveryCoversExactCPLifecycleLineage(t *testing.T) {
 func TestPostgresRecoveryVersionLineageUpgradesLegacySingleton(t *testing.T) {
 	f := newPlanFixtureWithFixture(t, newFixtureAtVersion(t, 13))
 	ctx := context.Background()
+	// This binary applies the plans here, and it writes two columns that schema 13
+	// does not have. Migrations 27 and 33 find them there.
+	_, err := f.owner.ExecContext(ctx, `ALTER TABLE authority_provision_limits ADD COLUMN continues UUID[] NOT NULL DEFAULT '{}';
+		ALTER TABLE authority_provisions ADD COLUMN dropped_nodes JSONB NOT NULL DEFAULT '{}'`)
+	must(t, err)
 	raw := f.plan(effectargs.AuthorityProvision, "", "legacy-v1", nil)
 	a, _, err := f.svc.Propose(ctx, organization, planProposal("legacy-provision", effectargs.AuthorityProvision, raw))
 	must(t, err)

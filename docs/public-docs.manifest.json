@@ -177,8 +177,8 @@
   "api_contract": {
     "schema_version": 1,
     "source_path": "api/openapi/helm.openapi.yaml",
-    "content_sha256": "sha256:8d64d453175322d3030e736715104b5d9422ed99ad249b3dd893ef3c2fd0ca62",
-    "git_blob_sha1": "7287e1c62bbc59f0b26c979f900de84168d25eeb",
+    "content_sha256": "sha256:cb6c3cad20a058be3ae123808ca273a9281c6118f097fae9e370e96364c98669",
+    "git_blob_sha1": "5d148c393e8429c05e54d6c3eca3e3675703a09c",
     "public_operations": [
       {
         "method": "GET",

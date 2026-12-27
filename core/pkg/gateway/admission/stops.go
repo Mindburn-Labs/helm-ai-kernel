@@ -18,6 +18,7 @@ import (
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/mandates"
 )
 
@@ -48,6 +49,8 @@ type LiftInput struct {
 	IdempotencyKey string
 	StopID         string
 	MandateID      string
+	// AsService: a service asks, with no stop token and no mandate.
+	AsService bool
 }
 
 const maxStopReasonBytes = 1024
@@ -73,11 +76,14 @@ func (s *Service) Stop(ctx context.Context, caller Caller, token Token, in StopI
 	var existing bool
 	// A concurrent Stop under the same key that commits first makes this
 	// insert a unique violation; the retry then finds its stop and answers
-	// with it, as any replay does.
+	// with it, as any replay does. A stop that the database ends as a deadlock
+	// is tried again too: a Lift purges the expired tokens after it has locked
+	// the tenant, and a stop does so before.
 	var err error
 	for try := 0; try < 2; try++ {
 		stop, existing, err = s.stopTx(ctx, caller, token, in, digest)
-		if !errors.Is(err, errStopRaced) {
+		pgErr, ok := errors.AsType[*pq.Error](err)
+		if !errors.Is(err, errStopRaced) && !(ok && pgErr.Code == "40P01") {
 			break
 		}
 	}
@@ -141,6 +147,19 @@ func (s *Service) stopTx(ctx context.Context, caller Caller, token Token, in Sto
 		}
 		if !found {
 			return refuse(CodeNotFound, "", "no %s %q in the tenant", in.ScopeKind, in.ScopeKey)
+		}
+		if in.ScopeKind == "mandate" {
+			// A plan may have replaced the mandate since the operator read it. A
+			// stop on the old one would look like a stop and stop nothing.
+			var active bool
+			if err := tx.QueryRowContext(ctx, `SELECT status = 'active' FROM authority_mandates
+				WHERE tenant_id = $1 AND mandate_id = $2::uuid`, caller.TenantID, in.ScopeKey).Scan(&active); err != nil {
+				return err
+			}
+			if !active {
+				return refuse(CodeFailedPrecondition, contracts.ReasonPreconditionFailed,
+					"mandate %s is revoked and authorizes nothing: stop the mandate that replaced it, or its holder", in.ScopeKey)
+			}
 		}
 		id, err := uuid.NewV7()
 		if err != nil {
@@ -251,13 +270,15 @@ func readStop(ctx context.Context, tx *sql.Tx, tenantID, stopID string) (Stop, b
 	return out, active, nil
 }
 
-// Lift proposes lifting a stop. Lifting widens authority, so it is a
-// helm.authority.lift attempt (target "stop:<stop_id>") that always needs a
-// distinct human approver with step-up (§4.1 item 7, §10.1), and a stop never
-// blocks its own lift. The caller is an active human operator with a
-// single-use helm.gateway.stop token, which the server has bound to the stop
-// (authorization_details helm_stop_lift). A replayed key returns the stored
-// attempt without using up the token.
+// Lift asks to end a stop, and with it every other stop that is active on the
+// same scope. Lifting widens authority, so it is a helm.authority.lift attempt
+// that always needs a distinct human approver with a passkey of their own
+// (§4.1 item 7, §10.1). Two callers may ask: an active human
+// operator with a single-use helm.gateway.stop token, which the server has bound
+// to the stop (authorization_details helm_stop_lift), under a mandate; or, with
+// AsService, a registered service, as it asks for a plan. Then the owner alone
+// can start a stopped organization again. The arguments come from the ledger. A
+// replayed key returns the stored attempt without using up the token.
 func (s *Service) Lift(ctx context.Context, caller Caller, token Token, in LiftInput) (Attempt, bool, error) {
 	if err := checkCaller(caller); err != nil {
 		return Attempt{}, false, err
@@ -265,35 +286,42 @@ func (s *Service) Lift(ctx context.Context, caller Caller, token Token, in LiftI
 	if checkAttemptID(in.StopID) != nil {
 		return Attempt{}, false, refuse(CodeInvalidArgument, contracts.ReasonSchemaViolation, "stop_id must be a lowercase UUID")
 	}
+	if in.AsService && (in.MandateID != "" || caller.Episode != nil) {
+		return Attempt{}, false, refuse(CodeInvalidArgument, contracts.ReasonSchemaViolation, "a service asks for a lift without a mandate and outside an episode")
+	}
 	proposal := ProposeInput{
 		IdempotencyKey: in.IdempotencyKey, MandateID: in.MandateID, EffectType: effectargs.AuthorityLift,
-		Target:    "stop:" + in.StopID,
-		Arguments: []byte(`{"schema":"helm.authority.lift.v1","stop_id":"` + in.StopID + `"}`),
-	}
-	args, err := validateProposal(proposal)
-	if err != nil {
-		return Attempt{}, false, err
+		Target: "stop:" + in.StopID, mandateFree: in.AsService,
 	}
 	var attemptID string
 	var existing bool
-	err = s.inTenant(ctx, caller.TenantID, func(tx *sql.Tx) error {
-		if err := requireActiveHuman(ctx, tx, caller, "an operator"); err != nil {
+	err := s.proposing(ctx, caller, &proposal, func(tx *sql.Tx) error {
+		if in.AsService {
+			if err := requireActiveService(ctx, tx, caller, "a lift is asked for by an operator or by an active service of the tenant"); err != nil {
+				return err
+			}
+		} else if err := requireActiveHuman(ctx, tx, caller, "an operator"); err != nil {
 			return err
 		}
-		var lifted sql.NullTime
-		err := tx.QueryRowContext(ctx, `SELECT lifted_at FROM authority_stops WHERE tenant_id = $1 AND stop_id = $2 FOR SHARE`,
-			caller.TenantID, in.StopID).Scan(&lifted)
-		if errors.Is(err, sql.ErrNoRows) {
-			return refuse(CodeNotFound, "", "no such stop in the tenant")
-		}
+		lift, err := liftOf(ctx, tx, caller, in)
 		if err != nil {
 			return err
+		}
+		proposal.Arguments = lift.arguments
+		var args map[string]any
+		if !lift.asked {
+			if args, err = validateProposal(proposal); err != nil {
+				return err
+			}
 		}
 		if attemptID, existing, err = s.proposeTx(ctx, tx, caller, proposal, args); err != nil || existing {
 			return err
 		}
-		if lifted.Valid {
-			return refuse(CodeFailedPrecondition, "", "the stop is already lifted")
+		if lift.over {
+			return refuse(CodeFailedPrecondition, "", "the stop was already lifted or has expired")
+		}
+		if in.AsService {
+			return nil
 		}
 		return consumeToken(ctx, tx, caller.TenantID, token)
 	})
@@ -302,4 +330,98 @@ func (s *Service) Lift(ctx context.Context, caller Caller, token Token, in LiftI
 	}
 	attempt, err := s.Get(ctx, caller, attemptID)
 	return attempt, existing, err
+}
+
+// requestedLift is what the approver signs: the scope of the stop and every stop
+// that is active on it.
+type requestedLift struct {
+	arguments []byte
+	// asked: the key asked before, and these are the arguments it asked with.
+	asked bool
+	// over: the stop no longer stops anything.
+	over bool
+}
+
+func liftOf(ctx context.Context, tx *sql.Tx, caller Caller, in LiftInput) (requestedLift, error) {
+	var stored []byte
+	err := tx.QueryRowContext(ctx, `SELECT c.arguments FROM authority_effect_attempts a
+		JOIN authority_attempt_contents c USING (tenant_id, attempt_id)
+		WHERE a.tenant_id = $1 AND a.idempotency_key = $2 AND a.effect_type = $3 AND a.target = $4`,
+		caller.TenantID, in.IdempotencyKey, effectargs.AuthorityLift, "stop:"+in.StopID).Scan(&stored)
+	if err == nil {
+		return requestedLift{arguments: stored, asked: true}, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return requestedLift{}, err
+	}
+	var kind, key string
+	var active bool
+	err = tx.QueryRowContext(ctx, `SELECT scope_kind, scope_key, lifted_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+		FROM authority_stops WHERE tenant_id = $1 AND stop_id = $2`, caller.TenantID, in.StopID).Scan(&kind, &key, &active)
+	serves := true
+	if err == nil && in.AsService {
+		serves, err = servesStopped(ctx, tx, caller, kind, key)
+	}
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !serves {
+		return requestedLift{}, refuse(CodeNotFound, "", "no such stop")
+	}
+	if err != nil {
+		return requestedLift{}, err
+	}
+	ids := []string{in.StopID}
+	if active {
+		// The stop that was asked for is always among them.
+		if err := tx.QueryRowContext(ctx, `SELECT array_agg(stop_id::text ORDER BY stop_id) FROM (SELECT stop_id FROM authority_stops
+			WHERE tenant_id = $1 AND scope_kind = $2 AND scope_key = $3 AND lifted_at IS NULL AND (expires_at IS NULL OR expires_at > now())
+			ORDER BY stop_id <> $4::uuid, stop_id LIMIT $5) AS stops`,
+			caller.TenantID, kind, key, in.StopID, authorityrows.MaxLiftedStops).Scan(pq.Array(&ids)); err != nil {
+			return requestedLift{}, err
+		}
+	}
+	arguments, err := effectargs.NewAuthorityLift(kind, key, ids)
+	return requestedLift{arguments: arguments, over: !active}, err
+}
+
+// servesStopped reports whether the caller's workspace may ask for the lift of a
+// stop. The asker decides nothing, so a service may ask for any stop but one that
+// holds only organizations of other workspaces. The organizations that a stop
+// holds are those whose applied plan has the principal, or has the stopped mandate,
+// one above it or a holder of these; an organization is served by the workspace of
+// the attempt that applied its plan.
+func servesStopped(ctx context.Context, tx *sql.Tx, caller Caller, kind, key string) (bool, error) {
+	var mandate, principal *string
+	switch kind {
+	case "mandate":
+		mandate = &key
+	case "principal":
+		principal = &key
+	}
+	var serves bool
+	err := tx.QueryRowContext(ctx, `WITH RECURSIVE above AS (
+			SELECT mandate_id, parent_id, holder_id FROM authority_mandates WHERE tenant_id = $1 AND mandate_id = $3::uuid
+			UNION
+			SELECT m.mandate_id, m.parent_id, m.holder_id FROM authority_mandates m JOIN above a ON m.mandate_id = a.parent_id
+			WHERE m.tenant_id = $1),
+		stopped AS (SELECT mandate_id::text AS mandate, holder_id AS principal FROM above UNION ALL SELECT NULL, $4 WHERE $4::text IS NOT NULL)
+		SELECT COALESCE(bool_or(a.workspace_id = $2), true)
+		FROM authority_provisions p JOIN authority_effect_attempts a ON a.tenant_id = p.tenant_id AND a.attempt_id = p.attempt_id
+		WHERE p.tenant_id = $1 AND EXISTS (SELECT 1 FROM stopped s WHERE s.principal = p.org_ref
+			OR EXISTS (SELECT 1 FROM jsonb_array_elements(p.nodes) n WHERE n->>'mandate_id' = s.mandate OR n->>'holder_id' = s.principal)
+			OR EXISTS (SELECT 1 FROM jsonb_array_elements(p.principals) l WHERE l->>'id' = s.principal))`,
+		caller.TenantID, caller.WorkspaceID, mandate, principal).Scan(&serves)
+	return serves, err
+}
+
+// requireActiveService refuses a caller that is not a registered service, with
+// the rule it broke.
+func requireActiveService(ctx context.Context, tx *sql.Tx, caller Caller, rule string) error {
+	var ok bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM authority_principals
+		WHERE tenant_id = $1 AND principal_id = $2 AND kind = 'service' AND status = 'active')`, caller.TenantID, caller.PrincipalID).Scan(&ok); err != nil {
+		return err
+	}
+	if !ok {
+		return refuse(CodePermissionDenied, contracts.ReasonInsufficientPrivilege, "%s", rule)
+	}
+	return nil
 }

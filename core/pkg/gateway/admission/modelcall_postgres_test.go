@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
@@ -328,7 +330,9 @@ func TestPostgresModelCallClaimRefusalsAndScope(t *testing.T) {
 	if used, reserved := f.counter(limit.ID.String()); used != 0 || reserved != 0 {
 		t.Fatalf("a refused claim left used %d reserved %d", used, reserved)
 	}
-	must(t, f.rows.Lift(ctx, tenantA, stop.ID, authorityrows.WideningApproval{RequesterID: "human-a", ApproverID: "human-b"}))
+	must(t, f.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+		return tx.Lift(ctx, stop.Scope, []uuid.UUID{stop.ID}, authorityrows.WideningApproval{RequesterID: "human-a", ApproverID: "human-b"})
+	}))
 
 	// Only the workload that proposed the call claims it.
 	b, _, err := f.svc.Propose(ctx, worker, modelProposal("mi:e2:d2:0", modelRoute, 1_000))
@@ -558,4 +562,37 @@ func TestPostgresModelCallSettlementsOfManyCallsKeepTheLedgerBalanced(t *testing
 	if used, reserved := f.counter(limit.ID.String()); used != want || reserved != 0 {
 		t.Fatalf("used %d reserved %d, want %d and 0", used, reserved, want)
 	}
+}
+
+// Two organizations of one tenant, each inside its own limit: together they
+// stop at the operator's limit for the tenant, and the refusal has its receipt.
+func TestPostgresTheTenantsLimitCountsEveryOrganization(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	f.modelFixture(100)
+	second := f.rootMandate(tenantA, "human-a", authorityrows.Terms{EffectTypes: []string{effectargs.ModelInference},
+		ValidFrom: f.now.Add(-time.Hour), ValidUntil: f.now.Add(24 * time.Hour), Targets: []string{modelRoute}})
+	_, err := f.rows.CreateLimit(ctx, tenantA, authorityrows.LimitSpec{MandateID: &second.ID, Unit: UnitUSDMicros, Measure: "sum", Window: "day", Value: 100, Span: 1})
+	must(t, err)
+	limit := func(value int64) {
+		must(t, f.rows.InTenant(ctx, tenantA, func(tx *authorityrows.Tx) error {
+			return tx.SetTenantLimit(ctx, authorityrows.LimitSpec{Unit: UnitUSDMicros, Measure: "sum", Window: "none", Value: value, Span: 1})
+		}))
+	}
+	limit(150)
+
+	claim, _ := f.claimModel("first-organization", 90)
+	_, err = f.svc.SettleModelCall(ctx, claim, ModelCallOutcome{Result: ModelCallConfirmed, ConfirmedMicros: 80})
+	must(t, err)
+	over := f.propose(human, modelProposal("second-organization", modelRoute, 71))
+	wantState(t, "the call that passes the tenant's sum", over, "DENIED", contracts.ReasonBudgetExceeded)
+	if n := f.count(tenantA, `SELECT count(*) FROM authority_receipts WHERE attempt_id = $1 AND state = 'DENIED'`, over.ID); n != 1 {
+		t.Fatalf("%d receipts for the refusal, want 1", n)
+	}
+	wantState(t, "the call that fits", f.propose(human, modelProposal("second-fits", modelRoute, 70)), "ADMITTED", "")
+
+	// The operator raises the limit, and the same tenant goes on.
+	wantState(t, "one more micro", f.propose(human, modelProposal("full", modelRoute, 1)), "DENIED", contracts.ReasonBudgetExceeded)
+	limit(151)
+	wantState(t, "one more micro after the raise", f.propose(human, modelProposal("raised", modelRoute, 1)), "ADMITTED", "")
 }

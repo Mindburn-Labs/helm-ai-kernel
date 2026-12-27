@@ -9,46 +9,186 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
+const tooDeep = "it holds more nested commands than are read (fail-closed)"
+
+// nestsTooDeep reports text with more brackets, joined commands, keywords or
+// operators than the shell parser may be given: it calls itself for each that
+// stands inside another, and a stack that runs out ends the process, where it
+// has to refuse. All are counted, since which are nested is what a parser finds.
+func nestsTooDeep(src string) bool {
+	const maxNested, maxOperators = 20_000, 200_000
+	if len(src) < maxNested {
+		return false
+	}
+	nested, operators := 0, 0
+	for i := range len(src) {
+		switch src[i] {
+		case '(', '{', '`', '|', '&', '!':
+			nested++
+		case '[': // an index, as in a[b[0]], and not a pattern
+			if i > 0 && (src[i-1] == '_' || src[i-1] == '$' || src[i-1] >= '0' && src[i-1] <= '9' || src[i-1]|0x20 >= 'a' && src[i-1]|0x20 <= 'z') {
+				nested++
+			}
+		case '+', '-', '*', '/', '%', '<', '>', '=', '?', ':', ',', '^', '~':
+			operators++
+		}
+	}
+	for _, keyword := range []string{"if", "for", "while", "until", "case", "select", "function", "time", "coproc"} {
+		nested += strings.Count(src, keyword)
+	}
+	return nested > maxNested || operators > maxOperators
+}
+
 // classifyString parses a shell snippet and walks every command node,
 // including those inside pipelines, substitutions and subshells.
 func (c *collector) classifyString(src, via string, depth int) {
 	if depth > maxWrapperDepth {
-		c.decide("wrapper nesting too deep to classify statically")
+		c.decideOrRefuseScript("wrapper nesting too deep to classify statically")
 		return
 	}
-	parser := syntax.NewParser()
-	file, err := parser.Parse(strings.NewReader(src), "")
+	if !c.work.spend(len(src)) {
+		return
+	}
+	if nestsTooDeep(src) {
+		c.note(tooDeep)
+		return
+	}
+	file, err := syntax.NewParser().Parse(strings.NewReader(src), "")
+	if err != nil && c.script != nil {
+		file, err = parseScript(src)
+	}
 	if err != nil {
 		c.signal(SignalParseError)
 		c.parseOK = false
 		c.decide("unparseable shell command (fail-closed)")
 		return
 	}
-	if len(file.Stmts) > 1 {
+	if c.script != nil {
+		c.script.nested++
+		defer func() { c.script.nested-- }()
+	}
+	c.classifyStatements(file.Stmts, via, depth)
+}
+
+func (c *collector) classifyStatements(stmts []*syntax.Stmt, via string, depth int) {
+	if len(stmts) > 1 {
 		c.signal(SignalChaining)
 	}
-	syntax.Walk(file, func(node syntax.Node) bool {
+	var visit func(syntax.Node) bool
+	var pipeline *syntax.BinaryCmd // the inner part of the one being read
+	walk := func(node syntax.Node) { syntax.Walk(node, visit) }
+	visit = func(node syntax.Node) bool {
+		if c.script != nil && node != nil && c.visitScript(node, walk, via, depth) {
+			return false
+		}
 		switch n := node.(type) {
+		case *syntax.Subshell:
+			c.scoped(func() {
+				for _, stmt := range n.Stmts {
+					walk(stmt)
+				}
+			})
+			return false
 		case *syntax.BinaryCmd:
 			switch n.Op {
 			case syntax.Pipe:
 				c.signal(SignalChaining)
-				if encodedPipeline(n) {
+				// The first look at "a | b | c" covers "a | b" inside it.
+				if n != pipeline && encodedPipeline(n) {
 					c.signal(SignalEncodedWrapper)
-					c.decide("encoded payload decoded into a shell or eval")
+					c.note("encoded payload decoded into a shell or eval")
 				}
+				pipeline, _ = n.X.Cmd.(*syntax.BinaryCmd)
+				c.scoped(func() { walk(n.X) })
+				if c.script != nil { // what comes through the pipe is not known
+					fed, input := c.script.fed, c.script.input
+					c.script.fed, c.script.input = nil, ""
+					defer func() { c.script.fed, c.script.input = fed, input }()
+				}
+				// zsh and ksh run the last part in the shell itself, bash and sh
+				// in one of its own: what follows starts in either folder.
+				before := c.save()
+				walk(n.Y)
+				c.merge(before, c.save())
+				return false
 			case syntax.AndStmt, syntax.OrStmt:
 				c.signal(SignalChaining)
+				walk(n.X)
+				if n.Op == syntax.OrStmt && c.conditionalCD {
+					c.cwdUnknown = true
+				}
+				cwd, unknown := c.cwd, c.cwdUnknown
+				walk(n.Y)
+				if c.moved(cwd, unknown) {
+					if n.Op == syntax.OrStmt {
+						c.cwdUnknown = true
+					} else {
+						c.conditionalCD = true
+					}
+				}
+				return false
 			}
 		case *syntax.CmdSubst:
 			c.classifySubstitution(n.Stmts)
+			c.scoped(func() {
+				for _, stmt := range n.Stmts {
+					walk(stmt)
+				}
+			})
+			return false
 		case *syntax.ProcSubst:
 			c.classifySubstitution(n.Stmts)
+			c.scoped(func() {
+				for _, stmt := range n.Stmts {
+					walk(stmt)
+				}
+			})
+			return false
 		case *syntax.Assign:
 			c.markLiteralWord(n.Value)
 			c.recordAssignment(n)
+			if c.script != nil {
+				c.assign(n, false)
+			} else {
+				c.giveVariable(n)
+			}
 		case *syntax.Stmt:
+			descend := func() {
+				if n.Cmd != nil {
+					walk(n.Cmd)
+				}
+				for _, redirect := range n.Redirs {
+					walk(redirect)
+				}
+			}
+			if c.script != nil {
+				if c.script.nested == 0 {
+					c.script.line = int(n.Pos().Line())
+				}
+				fed, input := c.script.fed, c.script.input
+				c.script.fed, c.script.input = c.inputOf(n)
+				if n.Background {
+					c.scoped(descend)
+				} else {
+					descend()
+				}
+				c.script.fed, c.script.input = fed, input
+				return false
+			}
 			c.classifyShellInput(n, via, depth)
+			switch n.Cmd.(type) {
+			case *syntax.IfClause, *syntax.WhileClause, *syntax.ForClause, *syntax.CaseClause:
+				cwd, unknown := c.cwd, c.cwdUnknown
+				descend()
+				if c.moved(cwd, unknown) {
+					c.cwdUnknown = true
+				}
+				return false
+			}
+			if n.Background {
+				c.scoped(descend)
+				return false
+			}
 		case *syntax.SglQuoted:
 			if n.Dollar {
 				c.signal(SignalANSICQuoting)
@@ -67,6 +207,21 @@ func (c *collector) classifyString(src, via string, depth int) {
 			}
 		case *syntax.FuncDecl:
 			c.hasIndirection = true
+			if n.Body == nil {
+				break
+			}
+			// The body runs when called: its "cd" moves the caller then.
+			cwd, unknown := c.cwd, c.cwdUnknown
+			c.scoped(func() {
+				walk(n.Body)
+				if n.Name != nil && c.moved(cwd, unknown) {
+					if c.cdFuncs == nil {
+						c.cdFuncs = map[string]bool{}
+					}
+					c.cdFuncs[n.Name.Value] = true
+				}
+			})
+			return false
 		case *syntax.DeclClause:
 			if n.Variant.Value == "export" || n.Variant.Value == "readonly" {
 				break // these cannot create a name reference
@@ -80,10 +235,40 @@ func (c *collector) classifyString(src, via string, depth int) {
 			c.markLiteralWord(n.Hdoc)
 			c.classifyRedirect(n)
 		case *syntax.CallExpr:
+			if c.script == nil && len(n.Args) > 0 {
+				for _, assign := range n.Assigns { // before the command it is set for
+					c.giveVariable(assign)
+				}
+			}
 			c.classifyCall(n, via, depth)
 		}
 		return true
-	})
+	}
+	for _, stmt := range stmts {
+		if !c.work.spend(statementWork) {
+			return
+		}
+		walk(stmt)
+		// A "cd" that ran only if something succeeded is not known afterwards.
+		if c.conditionalCD {
+			c.conditionalCD, c.cwdUnknown = false, true
+		}
+	}
+}
+
+// scoped runs walk and then returns to the directory it started in, as the
+// shell does after a subshell, a substitution or a pipeline part that is not
+// the last.
+func (c *collector) scoped(walk func()) {
+	state, conditional := c.save(), c.conditionalCD
+	walk()
+	c.restore(state)
+	c.conditionalCD = conditional
+}
+
+// moved reports a directory change since cwd and unknown were read.
+func (c *collector) moved(cwd string, unknown bool) bool {
+	return c.cwd != cwd || c.cwdUnknown != unknown
 }
 
 func (c *collector) markLiteralWord(w *syntax.Word) {
@@ -135,7 +320,10 @@ func (c *collector) classifyShellInput(stmt *syntax.Stmt, via string, depth int)
 		return
 	}
 	name := resolveCommandWord(call.Args[0])
-	if name.dynamic || !shellNames[path.Base(name.text)] {
+	if name.dynamic {
+		return
+	}
+	if !shellNames[path.Base(name.text)] {
 		return
 	}
 	for _, redirect := range stmt.Redirs {
@@ -369,6 +557,18 @@ func (c *collector) classifyRedirect(r *syntax.Redirect) {
 		return
 	}
 	target := resolveWord(r.Word)
+	if c.script != nil {
+		c.eachWorld(r.Word, func() {
+			for _, tok := range c.expandWord(r.Word) {
+				if !inOwnTemp(tok.text) {
+					c.recordWriteTarget(tok, "write redirect")
+				} else if !tok.dynamic {
+					c.wrote(tok)
+				}
+			}
+		})
+		return
+	}
 	if scan, ok := deviceSocketEgress(target); ok {
 		// Bash opens a socket for this path; no file is written.
 		c.facts = append(c.facts, scan.facts("a shell socket redirect")...)
@@ -393,6 +593,7 @@ func fileDescriptor(word string) bool {
 }
 
 func (c *collector) recordWriteTarget(tok wordTok, source string) {
+	c.guardRecordWrite(tok)
 	if tok.dynamic || tok.glob {
 		c.recordDynamicSensitiveTarget(tok, source)
 		c.decide(source + " with an unresolvable target (fail-closed)")
@@ -403,10 +604,8 @@ func (c *collector) recordWriteTarget(tok wordTok, source string) {
 	if strings.HasPrefix(target, "&") {
 		return
 	}
-	if c.writtenPaths == nil {
-		c.writtenPaths = map[string]bool{}
-	}
-	c.writtenPaths[c.normalizedPath(tok.text)] = true
+	c.markWritten(tok.text)
+	c.recordInstructionWrite(tok.text)
 	c.recordSensitiveTarget(tok, "write redirect", SignalSensitiveRedirect)
 	if c.cwdUnknown && !path.IsAbs(nativePath(tok.text)) {
 		c.decide(source + " relative to an unresolved directory change (fail-closed)")
@@ -423,8 +622,11 @@ func (c *collector) recordDynamicSensitiveTarget(tok wordTok, operation string) 
 }
 
 func (c *collector) recordSensitiveTarget(tok wordTok, operation, signal string) {
-	if _, ok := SensitiveWriteTarget(tok.text, c.cwd); ok {
-		c.markSensitiveTarget(tok.text, operation, signal)
+	for _, dir := range c.folders() {
+		if _, ok := SensitiveWriteTarget(tok.text, dir); ok {
+			c.markSensitiveTarget(tok.text, operation, signal)
+			return
+		}
 	}
 }
 
@@ -531,6 +733,10 @@ func (c *collector) recordTeeWrites(args []wordTok) {
 // classifyCall resolves one command call's words and classifies it,
 // unwrapping sudo/env/eval/sh -c/xargs wrappers recursively.
 func (c *collector) classifyCall(call *syntax.CallExpr, via string, depth int) {
+	if c.script != nil {
+		c.classifyScriptCall(call, via, depth)
+		return
+	}
 	args := make([]wordTok, 0, len(call.Args))
 	for i, w := range call.Args {
 		tok := resolveWord(w)
@@ -538,6 +744,12 @@ func (c *collector) classifyCall(call *syntax.CallExpr, via string, depth int) {
 			tok = resolveCommandWord(w)
 		}
 		args = append(args, tok)
+	}
+	// "cd $(git rev-parse --show-toplevel)" goes to a directory that is known.
+	if len(args) == 2 && args[0].text == "cd" && isRepositoryRootCall(call.Args[1]) {
+		if root := c.repositoryRoot(); root != "" {
+			args[1] = wordTok{text: root}
+		}
 	}
 	c.classifyTokens(args, via, depth)
 }
@@ -548,12 +760,19 @@ type wordTok struct {
 	// glob is true when an unquoted part holds a pathname-expansion pattern,
 	// so the word names whatever files match at run time.
 	glob bool
+	// several is true when the word is one of many names, such as a line find
+	// prints, and unread when its text comes out of a file or the network.
+	several, unread bool
+	// raw is the text with marks where it is not known, when a mark is in it.
+	raw string
 	// known is how much of a dynamic word's text comes before its first
 	// computed part.
 	known int
 	// single is true when the word is one argument whatever its computed parts
 	// hold: each is quoted, and none is a list such as "$@".
 	single bool
+	// pipe is what the commands of a word such as <(date) print, with marks.
+	pipe string
 }
 
 // hasGlobPattern reports whether an unquoted literal holds an unescaped "*",

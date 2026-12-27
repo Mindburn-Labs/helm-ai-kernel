@@ -180,6 +180,12 @@ func TestPostgresSandboxEffectsAdmitDispatchReconcileAndStayInTheirTenant(t *tes
 		a, _, err := svc.Propose(ctx, caller, f.sandboxProposal(key, mandate, effectType, target, args))
 		must(t, err)
 		attempts = append(attempts, a.ID)
+		if effectType == effectargs.SandboxExec {
+			// The adapter declares a command high, whatever class the tenant's row has.
+			wantState(t, key, a, "ESCALATED", contracts.ReasonApprovalRequired)
+			_, _, err := svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), withProof(approval(a, "one command"), stepUpProof()))
+			must(t, err)
+		}
 		got, _, err := svc.Dispatch(ctx, runner, a.ID)
 		must(t, err)
 		return got
@@ -216,12 +222,13 @@ func TestPostgresSandboxEffectsAdmitDispatchReconcileAndStayInTheirTenant(t *tes
 	}
 
 	// Another tenant, holding the same provider account, cannot exec in or
-	// terminate it: the adapter answers NOT_SENT and no command reaches the provider.
+	// terminate it: the proposal is refused before there is an attempt, and no
+	// command reaches the provider.
 	execsBefore := provider.execs
-	foreignExec := run(tenantBHuman, tenantBWorkload, "sbx-foreign-exec", mandateB, effectargs.SandboxExec, "sandbox/e2b/"+sandboxID, sbxExecArgs)
-	wantOutcome(t, "another tenant's exec", foreignExec, "OBSERVED", "FAILED", contracts.ReasonPreconditionFailed)
-	foreignStop := run(tenantBHuman, tenantBWorkload, "sbx-foreign-stop", mandateB, effectargs.SandboxTerminate, "sandbox/e2b/"+sandboxID, `{"schema":"helm.sandbox.terminate.v1"}`)
-	wantOutcome(t, "another tenant's terminate", foreignStop, "OBSERVED", "FAILED", contracts.ReasonPreconditionFailed)
+	_, _, err = svc.Propose(ctx, tenantBHuman, f.sandboxProposal("sbx-foreign-exec", mandateB, effectargs.SandboxExec, "sandbox/e2b/"+sandboxID, sbxExecArgs))
+	wantRefusal(t, "another tenant's exec", err, CodeFailedPrecondition, contracts.ReasonPreconditionFailed)
+	_, _, err = svc.Propose(ctx, tenantBHuman, f.sandboxProposal("sbx-foreign-stop", mandateB, effectargs.SandboxTerminate, "sandbox/e2b/"+sandboxID, `{"schema":"helm.sandbox.terminate.v1"}`))
+	wantRefusal(t, "another tenant's terminate", err, CodeFailedPrecondition, contracts.ReasonPreconditionFailed)
 	if provider.execs != execsBefore {
 		t.Fatal("another tenant's command reached the provider")
 	}

@@ -70,7 +70,7 @@ helm upgrade --install helm-ai-kernel deploy/helm-chart \
 | Value | Default | Source-backed behavior |
 | --- | --- | --- |
 | `image.repository` | `ghcr.io/mindburn-labs/helm-ai-kernel` | Container image used by the Deployment. |
-| `image.tag` | chart `appVersion` | The source target is `v0.14.1` from `Chart.yaml`. It is not a published image until the tag-driven release workflow publishes and verifies it; use only a source-owned image tag (or local override) you can verify. |
+| `image.tag` | chart `appVersion` | The source target is `v0.15.0` from `Chart.yaml`. It is not a published image until the tag-driven release workflow publishes and verifies it; use only a source-owned image tag (or local override) you can verify. |
 | `helm.bindAddr` | `0.0.0.0` | Required because the pod must bind beyond loopback. |
 | `service.port` | `8080` | Runtime HTTP port passed to `helm-ai-kernel serve --port`. |
 | `service.healthPort` | `8081` | Health probe port via `HELM_HEALTH_PORT`. |
@@ -174,18 +174,35 @@ commit. The migrate hook runs before the new Pods start. Until the previous
 Pods are replaced, their decisions fail with `decision_receipt_missing`, and
 callers retry.
 
-Upgrading to the schema with disclosure rules (migrations 18 to 23) fences the
-permits of older gateway replicas, and there is no down migration. Scale the
+Upgrading to the schema with disclosure rules (migrations 18 to 23), and to the
+one with migration 28, fences the permits of older gateway replicas, and there is
+no down migration. A schema from
+24 on also needs the older replicas gone: their workers would drop the timers of
+new permits. Scale the
 gateway Deployment to 0, wait until its Pods are gone, back up the database, and
 then run `helm upgrade`. If `gateway.serving.image` is set, point it at a build
 of the new version in the same upgrade. These migrations need PostgreSQL 14 or
 newer.
 
-A permit that was not used before the migration is refused. Cancel its attempt,
-or its hold keeps counting against your budgets, and propose the effect again
-with a new idempotency key.
+A permit that was not used before the migration is refused: nothing is sent
+under it. You need not cancel its attempt. `helm-gateway migrate` prints how many
+attempts that is and queues their end. Soon after the new gateway starts they are
+`CANCELLED` with the reason `AUTHORITY_CHANGED`, and their holds are released.
+`GetAttempt` and `ListAttempts` show them. Propose the same work again with a new
+idempotency key; a person who had approved it is asked again. Attempts that
+still wait for a person are not touched. A call that was sent before the upgrade
+is read back and recorded as usual.
 
-To roll back, stop the new gateway, restore the backup into an empty database,
+`gateway.ownerAssertionRequired` holds for the whole database: set it on every
+gateway, and confirm the passkeys that no person stands behind before you turn it
+on ([Confirming
+passkeys](architecture/gateway-provisioning-api.md#confirming-passkeys)).
+
+To roll back, disconnect the accounts that owners connected since the backup: it
+does not know them, and their access at the provider stays. Leave a GitHub
+installation that the previous version's `gateway.github.installationsFile`
+lists, because disconnecting uninstalls the App. Then stop the new gateway,
+restore the backup into an empty database,
 and reinstall the previous chart with any earlier `gateway.serving.image`. Do
 not restore over the migrated database: its new tables and later rows stay, and
 the next upgrade fails. A rollback loses every attempt, receipt and budget entry
@@ -196,10 +213,15 @@ Without `gateway.database.bootstrap`, grant the runtime role these privileges
 after migrating:
 
 - `SELECT, INSERT` on `authority_receipts`;
+- `SELECT, INSERT` on `authority_ended_episodes`, and no `UPDATE`: with it the
+  role could open an ended session again;
+- `SELECT, INSERT, UPDATE` on `authority_connections` and `authority_page_names`;
 - `SELECT, INSERT` on `authority_disclosure_sources`,
   `authority_disclosure_restrictions`, `authority_projection_scopes` and
   `authority_projection_bindings`;
-- `SELECT` on `gateway_policy_generation`;
+- `SELECT` on `gateway_policy_generation` and `authority_confirmed_passkeys`,
+  and nothing more there: with `HELM_GATEWAY_OWNER_ASSERTION_REQUIRED` on, `serve`
+  refuses to start with a right to change them;
 - `SELECT, INSERT, UPDATE` on `authority_receipt_chains`. Verification is described in
 [the gateway effect API note](architecture/gateway-effect-api.md#signed-decision-receipts).
 
@@ -213,7 +235,7 @@ table owner can turn row-level security off. So migrate runs as the owner and
 | Role | Attributes | Does |
 | --- | --- | --- |
 | `helm_owner` | NOLOGIN | Owns the `helm_gateway` schema and every table. The migrate and grant steps `SET ROLE` to it through `PGOPTIONS`. |
-| `helm_gateway` | LOGIN | The runtime DSN. `SELECT, INSERT, UPDATE` on the `authority_*` tables; only `SELECT, INSERT` on `authority_postings`, `authority_provision_limits`, `authority_distinct_values`, `authority_receipts` (signed receipts are append-only), `authority_disclosure_sources`, `authority_disclosure_restrictions`, `authority_projection_scopes`, `authority_projection_bindings`, `authority_recovery_fences`, `authority_recovery_members` and `authority_recovery_checkpoints`; `SELECT, INSERT, DELETE` on `authority_token_replay`; `SELECT` on `gateway_schema_migrations` and `gateway_policy_generation`. River's job tables, once `helm-gateway migrate` has created them: `SELECT, INSERT, UPDATE, DELETE` on `river_job`, `river_leader`, `river_queue` and `river_notification`, `SELECT` on `river_migration`, and `USAGE` on the `river_*` sequences. |
+| `helm_gateway` | LOGIN | The runtime DSN. `SELECT, INSERT, UPDATE` on the `authority_*` tables that are not named here; only `SELECT` on `authority_confirmed_passkeys`; only `SELECT, INSERT` on `authority_postings`, `authority_provision_limits`, `authority_distinct_values`, `authority_receipts` (signed receipts are append-only), `authority_disclosure_sources`, `authority_disclosure_restrictions`, `authority_projection_scopes`, `authority_projection_bindings`, `authority_recovery_fences`, `authority_recovery_members`, `authority_recovery_checkpoints` and `authority_ended_episodes`; `SELECT, INSERT, DELETE` on `authority_token_replay`; `SELECT` on `gateway_schema_migrations`, `gateway_activity_schema_migrations` and `gateway_policy_generation`; `SELECT, INSERT, UPDATE` on `gateway_activity_sources`, `gateway_activity_observations` and `gateway_activity_evidence`. River's job tables, once `helm-gateway migrate` has created them: `SELECT, INSERT, UPDATE, DELETE` on `river_job`, `river_leader`, `river_queue` and `river_notification`, `SELECT` on `river_migration`, and `USAGE` on the `river_*` sequences. |
 
 Neither role has SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB or REPLICATION,
 and the runtime role must not be a member of the owner role.
@@ -241,6 +263,12 @@ With `gateway.database.bootstrap.enabled=true` the hook Job runs, in order:
    so the same file is right before and after River's tables arrive. The run
    fails on any table, or any sequence that is not an identity sequence, that
    has no rule.
+
+The Deployment then connects with `PGOPTIONS=-c search_path=helm_gateway`. The
+runtime role may change its own default path, so with
+`gateway.ownerAssertionRequired` the gateway refuses to start on a path that the
+connection did not set. A connection pooler in between must pass `PGOPTIONS` on;
+if it does not, set `search_path` in the database URL.
 
 Each step is idempotent. The administrator may be a superuser, or a role with
 CREATEROLE that owns the gateway database, as on a managed database. A drifted
@@ -272,7 +300,8 @@ development only, and `helm.production=true` refuses to render it.
 
 - **Ingress:** TCP 8443, only from the peers selected by
   `gateway.networkPolicy.controlPlane` (a namespace selector, a Pod selector,
-  or both combined). The health port 8081 (`/healthz`, `/readyz`, no secrets)
+  or both combined). TCP 8446, when `gateway.connect` is set, only from
+  `gateway.networkPolicy.connect`. The health port 8081 (`/healthz`, `/readyz`, no secrets)
   is open to any peer, so kubelet probes pass under a CNI that applies
   NetworkPolicy to node traffic.
 - **Egress:**
@@ -299,14 +328,12 @@ mounted as:
 - `/var/run/secrets/helm-gateway-github/private-key.pem`
   (`HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE`).
 
-`gateway.github.installationsFile` is rendered into a ConfigMap and mounted as
-`/etc/helm-gateway/github/installations.json`
-(`HELM_GATEWAY_GITHUB_INSTALLATIONS_FILE`). The installations file follows the
-shape in the [chart README](../deploy/helm-chart/README.md#effect-gateway-gateway)
-(`tenant_id`, `owner`, `installation_id` and `repositories`, and nothing
-else). The gateway's connection custody reads all three files, or none: both
-`helm-gateway serve` and the chart refuse a partial set. Without them, every
-GitHub dispatch is refused with `PROVIDER_CREDENTIAL_REJECTED`.
+The custody reads both files, or neither: `helm-gateway serve` refuses one
+alone. Without them, every GitHub dispatch is refused with
+`PROVIDER_CREDENTIAL_REJECTED`. Which installations a workspace uses is what its
+owner connected (see [Connected accounts](architecture/gateway-connections.md));
+with `gateway.connect` set, the Pod also serves `/connect/callback` on 8446
+behind the `<gateway name>-connect` Service, and mounts the keystore Secret.
 `gateway.github.apiURL` points the custody at GitHub Enterprise Server, and
 `gateway.dispatchTimeout` bounds one dispatch (2m by default).
 

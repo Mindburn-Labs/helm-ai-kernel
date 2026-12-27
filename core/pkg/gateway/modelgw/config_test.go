@@ -95,6 +95,7 @@ func TestConfigRefusesWhatItCannotServeSafely(t *testing.T) {
 		"a kind that cannot serve":    {edit(`"model": "claude-opus-5-5", "apis": ["anthropic-messages"]`, `"model": "claude-opus-5-5", "apis": ["openai-chat"]`), "does not serve"},
 		"an unpriced route":           {edit(`"price": {"unit": "usd_micros_per_million_tokens", "input": 42000, "output": 110000}`, `"price": {"unit": "usd_micros_per_million_tokens", "input": 42000}`), "unpriced"},
 		"a negative price":            {edit(`"input": 42000`, `"input": -1`), "must be from 0"},
+		"a long-context mark of zero": {edit(`"input": 42000`, `"long_context_above": 0, "input": 42000`), "long_context_above"},
 		"another price unit":          {edit(`"unit": "usd_micros_per_million_tokens", "input": 42000`, `"unit": "usd_cents", "input": 42000`), "price.unit"},
 		"a default above the maximum": {edit(`"default_max_output_tokens": 4096, "max_output_tokens": 8192`, `"default_max_output_tokens": 9000, "max_output_tokens": 8192`), "default_max_output_tokens"},
 		"no maximum":                  {edit(`"default_max_output_tokens": 4096, "max_output_tokens": 8192`, `"default_max_output_tokens": 4096`), "default_max_output_tokens"},

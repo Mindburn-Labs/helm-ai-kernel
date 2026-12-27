@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -41,12 +42,17 @@ const (
 	// hookToolMCPResource reads from an MCP server through the client
 	// rather than through an mcp__server__tool name.
 	hookToolMCPResource
+	// hookToolPowerShell runs a PowerShell command line.
+	hookToolPowerShell
+	// hookToolMonitor watches what a shell command prints, or a WebSocket.
+	hookToolMonitor
 )
 
 // hookToolKinds maps the lower-cased tool names of the supported clients.
 // Claude Code capitalises its names; Hermes and the DeepSeek harness do not.
 var hookToolKinds = map[string]hookToolKind{
 	"bash": hookToolShell, "terminal": hookToolShell,
+	"powershell": hookToolPowerShell, "monitor": hookToolMonitor,
 
 	"edit": hookToolWrite, "write": hookToolWrite, "multiedit": hookToolWrite,
 	"notebookedit": hookToolWrite, "apply_patch": hookToolWrite,
@@ -74,9 +80,11 @@ func hookToolKindOf(tool string) hookToolKind {
 
 // workstationPathGuard names the files the local signer and its verifier
 // depend on: the key directory of the data directory in use and of the
-// default one, a seed supplied by flag, and the policy profile. The data
+// default one, what the hook knows of scripts that run unjudged, a seed
+// supplied by flag, and the policy profile. The data
 // directory itself is protected only when named directly, so receipts under
-// it stay readable.
+// it stay readable; they cannot be changed or removed. The command by which
+// the owner approves a script is protected by its words.
 func workstationPathGuard(dataDir, seedFile, policyProfile string) *shellscan.PathGuard {
 	guard := shellscan.NewPathGuard(homeDirOrEmpty())
 	for _, dir := range []string{dataDir, defaultSetupDataDir()} {
@@ -84,8 +92,12 @@ func workstationPathGuard(dataDir, seedFile, policyProfile string) *shellscan.Pa
 			continue
 		}
 		guard.ProtectTree(filepath.Join(dir, workstationSigningKeyDirectory))
+		guard.ProtectTree(filepath.Join(dir, hookTrustDirectory))
+		guard.ProtectTree(filepath.Join(dir, filepath.FromSlash(hookSessionMarks)))
 		guard.ProtectContainer(dir)
+		guard.KeepTree(filepath.Join(dir, "receipts"))
 	}
+	guard.ProtectPhrase(hookApprovePhrase)
 	guard.ProtectFile(seedFile)
 	guard.ProtectFile(policyProfile)
 	guard.ProtectName(workstationSigningSeedName)
@@ -121,8 +133,9 @@ const kernelCLIName = "helm-ai-kernel"
 // or a dry run), hook, and the workstation subcommands that issue receipts.
 // Those reach the signing material as surely as reading the seed does, and an
 // agent has no task that needs them. The match is on the program name, so a
-// renamed copy of the binary is not recognised.
-func signerInvocation(commands []shellscan.Command) (string, bool) {
+// renamed copy of the binary is not recognised. A computed argument counts as
+// one of them on a command line, and not in a script.
+func signerInvocation(commands []shellscan.Command, typed bool) (string, bool) {
 	names := map[string]bool{kernelCLIName: true}
 	if executable, err := os.Executable(); err == nil {
 		names[filepath.Base(executable)] = true
@@ -138,7 +151,7 @@ func signerInvocation(commands []shellscan.Command) (string, bool) {
 			}
 			operands = append(operands, token)
 		}
-		if command.Dynamic {
+		if command.Dynamic && typed {
 			// A computed argument can be any of the subcommands below.
 			return kernelCLIName, true
 		}
@@ -217,7 +230,14 @@ func shellClassifications(tool, command string, scan shellscan.Result) []hookCla
 	if scan.ProtectedPath != "" {
 		return trustMaterialClassification(tool, scan.ProtectedPath, "", metadata)
 	}
-	if target, ok := signerInvocation(scan.Commands); ok {
+	if scan.KeptRecord != "" {
+		return trustMaterialClassification(tool, scan.KeptRecord, hookRecordReason, metadata)
+	}
+	target, ok := signerInvocation(scan.Commands, true)
+	if !ok {
+		target, ok = signerInvocation(scan.ScriptCommands, false)
+	}
+	if ok {
 		return trustMaterialClassification(tool, target, "", metadata)
 	}
 	var destinations, secrets []string
@@ -262,7 +282,82 @@ func shellClassifications(tool, command string, scan shellscan.Result) []hookCla
 	if scan.RequiresShellDecision {
 		classifications = append(classifications, shellscanGenericClassification(command, scan, metadata))
 	}
-	return appendRequiredShellPermission(classifications, command)
+	classifications = appendRequiredShellPermission(classifications, command)
+	for _, file := range scan.InstructionWrites {
+		classifications = append(classifications, instructionClassification("shell", file, metadata))
+	}
+	return classifications
+}
+
+// hookRecordReason is why a call that changes a receipt is refused. A receipt
+// may be read.
+const hookRecordReason = "change to the decision receipts HELM keeps"
+
+// instructionClassification is the decision for a write to a file the agent
+// takes its instructions from, or keeps its memory in. It leaves a receipt and
+// passes where the profile lets the agent draft files.
+func instructionClassification(tool, file string, metadata map[string]string) hookClassification {
+	return hookClassification{
+		ShouldDecide: true,
+		Class:        "draft",
+		Target:       file,
+		Action:       "agent_instructions_write",
+		ToolID:       tool,
+		Reason:       "write to the agent's own instructions",
+		Metadata:     maps.Clone(metadata),
+		Instructions: true,
+	}
+}
+
+// powershellClassifications decides a PowerShell command: as the shell command
+// that does the same where it can be read, and as an opaque shell operation
+// where it cannot.
+func powershellClassifications(tool, command string, payload preToolPayload, guard *shellscan.PathGuard) []hookClassification {
+	if rule, ok := guard.MatchText(command); ok {
+		return trustMaterialClassification(tool, rule, "", nil)
+	}
+	posix, problem := shellscan.FromPowerShell(command)
+	if problem != "" {
+		if rule, ok := guard.MatchKeptText(command); ok {
+			return trustMaterialClassification(tool, rule, hookRecordReason, nil)
+		}
+		return []hookClassification{opaqueShellClassification(command, "the PowerShell command cannot be read: "+problem)}
+	}
+	scan := shellscan.ClassifyAt(posix, payload.CWD, shellscan.WithPathGuard(guard), shellscan.WithScriptTrust(payload.scripts))
+	return shellClassifications(tool, command, scan)
+}
+
+// readingMCPTool matches the names of MCP tools that read.
+var readingMCPTool = regexp.MustCompile(`(?i)(?:^|_|-)(?:read|get|list|search|find|view|stat|info|head|tail|tree)`)
+
+// changedRecord looks for a receipt in what a tool that may change files is
+// given.
+func changedRecord(guard *shellscan.PathGuard, kind hookToolKind, payload preToolPayload) (record string, found bool) {
+	switch kind {
+	case hookToolWrite, hookToolUnknown, hookToolCode:
+	case hookToolMCP:
+		if readingMCPTool.MatchString(payload.ToolName) {
+			return "", false
+		}
+	default:
+		return "", false
+	}
+	hookToolStrings(payload.ToolInput, "", func(key, text string) {
+		switch {
+		case found:
+		case kind == hookToolWrite && writeContentKeys[key]:
+			for _, patched := range applyPatchTargets(text) {
+				if !found {
+					record, found = guard.MatchKept(patched, payload.CWD)
+				}
+			}
+		case kind == hookToolCode:
+			record, found = guard.MatchKeptText(text)
+		default:
+			record, found = guard.MatchKept(text, payload.CWD)
+		}
+	})
+	return record, found
 }
 
 // capEffectFacts keeps the facts of a call that names no more destinations
@@ -753,7 +848,7 @@ func localFileReference(value string) bool {
 // governed by that server, as its tools are.
 func mcpResourceClassifications(tool string, payload preToolPayload) []hookClassification {
 	server := inputString(payload.ToolInput, "server")
-	if server == setupMCPServerName {
+	if server == setupMCPServerName && payload.runsOwnServer() {
 		return nil
 	}
 	target, action := tool, "mcp_resource_list"

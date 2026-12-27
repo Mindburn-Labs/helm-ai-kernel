@@ -25,8 +25,8 @@ const (
 	kindAPI
 )
 
-// apiError is a refusal the gateway makes itself: nothing was sent to a
-// provider. A provider's own error is relayed as the provider wrote it.
+// apiError is an answer of the gateway itself. A provider's own error is
+// relayed as the provider wrote it.
 type apiError struct {
 	Status  int
 	Kind    errorKind
@@ -122,4 +122,12 @@ func openAICode(e *apiError) any {
 		return e.Code
 	}
 	return nil
+}
+
+// lost answers a call that may have run, so its hold stays and a repeat takes
+// another. The status tells it from 502, after which nothing is held.
+func lost(attemptID, code, message string) *apiError {
+	e := refuse(http.StatusGatewayTimeout, kindAPI, code, message)
+	e.AttemptID = attemptID
+	return e
 }

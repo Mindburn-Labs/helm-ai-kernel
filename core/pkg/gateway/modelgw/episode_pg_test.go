@@ -9,6 +9,8 @@ package modelgw
 
 import (
 	"context"
+	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
@@ -60,5 +62,30 @@ func TestPostgresModelCallsRecordTheEpisodeOfTheirToken(t *testing.T) {
 	}
 	if _, err := e.svc.Get(context.Background(), worker, other.ID); err == nil {
 		t.Fatal("a worker read another episode's model call")
+	}
+}
+
+// The token of a session that is over reaches no model, though it is still valid.
+func TestPostgresAnEndedSessionCallsNoModel(t *testing.T) {
+	e := newEnv(t, 1_000_000)
+	asked := 0
+	stream := sseHandler(anthropicStream)
+	e.anthropic.on(func(w http.ResponseWriter, r *http.Request) { asked++; stream(w, r) })
+	// The same request again would only get its stored answer.
+	call := func(token, text string) reply {
+		return post(t, e.worker.URL, "/v1/messages", workerHeaders(token), strings.Replace(messagesRequest, `"hi"`, `"`+text+`"`, 1))
+	}
+	if r := call(tokenAgent, "one"); r.Status != http.StatusOK {
+		t.Fatalf("the open session: %s", r)
+	}
+	service := admission.Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: cpActor}
+	if _, err := e.svc.EndEpisode(t.Context(), service, "ep-1"); err != nil {
+		t.Fatal(err)
+	}
+	if r := call(tokenAgent, "two"); r.Status != http.StatusForbidden || asked != 1 {
+		t.Fatalf("the ended session, with the model asked %d times: %s", asked, r)
+	}
+	if r := call(tokenAgentEp2, "three"); r.Status != http.StatusOK || asked != 2 {
+		t.Fatalf("the next session, with the model asked %d times: %s", asked, r)
 	}
 }

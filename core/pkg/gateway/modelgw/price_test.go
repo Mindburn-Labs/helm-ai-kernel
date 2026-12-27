@@ -3,6 +3,7 @@ package modelgw
 import (
 	"math"
 	"math/rand"
+	"strings"
 	"testing"
 )
 
@@ -85,6 +86,75 @@ func TestQuoteIncludesConfiguredCacheReadSurcharge(t *testing.T) {
 	}
 }
 
+// OpenAI writes its prompt cache without a marker in the request, so a hold at
+// the input price alone is below the bill (the fixture gpt-6-sol: 2 USD input, 8 USD output).
+func TestTheHoldCoversACacheWriteNobodyAskedFor(t *testing.T) {
+	gpt := mustRoute(t, routeGPT)
+	held, err := gpt.Quote(200_000, 0, false)
+	if err != nil || held != 500_000 {
+		t.Fatalf("held %d, %v, want 500000", held, err)
+	}
+
+	// An openai-compatible route that names a write price gets the same hold on
+	// every API; one that names none is held at its input price.
+	for _, api := range []string{"openai-chat", "anthropic-messages"} {
+		for price, want := range map[string]int64{`"input": 42000`: 42_000, `"cache_write_5m": 84000, "input": 42000`: 84_000} {
+			raw := strings.NewReplacer(`"apis": ["openai-chat"]`, `"apis": ["`+api+`"]`, `"input": 42000`, price).
+				Replace(routesJSON("https://a.test", "https://o.test/v1", "https://r.test/v1", "/keys"))
+			cfg, err := ParseConfig([]byte(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			route, ok := cfg.Resolve(api, "deepseek/deepseek-chat")
+			if !ok {
+				t.Fatalf("no route on %s", api)
+			}
+			if held, err := route.Quote(1_000_000, 0, false); err != nil || held != want {
+				t.Errorf("%s, %s: held %d, %v, want %d", api, price, held, err, want)
+			}
+		}
+	}
+}
+
+// Above 272,000 input tokens OpenAI bills the whole request at 2 times the input
+// prices and 1.5 times the output price. Cached and written tokens count.
+func TestALongRequestIsPricedAtTheLongTariff(t *testing.T) {
+	gpt := mustRoute(t, routeGPT)
+	for _, test := range []struct {
+		usage Usage
+		want  int64
+	}{
+		{Usage{InputTokens: 272_000, OutputTokens: 1000}, 552_000},
+		{Usage{InputTokens: 272_001, OutputTokens: 1000}, 1_100_004},
+		{Usage{InputTokens: 1, CacheWrite5mTokens: 272_000, OutputTokens: 1000}, 1_372_004},
+		{Usage{InputTokens: 1, CacheWrite1hTokens: 272_000}, 2_720_004},
+		{Usage{InputTokens: 1, CacheReadTokens: 272_000}, 272_004},
+	} {
+		if got, err := gpt.Cost(test.usage); err != nil || got != test.want {
+			t.Errorf("%+v costs %d, %v, want %d", test.usage, got, err, test.want)
+		}
+	}
+	if held, err := gpt.Quote(272_001, 1000, false); err != nil || held != 1_372_005 {
+		t.Errorf("held %d, %v, want 1372005", held, err)
+	}
+
+	// A mark that the route names replaces the default.
+	cfg, err := ParseConfig([]byte(strings.Replace(routesJSON("https://a.test", "https://o.test/v1", "https://r.test/v1", "/keys"),
+		`"output": 8000000`, `"output": 8000000, "long_context_above": 500000`, 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gpt, ok := cfg.Resolve("openai-chat", routeGPT)
+	if !ok {
+		t.Fatal("no gpt route")
+	}
+	for tokens, want := range map[int64]int64{500_000: 1_000_000, 500_001: 2_000_004} {
+		if got, err := gpt.Cost(Usage{InputTokens: tokens}); err != nil || got != want {
+			t.Errorf("%d input tokens cost %d, %v, want %d", tokens, got, err, want)
+		}
+	}
+}
+
 func TestCostPricesReportedUsageAtTheTariff(t *testing.T) {
 	sonnet := mustRoute(t, routeSonnet)
 	got, err := sonnet.Cost(Usage{InputTokens: 100, CacheReadTokens: 1000, CacheWrite5mTokens: 40, CacheWrite1hTokens: 10, OutputTokens: 50})
@@ -93,10 +163,10 @@ func TestCostPricesReportedUsageAtTheTariff(t *testing.T) {
 	if err != nil || got != 1560 {
 		t.Fatalf("Cost = %d, %v, want 1560", got, err)
 	}
-	// Cache prices default to the input price: gpt-6-sol names only cache_read.
+	// A cache write that the route does not price costs OpenAI's premium: gpt-6-sol names only cache_read.
 	gpt := mustRoute(t, routeGPT)
-	if got, _ := gpt.Cost(Usage{CacheWrite5mTokens: 1000}); got != 2000 {
-		t.Fatalf("an unpriced cache write costs %d, want the input price 2000", got)
+	if got, _ := gpt.Cost(Usage{CacheWrite5mTokens: 1000}); got != 2500 {
+		t.Fatalf("an unpriced cache write costs %d, want 1.25 times the input price, 2500", got)
 	}
 	if _, err := sonnet.Cost(Usage{OutputTokens: -1}); err == nil {
 		t.Fatal("a negative usage was priced")

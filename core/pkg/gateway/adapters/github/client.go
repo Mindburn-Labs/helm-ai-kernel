@@ -22,8 +22,9 @@ type providerError struct {
 	// Status is the HTTP status, or 0 when no answer was read.
 	Status int
 	// Refused is true when the provider answered with a definite refusal
-	// (4xx), so a write it refused did not happen. Transport errors, 5xx,
-	// oversized and unreadable answers are not definite.
+	// (4xx), or the gateway gave no credential for the request, so the write
+	// did not happen. Transport errors, 5xx, oversized and unreadable answers
+	// are not definite.
 	Refused bool
 	Detail  string
 }
@@ -32,9 +33,11 @@ func (e *providerError) Error() string {
 	return fmt.Sprintf("%s: %s", e.Reason, e.Detail)
 }
 
-// client makes one operation's GitHub REST calls with one token.
+// client makes one operation's GitHub REST calls: its reads with one token, and
+// each write with one that it asks for then (adapters.TokenSource).
 type client struct {
 	a     *Adapter
+	creds adapters.TokenSource
 	token string
 	repo  repository
 	// publicHead identifies a request in the dedicated publisher's diagnostics.
@@ -48,14 +51,25 @@ func (a *Adapter) newClient(ctx context.Context, creds adapters.TokenSource, rep
 	if creds == nil {
 		return nil, &providerError{Reason: contracts.ReasonProviderCredentialRejected, Detail: "no credential source"}
 	}
-	token, err := creds.Token(ctx)
-	if err != nil || strings.TrimSpace(token) == "" {
-		if a.publisherLog != nil {
-			a.httpClient.CloseIdleConnections()
-		}
-		return nil, &providerError{Reason: contracts.ReasonProviderCredentialRejected, Detail: "the credential source returned no token"}
+	c := &client{a: a, creds: creds, repo: repo}
+	if err := c.renewToken(ctx); err != nil {
+		return nil, err
 	}
-	return &client{a: a, token: token, repo: repo}, nil
+	return c, nil
+}
+
+// renewToken asks for the token of what comes next.
+func (c *client) renewToken(ctx context.Context) error {
+	token, err := c.creds.Token(ctx)
+	if err != nil || strings.TrimSpace(token) == "" {
+		if c.a.publisherLog != nil {
+			c.a.httpClient.CloseIdleConnections()
+		}
+		why := adapters.NoCredential(err, "the credential source returned no token")
+		return &providerError{Reason: why.Reason, Refused: true, Detail: why.Detail}
+	}
+	c.token = token
+	return nil
 }
 
 // repoPath is /repos/{owner}/{repo} followed by suffix. The owner and name
@@ -77,6 +91,11 @@ func (c *client) graphqlURL() string {
 // call sends one request and decodes a 2xx JSON answer into out. limit bounds
 // the bytes read from the answer, whatever its status (09-04).
 func (c *client) call(ctx context.Context, method, path string, query url.Values, in, out any, limit int64) error {
+	if method != http.MethodGet {
+		if err := c.renewToken(ctx); err != nil {
+			return err
+		}
+	}
 	var body io.Reader
 	if in != nil {
 		raw, err := json.Marshal(in)

@@ -214,7 +214,7 @@ func revoke(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, r *effect
 		}
 		return adapters.Refuse(contracts.ReasonPreconditionFailed, "the grant is already revoked")
 	}
-	if err := adapters.NotStopped(ctx, tx, inv.TenantID, inv.AttemptID, revokeEffectType); err != nil {
+	if err := adapters.StillAllowed(ctx, tx, inv.TenantID, inv.AttemptID, revokeEffectType); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE authority_reassignment_grants
@@ -289,7 +289,8 @@ func install(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g *effec
 	var approvedBy string
 	err := tx.QueryRowContext(ctx, `SELECT approver_principal_id FROM authority_approvals
 		WHERE tenant_id = $1 AND attempt_id = $2 AND decision = 'APPROVED'
-		  AND step_up_issuer IS NOT NULL AND step_up_jti IS NOT NULL AND step_up_method = 'webauthn'`,
+		  AND (owner_credential_id IS NOT NULL
+		    OR (step_up_issuer IS NOT NULL AND step_up_jti IS NOT NULL AND step_up_method = 'webauthn'))`,
 		inv.TenantID, inv.AttemptID).Scan(&approvedBy)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && approvedBy == inv.RequesterPrincipalID {
 		return adapters.Refuse(contracts.ReasonPreconditionFailed, "a distinct human WebAuthn approval is required")
@@ -297,7 +298,7 @@ func install(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g *effec
 	if err != nil {
 		return err
 	}
-	if err := lockAndCheckPrincipals(ctx, tx, inv.TenantID, inv.RequesterPrincipalID, g); err != nil {
+	if err := lockAndCheckPrincipals(ctx, tx, inv.TenantID, inv.RequesterPrincipalID, approvedBy, g); err != nil {
 		return err
 	}
 	var planDigest, version string
@@ -346,7 +347,7 @@ func install(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g *effec
 		}
 		return adapters.Refuse(contracts.ReasonIdempotencyConflict, "the reassignment ID has different bytes")
 	}
-	if err := adapters.NotStopped(ctx, tx, inv.TenantID, inv.AttemptID, effectType); err != nil {
+	if err := adapters.StillAllowed(ctx, tx, inv.TenantID, inv.AttemptID, effectType); err != nil {
 		return err
 	}
 	if currentGeneration != g.ExpectedGeneration {
@@ -372,11 +373,11 @@ func install(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g *effec
 			return adapters.Refuse(contracts.ReasonPreconditionFailed, "an active source move has no revoked predecessor")
 		}
 	}
-	members, effects, mandates, err := nativeMembers(ctx, tx, inv, g)
+	members, effects, held, err := nativeMembers(ctx, tx, inv, g)
 	if err != nil {
 		return err
 	}
-	if err := checkStops(ctx, tx, inv.TenantID, g, effects, mandates); err != nil {
+	if err := checkStops(ctx, tx, inv.TenantID, g, effects, held); err != nil {
 		return err
 	}
 	manifest, _ := digest(g.ManifestDigest)
@@ -471,8 +472,8 @@ func nativeMembers(ctx context.Context, tx *sql.Tx, inv *adapters.Invocation, g 
 	return out, sortedKeys(effects), sortedKeys(mandates), nil
 }
 
-func lockAndCheckPrincipals(ctx context.Context, tx *sql.Tx, tenantID, requester string, g *effectargs.WorkReassignmentGrant) error {
-	ids := map[string]bool{requester: true, g.Recipient.PrincipalID: true, g.Recipient.ActorID: true}
+func lockAndCheckPrincipals(ctx context.Context, tx *sql.Tx, tenantID, requester, approver string, g *effectargs.WorkReassignmentGrant) error {
+	ids := map[string]bool{requester: true, approver: true, g.Recipient.PrincipalID: true, g.Recipient.ActorID: true}
 	for _, source := range g.Sources {
 		ids[source.PrincipalID] = true
 		if source.ActorID != "" {

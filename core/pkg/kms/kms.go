@@ -109,6 +109,17 @@ func NewLocalKMSWithLegacyKey(keystorePath string, legacyKey []byte) (*LocalKMS,
 	return k, nil
 }
 
+// LoadLocalKMS opens a keystore that must already exist. A serving process
+// that holds sealed credentials uses it: a keystore made on the spot would open
+// none of them.
+func LoadLocalKMS(keystorePath string) (*LocalKMS, error) {
+	info, err := os.Stat(keystorePath)
+	if err != nil {
+		return nil, fmt.Errorf("kms: no keystore to load (create one once with `helm-ai-kernel credential-keys init` and mount it): %w", err)
+	}
+	return readKeystore(keystorePath, info)
+}
+
 func openLocalKMS(keystorePath string, legacyKey []byte) (*LocalKMS, error) {
 	kms := &LocalKMS{
 		path: keystorePath,
@@ -142,6 +153,14 @@ func openLocalKMS(keystorePath string, legacyKey []byte) (*LocalKMS, error) {
 	}
 	if err != nil {
 		return nil, fmt.Errorf("kms: stat keystore: %w", err)
+	}
+	return readKeystore(keystorePath, info)
+}
+
+func readKeystore(keystorePath string, info os.FileInfo) (*LocalKMS, error) {
+	kms := &LocalKMS{
+		path: keystorePath,
+		keys: make(map[int][]byte),
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm()&0o007 != 0 {
 		return nil, fmt.Errorf("kms: keystore %s is accessible to other users (mode %o); expected 600", keystorePath, info.Mode().Perm())

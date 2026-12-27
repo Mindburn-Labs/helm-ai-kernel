@@ -18,8 +18,11 @@ spec:
 {{- end }}
 
 {{- if .Values.gateway.enabled }}
-{{- range $name := list "worker" "executor" }}
-{{- if (index $.Values.gateway $name).enabled }}
+{{- $ports := dict }}
+{{- if .Values.gateway.worker.enabled }}{{- $_ := set $ports "worker" 8444 }}{{- end }}
+{{- if .Values.gateway.executor.enabled }}{{- $_ := set $ports "executor" 8445 }}{{- end }}
+{{- if .Values.gateway.connect.configMap }}{{- $_ := set $ports "connect" 8446 }}{{- end }}
+{{- range $name, $port := $ports }}
 ---
 apiVersion: v1
 kind: Service
@@ -30,12 +33,11 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - port: {{ ternary 8444 8445 (eq $name "worker") }}
+    - port: {{ $port }}
       targetPort: {{ $name }}
       protocol: TCP
       name: {{ $name }}
   selector:
     {{- include "helm-ai-kernel.gatewaySelectorLabels" $ | nindent 4 }}
-{{- end }}
 {{- end }}
 {{- end }}

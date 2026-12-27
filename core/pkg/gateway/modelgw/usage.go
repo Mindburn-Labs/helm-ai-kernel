@@ -2,9 +2,12 @@ package modelgw
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/modelbound"
 )
 
 // reported is a usage report as a provider wrote it, kept as it came so the
@@ -46,12 +49,14 @@ func (a *anthropicUsage) merge(b anthropicUsage) {
 	}
 }
 
-// report returns the normalized usage, nil when nothing was reported. The cache
+// report returns the normalized usage, nil unless both the input and the output
+// count were reported: half a report has no price, and the call keeps its hold as
+// an estimate. The cache
 // write tokens are split by lifetime when the provider says how, and all
 // counted at the shorter, cheaper lifetime when it does not: never above what
 // the quote covers.
 func (a anthropicUsage) report(raw json.RawMessage) *reported {
-	if a.InputTokens == nil && a.OutputTokens == nil {
+	if a.InputTokens == nil || a.OutputTokens == nil {
 		return nil
 	}
 	u := Usage{InputTokens: val(a.InputTokens), OutputTokens: val(a.OutputTokens), CacheReadTokens: val(a.CacheReadInputTokens)}
@@ -70,18 +75,25 @@ func (a anthropicUsage) report(raw json.RawMessage) *reported {
 // openAIUsage is OpenAI's usage object in either API: chat calls the counts
 // prompt and completion, responses calls them input and output.
 type openAIUsage struct {
-	PromptTokens        *int64 `json:"prompt_tokens"`
-	CompletionTokens    *int64 `json:"completion_tokens"`
-	InputTokens         *int64 `json:"input_tokens"`
-	OutputTokens        *int64 `json:"output_tokens"`
-	PromptTokensDetails *struct {
-		CachedTokens *int64 `json:"cached_tokens"`
-	} `json:"prompt_tokens_details"`
-	InputTokensDetails *struct {
-		CachedTokens *int64 `json:"cached_tokens"`
-	} `json:"input_tokens_details"`
+	PromptTokens        *int64              `json:"prompt_tokens"`
+	CompletionTokens    *int64              `json:"completion_tokens"`
+	InputTokens         *int64              `json:"input_tokens"`
+	OutputTokens        *int64              `json:"output_tokens"`
+	PromptTokensDetails *openAIInputDetails `json:"prompt_tokens_details"`
+	InputTokensDetails  *openAIInputDetails `json:"input_tokens_details"`
 }
 
+// openAIInputDetails splits the input count: the tokens read from the prompt
+// cache and the tokens written to it. Both are part of the input count.
+type openAIInputDetails struct {
+	CachedTokens       *int64 `json:"cached_tokens"`
+	CacheWriteTokens   *int64 `json:"cache_write_tokens"`
+	CacheWriteLifetime *struct {
+		Long *int64 `json:"ttl_12h_tokens"`
+	} `json:"cache_write_tokens_details"`
+}
+
+// report is anthropicUsage.report for OpenAI's counts.
 func (o openAIUsage) report(raw json.RawMessage) *reported {
 	in, out := o.PromptTokens, o.CompletionTokens
 	if in == nil {
@@ -90,23 +102,26 @@ func (o openAIUsage) report(raw json.RawMessage) *reported {
 	if out == nil {
 		out = o.OutputTokens
 	}
-	if in == nil && out == nil {
+	if in == nil || out == nil {
 		return nil
 	}
-	var cached int64
-	switch {
-	case o.PromptTokensDetails != nil:
-		cached = val(o.PromptTokensDetails.CachedTokens)
-	case o.InputTokensDetails != nil:
-		cached = val(o.InputTokensDetails.CachedTokens)
+	details := cmp.Or(o.PromptTokensDetails, o.InputTokensDetails, &openAIInputDetails{})
+	u := Usage{InputTokens: val(in), OutputTokens: val(out), CacheWrite5mTokens: val(details.CacheWriteTokens)}
+	// A cached count that is larger than the input count is not believed: those
+	// tokens are priced as plain input.
+	if cached := val(details.CachedTokens); cached > 0 && cached <= u.InputTokens {
+		u.CacheReadTokens = cached
+		u.InputTokens -= cached
 	}
-	regular := val(in)
-	if cached > 0 && cached <= regular {
-		regular -= cached
-	} else {
-		cached = 0
+	// A written token costs more than an input token, so a written count that
+	// does not fit is not priced lower. It leaves a negative count here, which has
+	// no price, and the call keeps its hold as an estimate.
+	u.InputTokens -= u.CacheWrite5mTokens
+	if life := details.CacheWriteLifetime; life != nil {
+		u.CacheWrite1hTokens = val(life.Long)
+		u.CacheWrite5mTokens -= u.CacheWrite1hTokens
 	}
-	return &reported{Usage: Usage{InputTokens: regular, CacheReadTokens: cached, OutputTokens: val(out)}, Raw: raw}
+	return &reported{Usage: u, Raw: raw}
 }
 
 func val(v *int64) int64 {
@@ -116,16 +131,39 @@ func val(v *int64) int64 {
 	return *v
 }
 
-// parseBodyUsage reads the usage of a complete, non-streamed response, nil
-// when the body reports none.
-func parseBodyUsage(api string, body []byte) *reported {
-	var envelope struct {
-		Usage json.RawMessage `json:"usage"`
+// answer is the envelope every API puts around a response, or around an event
+// of one.
+type answer struct {
+	Model json.RawMessage `json:"model"`
+	Usage json.RawMessage `json:"usage"`
+}
+
+// modelName is the model a provider names, "" when it names none the ledger can
+// hold. The callers keep it raw until here, so that a malformed name never
+// costs the call its usage.
+func modelName(raw json.RawMessage) string {
+	name, ok := modelbound.String(raw)
+	if !ok || len(name) > admission.MaxModelNameBytes {
+		return ""
 	}
-	if json.Unmarshal(body, &envelope) != nil || len(envelope.Usage) == 0 || bytes.Equal(envelope.Usage, []byte("null")) {
+	return name
+}
+
+func (a answer) usage(api string) *reported {
+	if len(a.Usage) == 0 || bytes.Equal(a.Usage, []byte("null")) {
 		return nil
 	}
-	return decodeUsage(api, envelope.Usage)
+	return decodeUsage(api, a.Usage)
+}
+
+// parseBody reads the model and the usage a complete, non-streamed response
+// reports: "" and nil when it reports none.
+func parseBody(api string, body []byte) (string, *reported) {
+	var a answer
+	if json.Unmarshal(body, &a) != nil {
+		return "", nil
+	}
+	return modelName(a.Model), a.usage(api)
 }
 
 func decodeUsage(api string, raw json.RawMessage) *reported {
@@ -143,15 +181,17 @@ func decodeUsage(api string, raw json.RawMessage) *reported {
 	return o.report(raw)
 }
 
-// streamTracker follows a streamed response's events for the two facts the
-// ledger needs: whether the provider finished the stream, and the usage it
-// reported. It never changes an event.
+// streamTracker follows a streamed response's events for the facts the ledger
+// needs: whether the provider finished the stream, and the model and the usage
+// it reported. It never changes an event.
 type streamTracker struct {
 	api string
 	// done is set on the event that ends a well-formed stream.
 	done bool
 	// providerError is set when the stream carried an error event.
 	providerError bool
+	// model is the model the stream names, "" until it names one.
+	model string
 
 	anthropic    anthropicUsage
 	sawAnthropic bool
@@ -197,10 +237,15 @@ func (t *streamTracker) observeAnthropic(ev sseEvent) {
 	case "message_start":
 		var m struct {
 			Message struct {
-				Usage anthropicUsage `json:"usage"`
+				Model json.RawMessage `json:"model"`
+				Usage anthropicUsage  `json:"usage"`
 			} `json:"message"`
 		}
 		if json.Unmarshal(ev.Data, &m) == nil {
+			t.model = modelName(m.Message.Model)
+			// Only message_delta counts the output. The number here is a
+			// placeholder, and a cut stream must not be billed by it.
+			m.Message.Usage.OutputTokens = nil
 			t.anthropic.merge(m.Message.Usage)
 			t.sawAnthropic = true
 		}
@@ -228,17 +273,16 @@ func (t *streamTracker) observeChat(ev sseEvent) {
 		t.providerError = true
 		return
 	}
-	if !bytes.Contains(ev.Data, []byte(`"usage"`)) {
+	// Every chunk repeats the model, so only the first name is read.
+	if t.model != "" && !bytes.Contains(ev.Data, []byte(`"usage"`)) {
 		return
 	}
-	var chunk struct {
-		Usage json.RawMessage `json:"usage"`
+	var chunk answer
+	if json.Unmarshal(ev.Data, &chunk) != nil {
+		return
 	}
-	if json.Unmarshal(ev.Data, &chunk) == nil && len(chunk.Usage) > 0 && !bytes.Equal(chunk.Usage, []byte("null")) {
-		if r := decodeUsage(t.api, chunk.Usage); r != nil {
-			t.final = r
-		}
-	}
+	t.model = cmp.Or(t.model, modelName(chunk.Model))
+	t.final = cmp.Or(chunk.usage(t.api), t.final)
 }
 
 // chatError reports whether a chunk is an error object, which some
@@ -283,14 +327,11 @@ func (t *streamTracker) observeResponses(ev sseEvent) {
 			t.providerError = true
 		}
 		var m struct {
-			Response struct {
-				Usage json.RawMessage `json:"usage"`
-			} `json:"response"`
+			Response answer `json:"response"`
 		}
-		if json.Unmarshal(ev.Data, &m) == nil && len(m.Response.Usage) > 0 && !bytes.Equal(m.Response.Usage, []byte("null")) {
-			if r := decodeUsage(t.api, m.Response.Usage); r != nil {
-				t.final = r
-			}
+		if json.Unmarshal(ev.Data, &m) == nil {
+			t.model = modelName(m.Response.Model)
+			t.final = cmp.Or(m.Response.usage(t.api), t.final)
 		}
 	case "error":
 		t.providerError = true

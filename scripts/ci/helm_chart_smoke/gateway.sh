@@ -46,10 +46,8 @@ docs_containing() {
     ' "$1"
 }
 
-# Installations files live in the repository, not RENDER_DIR, because the
-# containerized Helm runner sees only the repository (-v "$ROOT:/work").
-# installations.json has the shape helm-gateway's custody reads (HELM-751 s3):
-# exactly tenant_id, owner, installation_id and repositories.
+# Test inputs live in the repository, not RENDER_DIR, because the containerized
+# Helm runner sees only the repository (-v "$ROOT:/work").
 GATEWAY_TESTDATA="scripts/ci/testdata/helm-gateway"
 gateway_rendered="$RENDER_DIR/rendered-gateway.yaml"
 helm_runner template "$RELEASE" "$CHART" \
@@ -58,7 +56,15 @@ helm_runner template "$RELEASE" "$CHART" \
     --set gateway.database.bootstrap.enabled=true \
     --set gateway.database.bootstrap.existingSecret=gw-db-admin \
     --set gateway.github.existingSecret=gw-github-app \
-    --set-file gateway.github.installationsFile="$GATEWAY_TESTDATA/installations.json" \
+    --set gateway.connect.configMap=gw-connect \
+    --set gateway.connect.secret=gw-connect-keys \
+    --set gateway.pages.endpoint=https://account.r2.example \
+    --set gateway.pages.bucket=pages \
+    --set gateway.pages.recordsBucket=page-records \
+    --set gateway.pages.domain=sites.example \
+    --set gateway.pages.publicKeys=a2V5 \
+    --set gateway.pages.existingSecret=gw-pages \
+    --set gateway.networkPolicy.connect.podSelector.matchLabels.app=tunnel \
     --set gateway.github.apiURL=https://ghe.example.internal/api/v3 \
     --set-file gateway.informationFlowPolicyFile="$GATEWAY_TESTDATA/information-flow.json" \
     --set gateway.projectionExistingClaim=gw-projection-input \
@@ -84,22 +90,41 @@ assert_contains "$gateway_rendered" "path: activity-webhook-secret"
 assert_contains "$gateway_rendered" 'value: "90s"'
 assert_not_contains "$gateway_rendered" "name: HELM_GATEWAY_OWNER_ASSERTION_REQUIRED"
 assert_not_contains "$gateway_rendered" "name: HELM_GATEWAY_OWNER_ORIGINS"
+assert_not_contains "$gateway_rendered" "name: HELM_GATEWAY_TENANT_"
 gateway_owner_rendered="$RENDER_DIR/rendered-gateway-owner.yaml"
 helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARGS[@]}" \
     --set gateway.ownerAssertionRequired=true \
+    --set-string gateway.tenantLimit.lifetimeUsd=150 \
+    --set-string gateway.tenantLimit.monthlyUsd=60 \
     --set-string 'gateway.ownerOrigins[0]=https://console.helm.example' \
     --set-string 'gateway.ownerOrigins[1]=http://localhost:5173' >"$gateway_owner_rendered"
 assert_contains "$gateway_owner_rendered" "name: HELM_GATEWAY_OWNER_ASSERTION_REQUIRED"
 assert_not_contains "$gateway_owner_rendered" "HELM_GATEWAY_INFORMATION_FLOW_POLICY_FILE"
 assert_not_contains "$gateway_owner_rendered" "HELM_GATEWAY_PROJECTION_DIRECTORY"
 assert_contains "$gateway_owner_rendered" "name: HELM_GATEWAY_OWNER_ORIGINS"
+assert_contains "$gateway_owner_rendered" "name: HELM_GATEWAY_TENANT_LIFETIME_USD"
+assert_contains "$gateway_owner_rendered" 'value: "150"'
+assert_contains "$gateway_owner_rendered" "name: HELM_GATEWAY_TENANT_MONTHLY_USD"
+assert_contains "$gateway_owner_rendered" 'value: "60"'
 assert_contains "$gateway_owner_rendered" 'value: "https://console.helm.example,http://localhost:5173"'
-assert_contains "$gateway_rendered" '"installation_id\":1,\"repositories\":[\"example/repo\"]'
-# Secret file modes (s3a review L2): the GitHub App Secret, the TLS key and
-# the bootstrap password are mounted 0400 (defaultMode 256). The Pod's
+# Connected accounts: the listener, its Service, the connect file and keystore.
+assert_contains "$gateway_rendered" '- "--connect-listen=:8446"'
+assert_contains "$gateway_rendered" "containerPort: 8446"
+assert_contains "$gateway_rendered" "name: ${GATEWAY_NAME}-connect"
+assert_contains "$gateway_rendered" 'value: "/etc/helm-gateway/connect/connect.json"'
+assert_contains "$gateway_rendered" 'value: "/var/run/secrets/helm-gateway-connect/keys.json"'
+# Public pages: the buckets and the domain as settings, the credential and the
+# signing key only as files.
+assert_contains "$gateway_rendered" 'value: "https://account.r2.example"'
+assert_contains "$gateway_rendered" 'value: "page-records"'
+assert_contains "$gateway_rendered" 'value: "/var/run/secrets/helm-gateway-pages/credential"'
+assert_contains "$gateway_rendered" 'value: "/var/run/secrets/helm-gateway-pages/signing-key"'
+assert_contains "$gateway_rendered" "app: tunnel"
+# Secret file modes (s3a review L2): the GitHub App Secret, the connect keys,
+# the TLS key and the bootstrap password are mounted 0400 (defaultMode 256). The Pod's
 # fsGroup 65534 is what lets the non-root user read them: kubelet adds group
 # read for the fsGroup.
-for secret_volume in github-app gateway-tls bootstrap-password gateway-receipts; do
+for secret_volume in github-app connect-keys pages gateway-tls bootstrap-password gateway-receipts; do
     volume_mode="$(awk -v name="- name: ${secret_volume}" '
         index($0, name) && $0 ~ ("name: " v "$") { hit = NR }
         hit && NR > hit && NR <= hit + 4 && /defaultMode:/ { print $2; exit }
@@ -110,13 +135,12 @@ for secret_volume in github-app gateway-tls bootstrap-password gateway-receipts;
     fi
 done
 assert_contains "$gateway_rendered" "fsGroup: 65534"
-# Every object: Deployment, Service, ServiceAccount, NetworkPolicy, the
-# installations ConfigMap and the migrate hook Job.
+# Every object: Deployment, Service, ServiceAccount, NetworkPolicy and the
+# migrate hook Job.
 assert_contains "$gateway_rendered" "# Source: helm-ai-kernel/templates/gateway-deployment.yaml"
 assert_contains "$gateway_rendered" "# Source: helm-ai-kernel/templates/gateway-service.yaml"
 assert_contains "$gateway_rendered" "# Source: helm-ai-kernel/templates/gateway-serviceaccount.yaml"
 assert_contains "$gateway_rendered" "# Source: helm-ai-kernel/templates/gateway-networkpolicy.yaml"
-assert_contains "$gateway_rendered" "# Source: helm-ai-kernel/templates/gateway-configmap.yaml"
 assert_contains "$gateway_rendered" "# Source: helm-ai-kernel/templates/gateway-migrate-job.yaml"
 assert_contains "$gateway_rendered" "name: ${GATEWAY_NAME}"
 assert_contains "$gateway_rendered" "name: ${GATEWAY_NAME}-migrate"
@@ -198,6 +222,8 @@ assert_not_contains "$gateway_rendered" "name: HELM_GATEWAY_ROLE_PASSWORD"
 assert_not_contains "$gateway_rendered" "runtime_password"
 # The password volume: its definition and one mount, in the scram container.
 assert_equals_count "$gateway_rendered" "name: bootstrap-password" 2
+# The gateway's own connection sets the search path; migrate's also sets the role.
+assert_contains "$gateway_rendered" 'value: "-c search_path=helm_gateway"'
 gateway_unmanaged_password_rendered="$RENDER_DIR/rendered-gateway-unmanaged-password.yaml"
 helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARGS[@]}" \
     --set gateway.database.bootstrap.enabled=true \
@@ -206,20 +232,16 @@ helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARG
 assert_contains "$gateway_unmanaged_password_rendered" "- name: roles"
 assert_not_contains "$gateway_unmanaged_password_rendered" "- name: scram"
 assert_not_contains "$gateway_unmanaged_password_rendered" "bootstrap-password"
-# The GitHub App Secret and the installations file reach the gateway
-# Deployment and no other object.
-gateway_github_docs="$(docs_containing "$gateway_rendered" "gw-github-app")"
-if [ "$gateway_github_docs" != "helm-ai-kernel/templates/gateway-deployment.yaml" ]; then
-    echo "::error::the GitHub App Secret is referenced outside the gateway Deployment: ${gateway_github_docs}"
-    exit 1
-fi
+# The GitHub App Secret and the connect keystore reach the gateway Deployment
+# and no other object.
+for secret in gw-github-app gw-connect-keys gw-pages; do
+    secret_docs="$(docs_containing "$gateway_rendered" "$secret")"
+    if [ "$secret_docs" != "helm-ai-kernel/templates/gateway-deployment.yaml" ]; then
+        echo "::error::the Secret ${secret} is referenced outside the gateway Deployment: ${secret_docs}"
+        exit 1
+    fi
+done
 assert_contains "$gateway_rendered" 'value: "/var/run/secrets/helm-gateway-github/private-key.pem"'
-assert_contains "$gateway_rendered" 'value: "/etc/helm-gateway/github/installations.json"'
-gateway_installations_docs="$(docs_containing "$gateway_rendered" "${GATEWAY_NAME}-github-installations" | sort | tr '\n' ' ')"
-if [ "$gateway_installations_docs" != "helm-ai-kernel/templates/gateway-configmap.yaml helm-ai-kernel/templates/gateway-deployment.yaml " ]; then
-    echo "::error::the installations ConfigMap is referenced outside the gateway Deployment: ${gateway_installations_docs}"
-    exit 1
-fi
 
 # Signed decision receipts (helm-tracker#276). With existingSecret, the seed
 # reaches the gateway Pod and no other object, and the chart creates no
@@ -294,6 +316,8 @@ helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARG
 assert_not_contains "$gateway_plain_rendered" "- name: roles"
 assert_not_contains "$gateway_plain_rendered" "name: PGOPTIONS"
 assert_not_contains "$gateway_plain_rendered" "HELM_GATEWAY_GITHUB_"
+assert_not_contains "$gateway_plain_rendered" "HELM_GATEWAY_KEY_FILE"
+assert_not_contains "$gateway_plain_rendered" "8446"
 assert_equals_count "$gateway_plain_rendered" 'name: "gw-db"' 2
 gateway_migrate_dsn_rendered="$RENDER_DIR/rendered-gateway-migrate-dsn.yaml"
 helm_runner template "$RELEASE" "$CHART" --namespace "$NAMESPACE" "${GATEWAY_ARGS[@]}" \
@@ -359,22 +383,21 @@ expect_gateway_render_failure receipts-bad-key-id "gateway.receipts.keyId" \
     "${GATEWAY_ARGS[@]}" --set gateway.receipts.keyId=key=1
 expect_gateway_render_failure cnf-without-client-auth "requireCNF requires gateway.tls.clientAuth" \
     "${GATEWAY_ARGS[@]}" --set gateway.tls.clientAuth= --set gateway.controlPlaneIdentity.requireCNF=true
-# The GitHub App files are all or none, and the installations file has the
-# custody's exact shape.
-expect_gateway_render_failure github-secret-only "are set together or not at all" \
-    "${GATEWAY_ARGS[@]}" --set gateway.github.existingSecret=gw-github-app
-expect_gateway_render_failure github-installations-only "are set together or not at all" \
-    "${GATEWAY_ARGS[@]}" --set-file gateway.github.installationsFile="$GATEWAY_TESTDATA/installations.json"
+# The GitHub API URL needs the App. The connect file and its Secret come
+# together, with the peers that may reach the listener named. The installations
+# file of earlier releases is refused, not ignored.
 expect_gateway_render_failure github-api-url-alone "gateway.github.apiURL requires" \
     "${GATEWAY_ARGS[@]}" --set gateway.github.apiURL=https://ghe.example.internal/api/v3
-for bad in extra short; do
-    expect_gateway_render_failure "installations-${bad}" "exactly tenant_id, owner, installation_id and repositories are allowed" \
-        "${GATEWAY_ARGS[@]}" --set gateway.github.existingSecret=gw-github-app \
-        --set-file gateway.github.installationsFile="$GATEWAY_TESTDATA/installations-${bad}.json"
-done
-expect_gateway_render_failure installations-top 'must be {"installations": [...]}' \
-    "${GATEWAY_ARGS[@]}" --set gateway.github.existingSecret=gw-github-app \
-    --set-file gateway.github.installationsFile="$GATEWAY_TESTDATA/installations-top.json"
+expect_gateway_render_failure connect-file-only "are set together or not at all" \
+    "${GATEWAY_ARGS[@]}" --set gateway.connect.configMap=gw-connect
+expect_gateway_render_failure connect-secret-only "are set together or not at all" \
+    "${GATEWAY_ARGS[@]}" --set gateway.connect.secret=gw-connect-keys
+expect_gateway_render_failure connect-without-peers "gateway.networkPolicy.connect requires" \
+    "${GATEWAY_ARGS[@]}" --set gateway.connect.configMap=gw-connect --set gateway.connect.secret=gw-connect-keys
+expect_gateway_render_failure pages-without-a-key "gateway.pages needs endpoint" \
+    "${GATEWAY_ARGS[@]}" --set gateway.pages.bucket=pages
+expect_gateway_render_failure installations-file-removed "installationsFile" \
+    "${GATEWAY_ARGS[@]}" --set-string gateway.github.installationsFile=x
 
 gateway_production_args=(
     --set helm.production=true

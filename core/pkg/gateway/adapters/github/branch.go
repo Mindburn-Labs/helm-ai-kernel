@@ -19,7 +19,9 @@ func (c *client) prepareBranch(ctx context.Context, info repoInfo, args branchAr
 		return adapters.Refuse(contracts.ReasonPreconditionFailed, "head %q is the default branch", args.Head)
 	}
 	if _, err := c.getBranchHead(ctx, args.Head); err == nil {
-		return adapters.Refuse(contracts.ReasonPreconditionFailed, "refs/heads/%s already exists", args.Head)
+		// Dispatch never overwrites a ref, and succeeds on one that already
+		// holds this very change: refuse only another's.
+		return heldByThis(c.observeBranch(ctx, args), "refs/heads/%s already exists with other content", args.Head)
 	} else if !isNotFound(err) {
 		return err
 	}

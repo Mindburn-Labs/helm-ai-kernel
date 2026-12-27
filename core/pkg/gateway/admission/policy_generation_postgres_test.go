@@ -3,6 +3,9 @@ package admission
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -266,4 +269,264 @@ func waitForPolicyLock(t *testing.T, ctx context.Context, db *sql.DB, holder *sq
 		case <-time.After(5 * time.Millisecond):
 		}
 	}
+}
+
+// The first gateway with the setting on ends what the others may do, at one
+// point in time. A call that was already sent keeps its outcome and is sent
+// once; a permit that is out is cancelled with a reason, what it held is given
+// back, and the work can be proposed again. Turning the requirement off is the
+// schema owner's step, and a gateway that still runs does not undo it.
+func TestPostgresTheOwnerPasskeyRequirementReachesEveryGateway(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	fake := &scripted{}
+	unguarded := f.withAdapter(fake)
+	guard := func() *Service {
+		svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, OwnerAssertionRequired: true, Adapters: []adapters.Adapter{fake}, Credentials: fakeCredentials{}})
+		must(t, err)
+		return svc
+	}
+	guarded := guard()
+	wantRefusal(t, "before the database records the setting", guarded.CheckPolicy(ctx), CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	limit := f.notesLimit(5)
+	f.svc = unguarded
+	out, sending := f.propose(human, quotaNote("out")), f.propose(human, quotaNote("sending"))
+
+	// The switch happens while the provider has the call.
+	fake.dispatch = func(adapters.Effect) adapters.DispatchResult {
+		if err := guarded.RequireOwnerPasskeys(ctx); err != nil {
+			t.Error(err)
+		}
+		return adapters.DispatchResult{Status: adapters.DispatchSent}
+	}
+	_, _, err := unguarded.Dispatch(ctx, workload, sending.ID)
+	wantRefusal(t, "the answer of the gateway without the setting", err, CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	fake.dispatch = nil
+	must(t, guarded.CheckPolicy(ctx))
+	wantRefusal(t, "readiness without the setting", unguarded.CheckPolicy(ctx), CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	got, existing, err := guarded.Dispatch(ctx, workload, sending.ID)
+	must(t, err)
+	wantOutcome(t, "the call that was under way", got, "OBSERVED", "SUCCEEDED", "")
+	if !existing || fake.dispatched.Load() != 1 {
+		t.Fatalf("the call was sent %d times (existing %v)", fake.dispatched.Load(), existing)
+	}
+
+	_, _, err = unguarded.Dispatch(ctx, workload, out.ID)
+	wantRefusal(t, "a permit that is out, without the setting", err, CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	got, _, err = guarded.Dispatch(ctx, workload, out.ID)
+	must(t, err)
+	wantState(t, "a permit that is out", got, "CANCELLED", contracts.ReasonAuthorityChanged)
+	if used, reserved := f.counter(limit.ID.String()); used != 1 || reserved != 0 || fake.dispatched.Load() != 1 {
+		t.Fatalf("after the cancellation: used %d, reserved %d, %d sent; want 1, 0 and 1", used, reserved, fake.dispatched.Load())
+	}
+	f.svc = guarded
+	again := f.propose(human, quotaNote("out-again"))
+	got, _, err = guarded.Dispatch(ctx, workload, again.ID)
+	must(t, err)
+	wantOutcome(t, "the same work, proposed again", got, "OBSERVED", "SUCCEEDED", "")
+
+	// The runtime role can set the requirement and not clear it, and a new
+	// disclosure policy keeps it.
+	if err := DropPasskeyRequirement(ctx, f.runtime); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Fatalf("the runtime role dropped the requirement: %v", err)
+	}
+	generation, err := ActivatePolicy(ctx, f.owner, 1, nil)
+	must(t, err)
+	next := func(ownerRequired bool) *Service {
+		svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, PolicyGeneration: generation, OwnerAssertionRequired: ownerRequired})
+		must(t, err)
+		return svc
+	}
+	wantRefusal(t, "the new policy without the setting", next(false).CheckPolicy(ctx), CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+
+	running := next(true)
+	must(t, running.RequireOwnerPasskeys(ctx))
+	must(t, running.CheckPolicy(ctx))
+	must(t, DropPasskeyRequirement(ctx, f.owner))
+	must(t, running.RequireOwnerPasskeys(ctx))
+	must(t, next(false).CheckPolicy(ctx))
+	wantRefusal(t, "a gateway that still has the setting on", running.CheckPolicy(ctx), CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	must(t, next(true).RequireOwnerPasskeys(ctx))
+	wantRefusal(t, "without the setting, after one started with it", next(false).CheckPolicy(ctx), CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+}
+
+// A gateway whose own database account could confirm a passkey, or turn the
+// requirement off, does not start as one that requires them: older charts gave
+// the account more than this release's.
+func TestPostgresAWideDatabaseAccountCannotRequireOwnerPasskeys(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	var role string
+	must(t, f.runtime.QueryRowContext(ctx, `SELECT current_user`).Scan(&role))
+	require := func() error {
+		svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, OwnerAssertionRequired: true})
+		must(t, err)
+		return svc.RequireOwnerPasskeys(ctx)
+	}
+	// A member that does not inherit has no right of the writer until it says SET
+	// ROLE.
+	writer := role + "_writer"
+	_, err := f.owner.ExecContext(ctx, `CREATE ROLE `+writer+` NOLOGIN; ALTER ROLE `+role+` NOINHERIT; GRANT `+writer+` TO `+role)
+	must(t, err)
+	t.Cleanup(func() { _, _ = f.owner.Exec(`DROP OWNED BY ` + writer + `; DROP ROLE ` + writer) })
+	for _, right := range []struct{ held, by, table string }{
+		{"INSERT ON authority_confirmed_passkeys", role, "authority_confirmed_passkeys"},
+		{"UPDATE (credential_id) ON authority_confirmed_passkeys", role, "authority_confirmed_passkeys"},
+		{"UPDATE (owner_passkeys_required) ON gateway_policy_generation", role, "gateway_policy_generation"},
+		{"DELETE ON gateway_policy_generation", role, "gateway_policy_generation"},
+		{"TRUNCATE ON gateway_policy_generation", role, "gateway_policy_generation"},
+		{"TRIGGER ON authority_confirmed_passkeys", role, "authority_confirmed_passkeys"},
+		{"INSERT ON authority_confirmed_passkeys", "PUBLIC", "authority_confirmed_passkeys"},
+		{"INSERT ON authority_confirmed_passkeys", writer, "authority_confirmed_passkeys"},
+		{"TRIGGER ON gateway_policy_generation", writer, "gateway_policy_generation"},
+		{"pg_write_all_data", role, "authority_confirmed_passkeys, gateway_policy_generation"},
+	} {
+		_, err := f.owner.ExecContext(ctx, `GRANT `+right.held+` TO `+right.by)
+		must(t, err)
+		if err := require(); !errors.Is(err, ErrRuntimeRoleTooWide) || !strings.Contains(err.Error(), "change "+right.table+",") {
+			t.Errorf("with %s for %s: %v", right.held, right.by, err)
+		}
+		_, err = f.owner.ExecContext(ctx, `REVOKE `+right.held+` FROM `+right.by)
+		must(t, err)
+	}
+	// In a schema on its path the account could put a table of its own before the
+	// gateway's.
+	var schema string
+	must(t, f.owner.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema))
+	for _, by := range []string{role, "PUBLIC", writer} {
+		_, err := f.owner.ExecContext(ctx, `GRANT CREATE ON SCHEMA `+schema+` TO `+by)
+		must(t, err)
+		if err := require(); !errors.Is(err, ErrRuntimeRoleTooWide) || !strings.Contains(err.Error(), "schemas "+schema+" of") {
+			t.Errorf("with CREATE on its schema for %s: %v", by, err)
+		}
+		_, err = f.owner.ExecContext(ctx, `REVOKE CREATE ON SCHEMA `+schema+` FROM `+by)
+		must(t, err)
+	}
+	var required bool
+	must(t, f.owner.QueryRowContext(ctx, `SELECT owner_passkeys_required FROM gateway_policy_generation`).Scan(&required))
+	if required {
+		t.Fatal("a refused gateway turned the requirement on")
+	}
+	must(t, require())
+
+	// A wide login narrowed to the runtime role has only that role's rights, and
+	// takes its own back with RESET ROLE.
+	narrowed, err := sql.Open("postgres", withSearchPath(t, os.Getenv("HELM_TEST_POSTGRES_URL"), schema, "")+"&options="+url.QueryEscape("-c role="+role))
+	must(t, err)
+	t.Cleanup(func() { _ = narrowed.Close() })
+	svc, err := New(narrowed, Config{ReceiptSigner: testReceiptSigner, OwnerAssertionRequired: true})
+	must(t, err)
+	if err := svc.RequireOwnerPasskeys(ctx); !errors.Is(err, ErrRuntimeRoleTooWide) {
+		t.Errorf("a wide login narrowed to the runtime role: %v", err)
+	}
+}
+
+// Where another gateway has recorded the requirement long ago, the active policy
+// is the one of a gateway that starts while the database is away. It still does
+// nothing until its own database account was looked at, and nothing while that
+// account is too wide.
+func TestPostgresAGatewayWithAnUncheckedAccountDoesNothing(t *testing.T) {
+	ctx := t.Context()
+	f := newFixture(t)
+	start := func() *Service {
+		svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, OwnerAssertionRequired: true})
+		must(t, err)
+		return svc
+	}
+	must(t, start().RequireOwnerPasskeys(ctx))
+
+	var role string
+	must(t, f.runtime.QueryRowContext(ctx, `SELECT current_user`).Scan(&role))
+	_, err := f.owner.ExecContext(ctx, `GRANT INSERT ON authority_confirmed_passkeys TO `+role)
+	must(t, err)
+	svc := start()
+	refused := func(what string) {
+		t.Helper()
+		wantRefusal(t, what+", readiness", svc.CheckPolicy(ctx), CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+		_, _, err := svc.Propose(ctx, human, note(what))
+		wantRefusal(t, what+", a proposal", err, CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	}
+	refused("before its account was looked at")
+	if err := svc.RequireOwnerPasskeys(ctx); !errors.Is(err, ErrRuntimeRoleTooWide) {
+		t.Fatalf("a wide account: %v", err)
+	}
+	refused("with a wide account")
+	_, _, err = svc.Stop(ctx, operator, stopToken(), StopInput{ScopeKind: "principal", ScopeKey: "human-c", IdempotencyKey: "stop-1", Reason: "incident"})
+	must(t, err)
+
+	_, err = f.owner.ExecContext(ctx, `REVOKE INSERT ON authority_confirmed_passkeys FROM `+role)
+	must(t, err)
+	must(t, svc.RequireOwnerPasskeys(ctx))
+	got, _, err := svc.Propose(ctx, human, note("with this release's grants"))
+	must(t, err)
+	wantState(t, "a proposal after the check", got, "ADMITTED", "")
+}
+
+// Release 0.14.0 (schema 23) admitted calls by rules this one no longer has. A
+// permit it gave is not used after the upgrade: the claim cancels it with a
+// reason, what it held is given back, and the work can be proposed again. A
+// gateway of that release does nothing on the new schema.
+func TestPostgresPolicyFenceUpgradeFrom23(t *testing.T) {
+	ctx := t.Context()
+	f := newFixtureAtVersion(t, 23)
+	fake := &scripted{}
+	old := f.withAdapter(fake)
+	must(t, f.owner.QueryRowContext(ctx, `SELECT gateway_lock_policy_binding()`).Scan(&old.policyBinding))
+	if !strings.HasPrefix(old.policyBinding, "2:1:") {
+		t.Fatalf("unexpected installed schema-23 identity %q", old.policyBinding)
+	}
+	f.svc = old
+	limit := f.notesLimit(5)
+	pending, forgotten := f.propose(human, quotaNote("before-the-upgrade")), f.propose(human, quotaNote("nobody-sends-it"))
+	asked := f.escalated("approved")
+	approved, _, err := old.Approve(ctx, approverB, decideToken("helm.gateway.decide"), approval(asked, "yes"))
+	must(t, err)
+	wantState(t, "a call that a person approved", approved, "ADMITTED", "")
+	must(t, Migrate(ctx, f.owner))
+	_, _, err = old.Dispatch(ctx, workload, pending.ID)
+	wantRefusal(t, "the older gateway", err, CodeFailedPrecondition, contracts.ReasonAuthorityChanged)
+	f.svc = f.withAdapter(fake)
+	must(t, f.svc.CheckPolicy(ctx))
+	got, _, err := f.svc.Dispatch(ctx, workload, pending.ID)
+	must(t, err)
+	wantState(t, "the older gateway's permit", got, "CANCELLED", contracts.ReasonAuthorityChanged)
+
+	// What nobody sends does not stay admitted with its hold: migrate queues a
+	// timer for it, and a reader sees how it ended.
+	queued := queue{}
+	n, err := EnqueueStalePermits(ctx, f.owner, queued)
+	must(t, err)
+	if n != 2 || !queued[forgotten.ID] || !queued[asked.ID] {
+		t.Fatalf("migrate queued %d timers: %v", n, queued)
+	}
+	for _, id := range []string{forgotten.ID, asked.ID} {
+		later, err := f.svc.Expire(ctx, tenantA, workspace, id)
+		must(t, err)
+		if !later.IsZero() {
+			t.Fatalf("attempt %s waits until %s", id, later)
+		}
+		got, err := f.svc.Get(ctx, human, id)
+		must(t, err)
+		wantState(t, "an older permit that nobody used", got, "CANCELLED", contracts.ReasonAuthorityChanged)
+	}
+	f.escalated("asked-again") // the person is asked again
+	if used, reserved := f.counter(limit.ID.String()); used != 0 || reserved != 0 || fake.dispatched.Load() != 0 {
+		t.Fatalf("after the cancellation: used %d, reserved %d, %d sent; want nothing", used, reserved, fake.dispatched.Load())
+	}
+	again := f.propose(human, quotaNote("after-the-upgrade"))
+	got, _, err = f.svc.Dispatch(ctx, workload, again.ID)
+	must(t, err)
+	wantOutcome(t, "the same work, proposed again", got, "OBSERVED", "SUCCEEDED", "")
+	_, err = f.owner.ExecContext(ctx, `UPDATE gateway_policy_generation SET writer_protocol = 2 WHERE singleton`)
+	if err == nil || !strings.Contains(err.Error(), "gateway_policy_min_protocol") {
+		t.Fatalf("the writer floor was lowered to the older release: %v", err)
+	}
+}
+
+// queue is an Enqueuer that remembers the attempts it was given.
+type queue map[string]bool
+
+func (q queue) EnqueueTx(_ context.Context, _ *sql.Tx, job Job) error {
+	q[job.AttemptID] = job.Kind == JobExpire
+	return nil
 }

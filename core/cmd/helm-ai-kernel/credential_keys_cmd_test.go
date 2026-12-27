@@ -89,3 +89,30 @@ func TestCredentialKeysRejectsBadArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestCredentialKeysInitCreatesOnce(t *testing.T) {
+	dataDir := t.TempDir()
+	if code, stdout, stderr := runCredentialKeys(t, "init", "--data-dir", dataDir); code != 0 || !strings.Contains(stdout, "active: v1") {
+		t.Fatalf("init: code=%d stdout=%q stderr=%q", code, stdout, stderr)
+	}
+	sealer, err := kms.LoadLocalKMS(kmsKeystorePath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := kms.Binding{Tenant: "t", Connection: "c"}
+	sealed, err := sealer.Encrypt("token", binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second init must not replace the key that sealed it.
+	if code, _, stderr := runCredentialKeys(t, "init", "--data-dir", dataDir); code != 1 || !strings.Contains(stderr, "left as it is") {
+		t.Fatalf("second init: code=%d stderr=%q", code, stderr)
+	}
+	again, err := kms.LoadLocalKMS(kmsKeystorePath(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := again.Decrypt(sealed, binding); err != nil || got != "token" {
+		t.Fatalf("after a second init: %q, %v", got, err)
+	}
+}

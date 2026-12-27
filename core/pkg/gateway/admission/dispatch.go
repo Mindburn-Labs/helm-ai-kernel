@@ -32,6 +32,14 @@ type Credentials interface {
 	Token(ctx context.Context, tenantID string, effect adapters.Effect) (string, error)
 }
 
+// StopWatcher is a Credentials that also hears of stops this gateway was not
+// given. What it heard is good for a few seconds, and an act waits for its turn in
+// the tenant's queue after its credential came. So it is asked once more when that
+// wait is over, last before the act leaves. An error holds the act back.
+type StopWatcher interface {
+	Sendable(ctx context.Context, tenantID string) error
+}
+
 // Where a gateway-recorded observation (a NOT_SENT dispatch) comes from.
 const (
 	dispatchSource     = "gateway.dispatch"
@@ -127,6 +135,11 @@ type claimed struct {
 	permitDigest                     []byte
 	claimID                          uuid.UUID
 	adapter                          adapters.Adapter
+	// stopScopes are the scopes whose stops the claim read. sendable reads them
+	// again.
+	stopScopes []string
+	// dispatcher is who sends it: its session can end before the act leaves.
+	dispatcher Caller
 }
 
 // claim runs the dispatch claim in tx on an ADMITTED attempt. It returns nil
@@ -135,11 +148,10 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 	var permitID string
 	var issuedBinding sql.NullString
 	var permitDigest, stored []byte
-	var expired bool
 	var expiresAt time.Time
-	err := tx.QueryRowContext(ctx, `SELECT permit_id, argument_digest, authority_versions, expires_at <= now(), expires_at, policy_binding
+	err := tx.QueryRowContext(ctx, `SELECT permit_id, argument_digest, authority_versions, expires_at, policy_binding
 		FROM authority_permits WHERE tenant_id = $1 AND attempt_id = $2 AND consumed_at IS NULL AND voided_at IS NULL
-		FOR UPDATE`, a.tenantID, a.id).Scan(&permitID, &permitDigest, &stored, &expired, &expiresAt, &issuedBinding)
+		FOR UPDATE`, a.tenantID, a.id).Scan(&permitID, &permitDigest, &stored, &expiresAt, &issuedBinding)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, refuse(CodeFailedPrecondition, "", "the attempt holds no unused permit; a permit is consumed once")
 	}
@@ -154,10 +166,11 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 	// Re-lock the authority rows in the global order, then read the stops
 	// (ADR-0001 §1: a stop committed after admission is seen here).
 	requester := a.originalCaller()
-	// An authority plan has no mandate; every other admitted attempt has one.
+	// An authority plan has no mandate, nor has a lift that a service asked for;
+	// every other admitted attempt has one.
 	var leaf uuid.UUID
 	var chain []mandates.Mandate
-	if !effectargs.IsMandateFreeAuthority(a.effectType) {
+	if !effectargs.IsMandateFreeAuthority(a.effectType) && !a.liftOfAService() {
 		var err error
 		if leaf, err = uuid.Parse(a.mandateID); err != nil {
 			return nil, errors.New("an admitted attempt has no mandate")
@@ -166,52 +179,75 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 			return nil, err
 		}
 	}
-	auth, err := lockAuthority(ctx, tx, requester, a.effectType, leaf, chain)
+	// Whoever approved it, if anyone had to. An approval never changes.
+	var approver, approvedThrough string
+	var byPasskey bool
+	err = tx.QueryRowContext(ctx, `SELECT approver_principal_id, approver_actor_id, owner_credential_id IS NOT NULL FROM authority_approvals
+		WHERE tenant_id = $1 AND attempt_id = $2`, a.tenantID, a.id).Scan(&approver, &approvedThrough, &byPasskey)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	auth, err := lockAuthority(ctx, tx, requester, approver, a.effectType, leaf, chain)
 	if err != nil {
 		return nil, err
 	}
 	if err := allowRecoveryVersion(ctx, tx, a.tenantID, a.workspaceID, a.organizationVersion); err != nil {
 		return nil, err
 	}
-	stops, err := activeStops(ctx, tx, a.tenantID, a.effectType, auth)
+	if err := requireOpenEpisode(ctx, tx, dispatcher); err != nil {
+		return nil, err
+	}
+	var content []byte
+	err = tx.QueryRowContext(ctx, `SELECT arguments FROM authority_attempt_contents WHERE tenant_id = $1 AND attempt_id = $2`,
+		a.tenantID, a.id).Scan(&content)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	stops, err := activeStops(ctx, tx, a.tenantID, a.effectType, a.target, content, approver, auth)
 	if err != nil {
 		return nil, err
 	}
-	// The workload dispatching it, and the workload its token names, are
-	// stopped the same way (TA §4.1 item 6).
-	dispatcherStops, err := principalStops(ctx, tx, a.tenantID, dispatcher.PrincipalID, dispatcher.ActorID)
+	// The workload dispatching it, the workload its token names (TA §4.1 item 6)
+	// and the one that carried the approval are stopped the same way, except that
+	// a lift waits for none of them (activeStops).
+	carriers := []string{dispatcher.PrincipalID, dispatcher.ActorID, approvedThrough}
+	if a.effectType == effectargs.AuthorityLift {
+		carriers = nil
+	}
+	carrierStops, err := principalStops(ctx, tx, a.tenantID, carriers...)
 	if err != nil {
 		return nil, err
 	}
-	stops = append(stops, dispatcherStops...)
-	stops = withoutStop(stops, liftedStop(a.effectType, a.target)) // a lift is not blocked by the stop it lifts
+	stops = append(stops, carrierStops...)
+	// An approval from before the setting was on, from before a person of the
+	// tenant had a passkey, or by a gateway that still ended a stop without one,
+	// does not outlive it.
+	ownerMissing := approver != "" && !byPasskey
+	if ownerMissing && !s.cfg.OwnerAssertionRequired {
+		if ownerMissing, err = onlyAPasskeyApproves(ctx, tx, a); err != nil {
+			return nil, err
+		}
+	}
 	source := s.sourceRestrictions(a.target, a.id)
 	disclosureDenied, err := s.disclosureDecision(ctx, tx, requester, a.id, a.effectType, a.target, len(source) != 0)
 	if err != nil {
 		return nil, err
 	}
-	reason := claimRefusal(claimInput{DisclosureDenied: disclosureDenied, Stops: stops, Expired: expired, PolicyChanged: issuedBinding.String != s.policyBinding, Permitted: permitted, Current: auth.versions,
-		Chain: auth.chain, Now: a.now})
-	var content []byte
-	if reason == "" {
-		err := tx.QueryRowContext(ctx, `SELECT arguments FROM authority_attempt_contents WHERE tenant_id = $1 AND attempt_id = $2`,
-			a.tenantID, a.id).Scan(&content)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			reason = contracts.ReasonPreconditionFailed
-		case err != nil:
-			return nil, err
-		}
+	// now() is when this transaction began. Whether a permit or a mandate is over
+	// is judged when the last lock is its own.
+	var now time.Time
+	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return nil, err
+	}
+	reason := claimRefusal(claimInput{
+		OwnerMissing: ownerMissing,
+		ApproverGone: approver != "" && !auth.approverActive, DisclosureDenied: disclosureDenied, Stops: stops, Expired: !now.Before(expiresAt),
+		PolicyChanged: issuedBinding.String != s.policyBinding, Permitted: permitted, Current: auth.versions, Chain: auth.chain, Now: now})
+	if reason == "" && content == nil {
+		reason = contracts.ReasonPreconditionFailed
 	}
 	if reason != "" {
-		if _, err := tx.ExecContext(ctx, `UPDATE authority_permits SET voided_at = now(), void_reason_code = $3
-			WHERE tenant_id = $1 AND permit_id = $2`, a.tenantID, permitID, string(reason)); err != nil {
-			return nil, err
-		}
-		if err := release(ctx, tx, a.tenantID, a.id, "claim-refused"); err != nil {
-			return nil, err
-		}
-		return nil, transition(ctx, tx, a.tenantID, a.id, "ADMITTED", "CANCELLED", reason)
+		return nil, cancelUnsent(ctx, tx, a.tenantID, a.id, "claim-refused", reason)
 	}
 
 	// Save the source's policy before provider I/O, including a streaming model
@@ -255,11 +291,15 @@ func (s *Service) claim(ctx context.Context, tx *sql.Tx, a lockedAttempt, dispat
 	if err := s.enqueue(ctx, tx, Job{Kind: JobReconcile, TenantID: a.tenantID, WorkspaceID: a.workspaceID, AttemptID: a.id}); err != nil {
 		return nil, err
 	}
+	scopes := stopScopes(a.tenantID, a.effectType, a.target, content, approver, auth)
+	for _, id := range carriers {
+		scopes = append(scopes, "principal:"+id)
+	}
 	return &claimed{
 		tenantID: a.tenantID, workspaceID: a.workspaceID, attemptID: a.id,
 		effect: adapters.Effect{EffectType: a.effectType, Target: a.target, Arguments: content,
 			Invocation: invocationFor(a, permitID, claimID.String(), expiresAt)},
-		permitDigest: permitDigest, claimID: claimID,
+		permitDigest: permitDigest, claimID: claimID, stopScopes: scopes, dispatcher: dispatcher,
 	}, nil
 }
 
@@ -273,6 +313,8 @@ func invocationFor(a lockedAttempt, permitID, claimID string, expires time.Time)
 
 // claimInput is what the dispatch claim read under its locks.
 type claimInput struct {
+	OwnerMissing     bool
+	ApproverGone     bool
 	DisclosureDenied bool
 	PolicyChanged    bool
 	Stops            []string
@@ -285,7 +327,8 @@ type claimInput struct {
 
 // claimRefusal is the dispatch claim's decision (ADR-0001 §1), pure: why the
 // claim is refused, or "" when the permit may be consumed. Order: an active
-// stop, the permit's expiry, any change to a row the permit was issued under
+// stop, an approval without the owner's passkey where one is required, an
+// approver who is no active human any more, the permit's expiry, any change to a row the permit was issued under
 // (conservative, ADR-0001 §5.4: even an unrelated widening; the caller
 // proposes again), then a link's validity window, which ends without a
 // version change.
@@ -293,6 +336,10 @@ func claimRefusal(in claimInput) contracts.ReasonCode {
 	switch {
 	case len(in.Stops) > 0:
 		return contracts.ReasonEmergencyStopFenced
+	case in.OwnerMissing:
+		return contracts.ReasonOwnerAssertionRequired
+	case in.ApproverGone:
+		return contracts.ReasonPrincipalInactive
 	case in.DisclosureDenied:
 		return contracts.ReasonInformationFlowDenied
 	case in.Expired:
@@ -361,28 +408,44 @@ func (s *Service) send(ctx context.Context, c *claimed) {
 	ctx = context.WithoutCancel(ctx)
 	call, cancel := context.WithTimeout(ctx, s.cfg.DispatchTimeout)
 	deadline, _ := call.Deadline()
-	result := c.adapter.Dispatch(call, s.tokens(c.tenantID, c.effect), c.effect, c.permitDigest)
+	creds := s.tokens(c.tenantID, c.effect)
+	creds.sendable = func(ctx context.Context) error { return s.sendable(ctx, c) }
+	result := c.adapter.Dispatch(call, creds, c.effect, c.permitDigest)
 	cancel()
 	var sent bool
-	err := s.inTenant(ctx, c.tenantID, func(tx *sql.Tx) error {
-		var err error
-		sent, err = s.recordDispatch(ctx, tx, c, result)
-		return err
-	})
-	if err != nil {
+	if err := WriteUntil(deadline.Add(s.cfg.DispatchGrace), func() error {
+		return s.inTenant(ctx, c.tenantID, func(tx *sql.Tx) error {
+			var err error
+			sent, err = s.recordDispatch(ctx, tx, c, result)
+			return err
+		})
+	}); err != nil {
 		// The attempt stays DISPATCHING; after its fence Observe makes it
 		// UNKNOWN and reconciles it. It is never sent again.
 		slog.ErrorContext(ctx, "recording a dispatch failed", "attempt_id", c.attemptID, "status", result.Status, "error", err)
 		return
 	}
 	if sent {
-		t := observeTarget{tenantID: c.tenantID, workspaceID: c.workspaceID, attemptID: c.attemptID,
+		t := observeTarget{tenantID: c.tenantID, workspaceID: c.workspaceID, attemptID: c.attemptID, insideFence: true,
 			from: "DISPATCHED", effect: c.effect, adapter: c.adapter, resultSchema: s.resultSchemas[c.effect.EffectType]}
 		if s.cfg.BoundGitHubPublishReadback && (c.effect.EffectType == effectargs.GitHubPullRequestCreateDraft || c.effect.EffectType == effectargs.GitHubPullRequestCreate) {
 			t.networkDeadline = deadline
 		}
 		s.readBack(ctx, t)
 	}
+}
+
+// WriteUntil calls write until it succeeds or fence has come, and returns its
+// last error. What an outside service answered exists only in the process that
+// asked, so a database that is away for a moment gets it again. Between two
+// tries it waits and holds no connection.
+func WriteUntil(fence time.Time, write func() error) error {
+	err := write()
+	for wait := 100 * time.Millisecond; err != nil && time.Now().Add(wait).Before(fence); wait = min(2*wait, 5*time.Second) {
+		time.Sleep(wait)
+		err = write()
+	}
+	return err
 }
 
 // recordDispatch writes the adapter's answer, fenced: only the claim that
@@ -509,7 +572,8 @@ func (s *Service) observeAttempt(ctx context.Context, tenantID, workspaceID, att
 			Scan(&invocation.PermitID, &invocation.ClaimID, &invocation.ExpiresAt); err != nil {
 			return err
 		}
-		target = &observeTarget{tenantID: a.tenantID, workspaceID: a.workspaceID, attemptID: a.id, from: a.state, resultSchema: s.resultSchemas[a.effectType],
+		target = &observeTarget{tenantID: a.tenantID, workspaceID: a.workspaceID, attemptID: a.id, from: a.state,
+			insideFence: !a.dispatchDeadline.Valid || a.now.Before(a.dispatchDeadline.Time), resultSchema: s.resultSchemas[a.effectType],
 			effect: adapters.Effect{EffectType: a.effectType, Target: a.target, Arguments: content, Invocation: invocation}, adapter: adapter}
 		return nil
 	})
@@ -526,6 +590,9 @@ type observeTarget struct {
 	effect                                 adapters.Effect
 	adapter                                adapters.Adapter
 	resultSchema                           *adapters.ResultSchema
+	// insideFence is that the read began before the dispatch fence had passed. A
+	// slow read can end after it, and what it did not find may have come since.
+	insideFence bool
 }
 
 // readBack calls the adapter's Observe outside any transaction, then records
@@ -549,9 +616,8 @@ func (s *Service) readBack(ctx context.Context, t observeTarget) (existing bool)
 			// Another read-back settled the attempt while this one was in
 			// flight. Keep a distinct provider fact, but never settle twice.
 			if a.state == "OBSERVED" || a.state == "RECONCILED" || a.state == "SETTLED" {
-				insideFence := !a.dispatchDeadline.Valid || a.now.Before(a.dispatchDeadline.Time)
 				if (result.Outcome == adapters.OutcomeSucceeded || result.Outcome == adapters.OutcomeFailed) &&
-					!(result.Absent && insideFence) {
+					!(result.Absent && t.insideFence) {
 					kind, body, err := typedResult(t.effect.EffectType, t.resultSchema, result.Observation)
 					if err != nil {
 						slog.ErrorContext(ctx, "a late adapter observation breaks the contract", "attempt_id", t.attemptID, "error", err)
@@ -563,8 +629,7 @@ func (s *Service) readBack(ctx context.Context, t observeTarget) (existing bool)
 			}
 			return nil
 		}
-		insideFence := !a.dispatchDeadline.Valid || a.now.Before(a.dispatchDeadline.Time)
-		return s.recordObservation(ctx, tx, t, result, insideFence)
+		return s.recordObservation(ctx, tx, t, result)
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "recording an observation failed", "attempt_id", t.attemptID, "error", err)
@@ -574,8 +639,8 @@ func (s *Service) readBack(ctx context.Context, t observeTarget) (existing bool)
 
 // readBackVerdict is what one read-back establishes, pure. established is
 // false for an inconclusive read-back, and for a FAILED that rests only on the
-// object's absence while the dispatch fence has not passed: the write may
-// still be landing at the provider (TA §4.3). consume says whether the held
+// object's absence and began before the dispatch fence passed: the write may
+// still have been landing at the provider (TA §4.3). consume says whether the held
 // exposure is consumed (SUCCEEDED, or a FAILED that found an object
 // contradicting the effect, which a write of ours may have made) rather than
 // released (a FAILED by absence after the fence: the effect did not happen).
@@ -597,8 +662,8 @@ func readBackVerdict(result adapters.ObserveResult, insideFence bool) (establish
 // attempt, with its receipt (outcomes.go); an inconclusive one leaves (or
 // makes) it UNKNOWN, except that an absence inside the fence leaves a
 // DISPATCHED attempt DISPATCHED.
-func (s *Service) recordObservation(ctx context.Context, tx *sql.Tx, t observeTarget, result adapters.ObserveResult, insideFence bool) error {
-	established, consume := readBackVerdict(result, insideFence)
+func (s *Service) recordObservation(ctx context.Context, tx *sql.Tx, t observeTarget, result adapters.ObserveResult) error {
+	established, consume := readBackVerdict(result, t.insideFence)
 	var kind string
 	var body []byte
 	if established {
@@ -773,8 +838,35 @@ func requireWorkload(ctx context.Context, tx *sql.Tx, caller Caller) error {
 	return err
 }
 
+// sendable refuses a claimed act that a stop covers by now, or whose session is
+// over. The claim's own read of them can be minutes old when an adapter comes to
+// its write: a credential had to be fetched, or the provider was slow to answer a
+// read. It reads in the tenant's queue, so a stop or an end that has answered, or waits its
+// turn before it, is seen. What it cannot read it refuses.
+func (s *Service) sendable(ctx context.Context, c *claimed) error {
+	var stops []string
+	err := s.inTenant(ctx, c.tenantID, func(tx *sql.Tx) (err error) {
+		if err := requireOpenEpisode(ctx, tx, c.dispatcher); err != nil {
+			return err
+		}
+		stops, err = stopsOn(ctx, tx, c.tenantID, c.stopScopes)
+		return err
+	})
+	over, isOver := errors.AsType[*Error](err)
+	switch {
+	case isOver:
+		return adapters.Refuse(over.Reason, "%s", over.Message)
+	case err != nil:
+		slog.ErrorContext(ctx, "a claimed act was not sent: its stops could not be read", "attempt_id", c.attemptID, "error", err)
+		return adapters.Refuse(contracts.ReasonEmergencyStopUnverified, "the gateway could not read whether the act is stopped, so it was not sent")
+	case len(stops) > 0:
+		return adapters.Refuse(contracts.ReasonEmergencyStopFenced, "a stop came after the act was claimed and before it was sent")
+	}
+	return nil
+}
+
 // tokens is the TokenSource an adapter asks for one operation's credential.
-func (s *Service) tokens(tenantID string, effect adapters.Effect) adapters.TokenSource {
+func (s *Service) tokens(tenantID string, effect adapters.Effect) tokenSource {
 	return tokenSource{creds: s.cfg.Credentials, tenantID: tenantID, effect: effect}
 }
 
@@ -782,11 +874,28 @@ type tokenSource struct {
 	creds    Credentials
 	tenantID string
 	effect   adapters.Effect
+	// sendable, for a dispatch, says whether the act may still be sent. It is
+	// asked last, when the credential is at hand.
+	sendable func(context.Context) error
 }
 
 func (t tokenSource) Token(ctx context.Context) (string, error) {
 	if t.creds == nil {
 		return "", errors.New("the gateway has no provider credentials configured")
 	}
-	return t.creds.Token(ctx, t.tenantID, t.effect)
+	token, err := t.creds.Token(ctx, t.tenantID, t.effect)
+	if err != nil {
+		return "", err
+	}
+	if t.sendable != nil {
+		if err := t.sendable(ctx); err != nil {
+			return "", err
+		}
+		if watch, ok := t.creds.(StopWatcher); ok {
+			if err := watch.Sendable(ctx, t.tenantID); err != nil {
+				return "", err
+			}
+		}
+	}
+	return token, nil
 }

@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	resyntax "regexp/syntax"
@@ -94,18 +96,10 @@ func installedHookDataDir(opts setupOptions) (string, error) {
 	}
 	dir := ""
 	for _, command := range commands {
-		if !strings.HasPrefix(hookCommandArguments(command), "hook pre-tool --client claude-code ") {
+		if !strings.HasPrefix(hookCommandArguments(bareHookCommand(command)), "hook pre-tool --client claude-code ") {
 			continue
 		}
-		words, err := staticSetupHookWords(command)
-		if err != nil {
-			continue
-		}
-		i := slices.Index(words, "--data-dir")
-		if i < 0 || i+1 >= len(words) {
-			continue
-		}
-		named := words[i+1]
+		named := hookCommandDataDir(command)
 		if info, err := os.Stat(named); !filepath.IsAbs(named) || err != nil || !info.IsDir() {
 			continue
 		}
@@ -116,6 +110,15 @@ func installedHookDataDir(opts setupOptions) (string, error) {
 		}
 	}
 	return dir, nil
+}
+
+// hookCommandDataDir is the data folder that a HELM hook command names, or "".
+func hookCommandDataDir(command string) string {
+	words, _ := staticSetupHookWords(command)
+	if i := slices.Index(words, "--data-dir"); i >= 0 && i+1 < len(words) {
+		return words[i+1]
+	}
+	return ""
 }
 
 // printKeptPolicy says which policy setup keeps from the installed hook, because
@@ -204,10 +207,10 @@ func installedHookPolicyProfile(command string) (profile, digest string, custom 
 	return profile, digest, seenProfile, nil
 }
 
-// staticSetupHookWords splits a command of static words. The one operator it
-// accepts is the hookBlockSuffix that setup itself writes.
+// staticSetupHookWords splits a command of static words. The only shell code it
+// accepts is what setup itself writes around the hook: see bareHookCommand.
 func staticSetupHookWords(command string) ([]string, error) {
-	file, err := syntax.NewParser().Parse(strings.NewReader(cutHookBlockSuffix(command)), "")
+	file, err := syntax.NewParser().Parse(strings.NewReader(bareHookCommand(command)), "")
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +377,7 @@ func setupHookMatcher(target string) string {
 	case "deepseek":
 		return "^(bash|write|edit|read|grep|glob|webfetch|mcp_.*)$"
 	default:
-		return "^(Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool|mcp__.*)$"
+		return "^(Bash|PowerShell|Monitor|Edit|Write|MultiEdit|NotebookEdit|Read|Grep|Glob|WebFetch|ReadMcpResourceTool|ListMcpResourcesTool|mcp__.*)$"
 	}
 }
 
@@ -494,12 +497,18 @@ func setupMatcherRoutes(target, matcher, tool string) bool {
 }
 
 // setupHookEntry is one hook entry that holds the HELM hook: its matcher,
-// whether it also holds other hooks, and whether a client that can block the
-// action when the HELM hook in it fails is not told to.
+// whether it also holds other hooks, and whether a failure of the HELM hook in
+// it lets the action through although setup can prevent that.
 type setupHookEntry struct {
 	matcher   string
 	shared    bool
 	failsOpen bool
+}
+
+// hookAnswerUnchecked reports whether an installed HELM hook command lacks the
+// hookAnswerCheck that setup writes for the client here.
+func hookAnswerUnchecked(target, command string) bool {
+	return setupHookChecksAnswer(target, runtime.GOOS) && !strings.HasPrefix(command, hookAnswerCheck)
 }
 
 // setupInstalledHookEntries reads the client's hook configuration for the
@@ -521,8 +530,9 @@ func setupInstalledHookEntries(opts setupOptions, path, bin string) []setupHookE
 			return nil
 		}
 		for _, item := range hermesPreToolCallEntries(hermesHooksMap(root)) {
-			if obj, ok := item.(map[string]any); ok && hookCommandKey(yamlString(obj["command"])) == key {
-				entries = append(entries, setupHookEntry{matcher: yamlString(obj["matcher"])})
+			obj, _ := item.(map[string]any)
+			if command := yamlString(obj["command"]); hookCommandKey(command) == key {
+				entries = append(entries, setupHookEntry{matcher: yamlString(obj["matcher"]), failsOpen: hookAnswerUnchecked(opts.Target, command)})
 			}
 		}
 		return entries
@@ -548,7 +558,8 @@ func setupInstalledHookEntries(opts setupOptions, path, bin string) []setupHookE
 			if hookCommandKey(hookCommandFromAny(h)) == key {
 				found = true
 				hookObj, _ := h.(map[string]any)
-				entry.failsOpen = entry.failsOpen || setupHookOnFailure(opts.Target, runtime.GOOS) && hookObj["onFailure"] != "block"
+				entry.failsOpen = entry.failsOpen || hookAnswerUnchecked(opts.Target, hookCommandFromAny(h)) ||
+					setupHookOnFailure(opts.Target, runtime.GOOS) && hookObj["onFailure"] != "block"
 			}
 		}
 		if found {
@@ -569,9 +580,13 @@ func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 				func(e setupHookEntry) bool { return e.failsOpen })
 			summary.ClientState = "degraded"
 			summary.Lifecycle = ""
+			risk := ""
+			if summary.HookFailsOpen {
+				risk = " Until then an action can run without a HELM decision when the HELM program fails."
+			}
 			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-				"%s: the installed HELM hook does not match this HELM program and its settings, for example because an earlier release wrote it, the program moved or the policy file changed. Run %s to bring it up to date.",
-				summary.HookConfigPath, setupRecoveryCommand(opts)))
+				"%s: the installed HELM hook does not match this HELM program and its settings, for example because an earlier release wrote it, the program moved or the policy file changed. Run %s to bring it up to date.%s",
+				summary.HookConfigPath, setupRecoveryCommand(opts), risk))
 		}
 		return
 	}
@@ -614,6 +629,64 @@ func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 	summary.Warnings = append(summary.Warnings, setupSharedHookEntryWarnings(opts, summary.HookConfigPath, summary.BinaryPath)...)
 }
 
+// observeForeignHooks names each HELM hook in the file that another install
+// wrote, such as one that a colleague committed for their own machine. The
+// client asks that one too, and an action it blocks stays blocked.
+func observeForeignHooks(opts setupOptions, summary *setupSummary) {
+	commands, _ := setupHookCommands(opts, summary.HookConfigPath)
+	key := hookCommandKey(setupHookCommand(opts, summary.BinaryPath))
+	for _, command := range commands {
+		bare := bareHookCommand(command)
+		program := hookProgramPattern.FindStringSubmatch(bare)
+		if program == nil || hookCommandArguments(bare) == bare || hookCommandKey(command) == key {
+			continue
+		}
+		effect := "It is asked about each action too, and an action it refuses stays refused."
+		_, noProgram := exec.LookPath(strings.Trim(program[1], `'"`))
+		_, noHome := os.Stat(filepath.Dir(hookCommandDataDir(command)))
+		if noProgram != nil {
+			effect = "Its program is not on this machine, so it can block every action of the agent."
+		} else if noHome != nil {
+			effect = "Its data folder is not on this machine, so it refuses every action that needs a receipt."
+		}
+		if noProgram != nil || noHome != nil {
+			summary.ClientState, summary.Lifecycle = "degraded", ""
+			summary.ForeignHookBlocks = true
+		}
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+			"%s holds a HELM hook of another install, which starts %s with the data folder %q. %s HELM leaves it as it is. To take it out, delete the hook entry with that data folder from the file.",
+			summary.HookConfigPath, program[1], hookCommandDataDir(command), effect))
+	}
+}
+
+// observeDisabledHooks names the settings file with which Claude Code turns all
+// hooks off. A project can bring one. The nearest file that has a value counts.
+func observeDisabledHooks(opts setupOptions, summary *setupSummary) {
+	if opts.Target != "claude-code" {
+		return
+	}
+	for _, file := range []string{
+		filepath.Join(opts.Workspace, ".claude", "settings.local.json"),
+		filepath.Join(opts.Workspace, ".claude", "settings.json"),
+		setupUserPath(".claude", "settings.json"),
+	} {
+		var settings struct {
+			DisableAllHooks *bool `json:"disableAllHooks"`
+		}
+		raw, err := readClientFile(file, maxOwnerConfigBytes)
+		if err != nil || json.Unmarshal(raw, &settings) != nil || settings.DisableAllHooks == nil {
+			continue
+		}
+		if *settings.DisableAllHooks {
+			summary.ClientState, summary.Lifecycle = "degraded", ""
+			summary.HooksDisabledIn = file
+			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+				"%s holds \"disableAllHooks\": true, with which Claude Code runs no hook there, so HELM decides nothing. Remove it from the file, or have an administrator install the hook in the managed settings.", file))
+		}
+		return
+	}
+}
+
 func setupHookEntryMatchers(entries []setupHookEntry) []string {
 	matchers := make([]string, 0, len(entries))
 	for _, entry := range entries {
@@ -646,25 +719,28 @@ func setupSharedHookEntryWarnings(opts setupOptions, path, bin string) []string 
 	return warnings
 }
 
-// hookBlockSuffix ends the hook command for clients that run it through a shell
-// and block on exit code 2 only. A program that is missing, crashes or is
-// killed then blocks too; exit 0 stays as it is, and a denial's own exit 2
-// keeps its reason first. The message is there because Codex does not block on
-// exit code 2 without one, and zsh reports no kill. /bin/sh prints it, so that
-// the user's shell need only know "||".
+// hookAnswerCheck starts the hook command that setup writes. It lets the action
+// through only when the program says so with hookAllowExitCode, because exit
+// code 0 is also what an empty file or a program that ends quietly gives. Any
+// other end blocks with exit code 2, the one code every client blocks on. The
+// message is there because Codex does not block on it without one. What the
+// program prints on stdout is dropped: a client could read an "allow" in it.
+//
+// /bin/sh runs the check and gets the program and its arguments as words, so
+// the user's shell, or a client that splits the words itself, need only read
+// single quotes.
+const hookAnswerCheck = `/bin/sh -c '"$@" --explicit-allow >/dev/null; case $? in 90) exit 0;; 2) echo "The HELM hook did not allow this action." >&2;; *) echo "The HELM hook gave no valid answer, so this action is blocked." >&2;; esac; exit 2' helm-hook `
+
+// hookBlockSuffix ended the hook command of Codex and DeepSeek before
+// hookAnswerCheck. It takes exit code 0 for a yes. Setup only reads it.
 const hookBlockSuffix = ` || /bin/sh -c 'echo "The HELM hook did not allow this action." >&2; exit 2'`
 
-// setupHookBlockSuffix is the hookBlockSuffix of a client, or "":
-//   - DeepSeek runs the command with `bash -c`.
-//   - Codex runs it with the user's shell. On Windows that is PowerShell or
-//     cmd.exe, which do not read the quotes of the command either.
-//   - Hermes starts the program without a shell and has fail_closed.
-//   - Claude Code has onFailure, which also covers a timeout.
-func setupHookBlockSuffix(target, goos string) string {
-	if target == "deepseek" || target == "codex" && goos != "windows" {
-		return hookBlockSuffix
-	}
-	return ""
+// setupHookChecksAnswer reports whether setup writes the hookAnswerCheck. On
+// Windows only DeepSeek has a /bin/sh for sure, since it runs the command with
+// `bash -c`. Codex uses PowerShell or cmd.exe there, which do not read the
+// quotes of the command either.
+func setupHookChecksAnswer(target, goos string) bool {
+	return target == "deepseek" || goos != "windows"
 }
 
 // setupHookOnFailure reports whether the client reads "onFailure": "block" in a
@@ -674,9 +750,16 @@ func setupHookOnFailure(target, goos string) bool {
 	return target == "claude-code" || target == "codex" && goos != "windows"
 }
 
-// cutHookBlockSuffix is a HELM hook command as releases before hookBlockSuffix
-// wrote it. Any other command is returned whole.
-func cutHookBlockSuffix(command string) string {
+// bareHookCommand is a HELM hook command without what setup puts around it: the
+// hookAnswerCheck, or the hookBlockSuffix of earlier builds. Any other command
+// is returned whole.
+func bareHookCommand(command string) string {
+	if bare, ok := strings.CutPrefix(command, hookAnswerCheck); ok {
+		if hookCommandArguments(bare) != bare {
+			return bare
+		}
+		return command
+	}
 	arguments := hookCommandArguments(command)
 	for _, client := range []string{"codex", "deepseek"} {
 		if arguments != command && strings.HasPrefix(arguments, "hook pre-tool --client "+client+" ") {
@@ -697,7 +780,10 @@ func setupHookCommand(opts setupOptions, bin string) string {
 			command += " --policy-profile-sha256 " + shellQuote(opts.PolicyProfileSHA256)
 		}
 	}
-	return command + setupHookBlockSuffix(opts.Target, runtime.GOOS)
+	if setupHookChecksAnswer(opts.Target, runtime.GOOS) {
+		return hookAnswerCheck + command
+	}
+	return command
 }
 
 // upsertHookConfig writes the HELM hook into the hooks file of Claude Code or
@@ -862,9 +948,9 @@ var (
 // (and with whichever path form) they were passed on its own invocation. So is
 // the program's path: after the program moved, its old hook must be found and
 // rewritten, because Claude Code blocks every call when it cannot start it. So
-// is the hookBlockSuffix, which earlier releases did not write.
+// is what setup puts around the command, which differs by release.
 func hookCommandKey(command string) string {
-	return hookManagedFileArgPattern.ReplaceAllString(hookCommandArguments(cutHookBlockSuffix(command)), "")
+	return hookManagedFileArgPattern.ReplaceAllString(hookCommandArguments(bareHookCommand(command)), "")
 }
 
 // hookCommandArguments is a hook command without the path of the HELM program

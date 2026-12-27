@@ -429,13 +429,32 @@ gateway:
   approvalWindow: ""
   permitTTL: ""
   dispatchTimeout: ""
+  # What one tenant may spend, in whole dollars as strings, whatever its
+  # organizations' own limits add up to: over its lifetime, in a month, or both
+  # (HELM_GATEWAY_TENANT_LIFETIME_USD, HELM_GATEWAY_TENANT_MONTHLY_USD). Empty
+  # makes no limit and leaves one that was made before. A tenant takes a new or
+  # changed value at its next EnsurePrincipals call.
+  tenantLimit:
+    lifetimeUsd: ""
+    monthlyUsd: ""
   # HELM_GATEWAY_OWNER_ASSERTION_REQUIRED (helm-tracker#334). true: only the
-  # approver's own passkey assertion, verified by the gateway, satisfies the
-  # required step-up, including high-risk effects; a new tenant's genesis registers its
-  # passkey owner; EnsurePrincipals takes no human on a tenant that exists.
+  # approver's own passkey assertion, verified by the gateway, approves an
+  # effect, whatever its risk class; a new tenant's genesis registers its
+  # passkey owner; EnsurePrincipals takes no human on a tenant that exists; an
+  # account is connected only with the passkey of the person who connects it.
+  # It protects an open organization against its workers and against a stolen
+  # Control Plane, as long as the owner sees the true act. It does not protect
+  # against the gateway itself, its database accounts (the administrator's too),
+  # or whoever opens the organization.
+  # Turn it on only when the caller of Approve and CreateConnectLink sends
+  # owner_assertion: without one, no approval and no connect link passes.
+  # It holds for the whole database: a gateway of it without the setting is not
+  # ready. Only a passkey that a person stands behind counts; confirm the others
+  # first (helm-gateway unconfirmed-passkeys, confirm-passkey). To go back to
+  # false, also run helm-gateway drop-passkey-requirement as the schema owner.
   # false keeps the Control Plane's step-up proof accepted until it migrates.
   ownerAssertionRequired: false
-  # Exact allowed WebAuthn origins for owner approvals and genesis. Empty
+  # Exact allowed WebAuthn origins for approvals, connecting and genesis. Empty
   # accepts only https://<credential rp_id>. Include every served Console
   # origin explicitly; local HTTP must use an explicit loopback origin.
   ownerOrigins: []
@@ -517,23 +536,44 @@ gateway:
       # psql for the role and grant steps.
       image: "docker.io/library/postgres:16-alpine@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea"
   # GitHub App credentials for the connection custody (HELM-751 s3), mounted
-  # as files into the gateway Pod only (R8). existingSecret (App id and
-  # private key) and installationsFile are set together or not at all; the
-  # binary refuses a partial set, and so does the chart. Without them every
-  # GitHub dispatch is refused (PROVIDER_CREDENTIAL_REJECTED).
+  # as files into the gateway Pod only (R8). Without them every GitHub dispatch
+  # is refused (PROVIDER_CREDENTIAL_REJECTED). The installations are the ones
+  # owners connect (gateway.connect).
   github:
     existingSecret: ""
     appIdKey: "app-id"
     privateKeyKey: "private-key.pem"
-    # Installations file contents (JSON), rendered into a ConfigMap and
-    # mounted at /etc/helm-gateway/github/installations.json. The shape, with
-    # no other fields:
-    #   {"installations": [{"tenant_id": "...", "owner": "...",
-    #     "installation_id": 123, "repositories": ["owner/name"]}]}
-    installationsFile: ""
     # HELM_GATEWAY_GITHUB_API_URL: GitHub Enterprise Server's API root
     # (https). Empty uses https://api.github.com.
     apiURL: ""
+  # Accounts owners connect (docs/architecture/gateway-connections.md), on only
+  # when configMap and secret are both set. The listener on 8446 serves only
+  # /connect/callback, without client certificates: route the product origin's
+  # /connect/* to the <gateway name>-connect Service.
+  connect:
+    # ConfigMap in this namespace holding the connect file under connect.json.
+    configMap: ""
+    # Secret mounted at /var/run/secrets/helm-gateway-connect/: the keystore
+    # that seals connected tokens under keys.json (helm-ai-kernel
+    # credential-keys init), and each client secret the connect file names.
+    # The gateway does not start without keys.json.
+    secret: ""
+  # Public pages (docs/architecture/gateway-effect-api.md, "Public pages"):
+  # publish, close and attach a host. All five are set, or none.
+  pages:
+    # The two buckets the page edge reads, over the S3 API (https). The control
+    # plane writes releases into bucket, and the gateway only reads it. Only the
+    # gateway may write recordsBucket, the signed records.
+    endpoint: ""
+    bucket: ""
+    recordsBucket: ""
+    # The domain under which every site gets a name.
+    domain: ""
+    # The same value as the page edge's PAGE_KEYS.
+    publicKeys: ""
+    # Secret in this namespace: the buckets' "<access key id>:<secret>" under
+    # credential, and the 32-byte Ed25519 seed under signing-key.
+    existingSecret: ""
   # Observed-only activity sources. Each source is an operator-bound
   # tenant/workspace/repository mapping; disabled entries retain history.
   activity:
@@ -555,6 +595,10 @@ gateway:
       namespaceSelector: {}
       podSelector: {}
     executor:
+      namespaceSelector: {}
+      podSelector: {}
+    # The tunnel or ingress that forwards /connect/* to the connect listener.
+    connect:
       namespaceSelector: {}
       podSelector: {}
     database:

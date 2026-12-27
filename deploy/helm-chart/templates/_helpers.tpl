@@ -335,23 +335,27 @@ this, so a missing value fails `helm template` whichever object renders first.
 {{- if and .Values.helm.production (not (or $g.database.bootstrap.enabled $g.database.migrate.existingSecret)) -}}
 {{- fail "helm.production=true with gateway.enabled requires an owner DSN for migrate (gateway.database.bootstrap.enabled or gateway.database.migrate.existingSecret); migrating with the runtime DSN makes the serving role the table owner" -}}
 {{- end -}}
-{{- if ne (empty $g.github.existingSecret) (empty $g.github.installationsFile) -}}
-{{- fail "gateway.github.existingSecret and gateway.github.installationsFile are set together or not at all: helm-gateway refuses a partial set of GitHub App files" -}}
-{{- end -}}
 {{- if and $g.github.apiURL (not $g.github.existingSecret) -}}
-{{- fail "gateway.github.apiURL requires gateway.github.existingSecret and gateway.github.installationsFile" -}}
+{{- fail "gateway.github.apiURL requires gateway.github.existingSecret" -}}
 {{- end -}}
 {{- if and $g.activity.sourcesFile (not $g.github.existingSecret) -}}
-{{- fail "gateway.activity.sourcesFile requires gateway.github.existingSecret and gateway.github.installationsFile" -}}
+{{- fail "gateway.activity.sourcesFile requires gateway.github.existingSecret" -}}
+{{- end -}}
+{{- $pages := $g.pages -}}
+{{- if and (or $pages.endpoint $pages.bucket $pages.recordsBucket $pages.domain $pages.publicKeys $pages.existingSecret) (not (and $pages.endpoint $pages.bucket $pages.recordsBucket $pages.domain $pages.publicKeys $pages.existingSecret)) -}}
+{{- fail "gateway.pages needs endpoint, bucket, recordsBucket, domain, publicKeys and existingSecret together or not at all: helm-gateway does not start with some of them" -}}
+{{- end -}}
+{{- if ne (empty $g.connect.configMap) (empty $g.connect.secret) -}}
+{{- fail "gateway.connect.configMap and gateway.connect.secret are set together or not at all: helm-gateway does not start with one of them" -}}
+{{- end -}}
+{{- if and $g.connect.configMap $g.networkPolicy.enabled (empty $g.networkPolicy.connect.namespaceSelector) (empty $g.networkPolicy.connect.podSelector) -}}
+{{- fail "gateway.networkPolicy.connect requires explicit namespaceSelector or podSelector: the tunnel or ingress that forwards /connect/*" -}}
 {{- end -}}
 {{- if and $g.activity.webhookSecretKey (or (not $g.activity.sourcesFile) (not $g.github.existingSecret)) -}}
 {{- fail "gateway.activity.webhookSecretKey requires activity sources and the GitHub App secret" -}}
 {{- end -}}
 {{- with $g.activity.sourcesFile -}}
 {{- include "helm-ai-kernel.gatewayValidateActivitySources" . -}}
-{{- end -}}
-{{- with $g.github.installationsFile -}}
-{{- include "helm-ai-kernel.gatewayValidateInstallations" . -}}
 {{- end -}}
 {{- if $g.networkPolicy.enabled -}}
 {{- if and (empty $g.networkPolicy.controlPlane.namespaceSelector) (empty $g.networkPolicy.controlPlane.podSelector) -}}
@@ -386,30 +390,6 @@ this, so a missing value fails `helm template` whichever object renders first.
 {{- end -}}
 {{- if or (not (kindIs "string" (get $entry "tenant_id"))) (empty (get $entry "tenant_id")) (not (kindIs "string" (get $entry "workspace_id"))) (empty (get $entry "workspace_id")) (not (kindIs "string" (get $entry "repository"))) (empty (get $entry "repository")) (not (kindIs "bool" (get $entry "enabled"))) -}}
 {{- fail "gateway.activity.sourcesFile: source fields have invalid types or empty values" -}}
-{{- end -}}
-{{- end -}}
-{{- end }}
-
-{{/*
-The installations file's shape (custody.Installation, HELM-751 s3): an
-object with only "installations", a non-empty list of objects with exactly
-tenant_id, owner, installation_id and repositories. helm-gateway refuses
-unknown fields at startup; the chart refuses them at render time.
-*/}}
-{{- define "helm-ai-kernel.gatewayValidateInstallations" -}}
-{{- $doc := fromJson (toString .) -}}
-{{- if hasKey $doc "Error" -}}
-{{- fail (printf "gateway.github.installationsFile is not a JSON object: %s" (get $doc "Error")) -}}
-{{- end -}}
-{{- if or (ne (len (keys $doc)) 1) (not (hasKey $doc "installations")) (not (kindIs "slice" (get $doc "installations"))) (empty (get $doc "installations")) -}}
-{{- fail "gateway.github.installationsFile must be {\"installations\": [...]} with at least one entry and no other field" -}}
-{{- end -}}
-{{- range $entry := get $doc "installations" -}}
-{{- if not (kindIs "map" $entry) -}}
-{{- fail "gateway.github.installationsFile: every installation must be an object" -}}
-{{- end -}}
-{{- if ne (keys $entry | sortAlpha | join ",") "installation_id,owner,repositories,tenant_id" -}}
-{{- fail (printf "gateway.github.installationsFile: an installation has fields [%s]; exactly tenant_id, owner, installation_id and repositories are allowed" (keys $entry | sortAlpha | join ", ")) -}}
 {{- end -}}
 {{- end -}}
 {{- end }}

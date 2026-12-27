@@ -46,9 +46,10 @@ func service(t *testing.T) protoreflect.ServiceDescriptor {
 
 // The six operations of rev 3.4 §4.2 as eight unary RPCs, plus Cancel and
 // GetAttemptContent from WS-B's review, and the receipt reads
-// GetAttemptReceipts and ExportReceiptChain (helm-tracker#276).
+// GetAttemptReceipts and ExportReceiptChain (helm-tracker#276), and
+// EndEpisode.
 func TestServiceHasTheSixOperations(t *testing.T) {
-	want := []string{"Propose", "Approve", "Reject", "Cancel", "Dispatch", "Observe", "GetAttempt", "GetAttemptContent", "ListAttempts", "Stop", "GetStopOutcome", "Lift", "FenceRecovery", "GetRecoveryFence", "BindRecoveryCheckpoint", "ListRecoveryAttempts", "GetAttemptReceipts", "ExportReceiptChain"}
+	want := []string{"Propose", "Approve", "Reject", "Cancel", "Dispatch", "Observe", "GetAttempt", "GetAttemptContent", "ListAttempts", "Stop", "GetStopOutcome", "Lift", "EndEpisode", "FenceRecovery", "GetRecoveryFence", "BindRecoveryCheckpoint", "ListRecoveryAttempts", "GetAttemptReceipts", "ExportReceiptChain"}
 	methods := service(t).Methods()
 	var got []string
 	for i := 0; i < methods.Len(); i++ {
@@ -98,6 +99,7 @@ func TestServiceHasTheSixOperations(t *testing.T) {
 		EffectGatewayServiceListRecoveryAttemptsProcedure:   "ListRecoveryAttempts",
 		EffectGatewayServiceGetAttemptReceiptsProcedure:     "GetAttemptReceipts",
 		EffectGatewayServiceExportReceiptChainProcedure:     "ExportReceiptChain",
+		EffectGatewayServiceEndEpisodeProcedure:             "EndEpisode",
 	}
 	if len(procedures) != len(want) {
 		t.Errorf("%d procedure constants checked, want %d", len(procedures), len(want))
@@ -459,13 +461,14 @@ func TestRPCTokenScopes(t *testing.T) {
 		"ListAttempts":           {"helm.gateway.read"},
 		"Stop":                   {"helm.gateway.stop"},
 		"GetStopOutcome":         {"helm.gateway.read"},
-		"Lift":                   {"helm.gateway.stop"},
+		"Lift":                   {"helm.gateway.propose", "helm.gateway.stop"},
 		"FenceRecovery":          {"helm.gateway.stop"},
 		"GetRecoveryFence":       {"helm.gateway.read"},
 		"BindRecoveryCheckpoint": {"helm.gateway.stop"},
 		"ListRecoveryAttempts":   {"helm.gateway.read"},
 		"GetAttemptReceipts":     {"helm.gateway.read"},
 		"ExportReceiptChain":     {"helm.gateway.read"},
+		"EndEpisode":             {"helm.gateway.execute"},
 	}
 
 	planted := "  // Token scope: helm.gateway.read.\n  // Token scope: helm.gateway.stop.\n  rpc Planted(PlantedRequest) returns (PlantedResponse);\n" +
@@ -514,8 +517,10 @@ func episodeFields(msg protoreflect.MessageDescriptor, seen map[protoreflect.Ful
 // listener's helm_episode claim) as EffectAttempt.episode, on the numbers that
 // were free, and a list can be filtered by it. The episode is the token's, never
 // a request's: no request message but the list filter names one, so a body
-// cannot set what an attempt records.
-func TestEpisodeIsOutputOnlyExceptTheListFilter(t *testing.T) {
+// cannot set what an attempt records. EndEpisodeRequest names the one to end:
+// its caller is the Control Plane's own workload, whose token has no episode, and
+// all it can do with the name is take that episode's authority away.
+func TestEpisodeIsOutputOnlyExceptTheListFilterAndTheEnd(t *testing.T) {
 	attempt := (&EffectAttempt{}).ProtoReflect().Descriptor()
 	episode := attempt.Fields().ByName("episode")
 	if episode == nil || episode.Number() != 29 || episode.Message() == nil || episode.Message().FullName() != "helm.gateway.v1.EpisodeRef" {
@@ -545,7 +550,7 @@ func TestEpisodeIsOutputOnlyExceptTheListFilter(t *testing.T) {
 	for i := 0; i < methods.Len(); i++ {
 		in := methods.Get(i).Input()
 		for _, field := range episodeFields(in, map[protoreflect.FullName]bool{}) {
-			if field != "helm.gateway.v1.ListAttemptsRequest.episode_id" {
+			if field != "helm.gateway.v1.ListAttemptsRequest.episode_id" && field != "helm.gateway.v1.EndEpisodeRequest.episode_id" {
 				t.Errorf("%s carries the episode field %s; the episode comes only from the token", in.FullName(), field)
 			}
 		}

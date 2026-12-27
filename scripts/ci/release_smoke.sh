@@ -87,7 +87,7 @@ products = {
     for statement in payload["statements"]
 }
 expected = {
-    "GO-2026-5932": "pkg:golang/golang.org/x/crypto@v0.57.0",
+    "GO-2026-5932": "pkg:golang/golang.org/x/crypto@v0.60.0",
 }
 for vulnerability, product in expected.items():
     if products.get(vulnerability) != product:

@@ -26,7 +26,7 @@
 
 policies:
   - cve_id: GO-2026-5932
-    product_purl: "pkg:golang/golang.org/x/crypto@v0.57.0"
+    product_purl: "pkg:golang/golang.org/x/crypto@v0.60.0"
     status: not_affected
     justification: vulnerable_code_not_present
-    statement: "golang.org/x/crypto/openpgp is never imported; only x/crypto/hkdf and x/crypto/pbkdf2 are compiled into the binary; module-granularity gobinary scan flags the whole module"
+    statement: "golang.org/x/crypto/openpgp is never imported and is in none of the released binaries; the module-granularity gobinary scan flags the whole module"

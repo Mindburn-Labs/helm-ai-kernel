@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
 )
@@ -73,7 +74,10 @@ func mergeEffectArguments() []byte {
 func TestPostgresPullRequestMergeRiskFloorAndBoundApproval(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
-	// Tenant configuration may not downgrade the immutable merge risk floor.
+	// The tenant's row, which a plan writes, does not lower what the adapter
+	// declares.
+	f.svc = f.withAdapter(argumentAdapter{&scripted{}, adapters.Declaration{EffectType: highType, RiskClass: adapters.RiskHigh,
+		Idempotent: adapters.IdempotentConditional, Observable: adapters.ObservableYes}})
 	must(t, f.rows.CreateEffectType(ctx, tenantA, highType, authorityrows.RiskLow))
 	f.rootMandate(tenantA, "human-c", authorityrows.Terms{
 		EffectTypes: []string{highType}, ValidFrom: f.now.Add(-time.Hour), ValidUntil: f.now.Add(time.Hour),
@@ -189,7 +193,8 @@ func TestPostgresStepUpProofAdmitsHighIrreversibleAndAuthorityChange(t *testing.
 	if lift.RiskClass != "low" {
 		t.Fatalf("the lift's risk row is %s: it needs step-up whatever the row says", lift.RiskClass)
 	}
-	approveWithProof("a stop lift", lift)
+	_, _, err = f.svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), withProof(approval(lift, ""), stepUpProof()))
+	wantRefusal(t, "a lift approved with a proof", err, CodePermissionDenied, contracts.ReasonOwnerAssertionRequired)
 }
 
 // Known bad: a missing proof and each proof that is not one leave the attempt

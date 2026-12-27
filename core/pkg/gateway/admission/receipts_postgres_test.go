@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/internal/testkit/passkey"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
@@ -540,9 +541,8 @@ func TestPostgresReceiptSchemaUpgradesFrom14(t *testing.T) {
 }
 
 // TestPostgresLiftAndModelCallDecisionsCarryReceipts: a stop's lift, its
-// stepped-up approval and a model call's admission are receipted like any
-// other decision, and the re-admission binds the approver's workload and the
-// step-up proof it used up.
+// approval with a passkey and a model call's admission are receipted like any
+// other decision, and the re-admission binds the approver's workload.
 func TestPostgresLiftAndModelCallDecisionsCarryReceipts(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -555,7 +555,9 @@ func TestPostgresLiftAndModelCallDecisionsCarryReceipts(t *testing.T) {
 		t.Fatalf("the model call carries receipts %+v", call.Receipts)
 	}
 
-	// A stop's lift, escalated, and its stepped-up approval.
+	// A stop's lift, escalated, and its approval with the approver's passkey.
+	k := passkey.New(t, passkey.ES256, testRPID)
+	f.enrollPasskey(tenantA, approverB.PrincipalID, k)
 	must(t, f.rows.CreateEffectType(ctx, tenantA, effectargs.AuthorityLift, authorityrows.RiskLow))
 	liftMandate := f.rootMandate(tenantA, "human-c", authorityrows.Terms{
 		EffectTypes: []string{effectargs.AuthorityLift}, ValidFrom: f.now.Add(-time.Hour), ValidUntil: f.now.Add(24 * time.Hour),
@@ -565,8 +567,7 @@ func TestPostgresLiftAndModelCallDecisionsCarryReceipts(t *testing.T) {
 	lift, _, err := f.svc.Lift(ctx, operator, stopToken(), LiftInput{IdempotencyKey: "receipt-lift", StopID: stop.ID, MandateID: liftMandate.ID.String()})
 	must(t, err)
 	wantState(t, "the lift", lift, "ESCALATED", contracts.ReasonApprovalRequired)
-	proof := stepUpProof()
-	lifted, _, err := f.svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), withProof(approval(lift, "lift it"), proof))
+	lifted, _, err := f.svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), withOwner(t, approval(lift, "lift it"), approverB, lift, k))
 	must(t, err)
 	wantState(t, "the approved lift", lifted, "ADMITTED", "")
 	if len(lifted.Receipts) != 2 || lifted.Receipts[0].State != "ESCALATED" || lifted.Receipts[1].State != "ADMITTED" {
@@ -584,7 +585,7 @@ func TestPostgresLiftAndModelCallDecisionsCarryReceipts(t *testing.T) {
 	must(t, json.Unmarshal(rows[2].binding, &readmission))
 	if readmission.EffectType != effectargs.AuthorityLift || readmission.FromState != "ESCALATED" ||
 		readmission.ApproverPrincipalID != approverB.PrincipalID || readmission.ApproverActorID != approverB.ActorID ||
-		readmission.StepUpIssuer != proof.Token.Issuer || readmission.StepUpJTI != proof.Token.ID {
+		readmission.StepUpIssuer != "" || readmission.StepUpJTI != "" {
 		t.Fatalf("the lift's re-admission binding = %+v", readmission)
 	}
 }

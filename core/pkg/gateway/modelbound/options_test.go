@@ -32,7 +32,7 @@ func TestKnownMembersPass(t *testing.T) {
 		"responses: a Codex-shaped history": {APIOpenAIResponses, `{"model":"m","max_output_tokens":1,"instructions":"be brief","input":[
 			{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"},{"type":"input_image","image_url":"` + tinyPNG + `","detail":"low"}]},
 			{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"s"}],"content":[{"type":"reasoning_text","text":"r"}],"encrypted_content":"e","status":"completed"},
-			{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"ok","annotations":[],"logprobs":[]},{"type":"refusal","refusal":"no"}]},
+			{"type":"message","id":"msg_1","role":"assistant","status":"completed","phase":"final_answer","content":[{"type":"output_text","text":"ok","annotations":[],"logprobs":[]},{"type":"refusal","refusal":"no"}]},
 			{"type":"function_call","id":"fc_1","call_id":"c1","name":"f","arguments":"{}","status":"completed"},
 			{"type":"function_call_output","id":"fco_1","call_id":"c1","output":"done","status":"completed"},
 			{"type":"custom_tool_call","id":"ct_1","call_id":"c2","name":"g","input":"x","status":"completed"},

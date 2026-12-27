@@ -15,7 +15,7 @@ import (
 func TestPostgresProvisionLimitMembershipSurvivesRemovalAndReplacement(t *testing.T) {
 	f := newProvisionFixture(t)
 	oldChild := provisionNodeID(t, f.original, provisionChild)
-	oldLimit := f.limit(oldChild, "usd_micros")
+	oldLimit, oldProjects := f.limit(oldChild, "usd_micros"), f.limit(oldChild, "projects")
 	bucket := f.now.Truncate(24 * time.Hour)
 	f.seedCounter(oldLimit.ID, bucket, 12, 7)
 	if got := f.scalar(`SELECT count(*) FROM authority_provision_limits`); got != 3 {
@@ -46,20 +46,26 @@ func TestPostgresProvisionLimitMembershipSurvivesRemovalAndReplacement(t *testin
 		t.Fatal("fixture did not re-create the removed node")
 	}
 	currentLimit := f.limit(current, "usd_micros")
-	f.seedCounter(currentLimit.ID, bucket, 8, 3)
+	f.wantCounter(currentLimit.ID, bucket, 12, 0) // what the removed node had spent comes back with it
+	f.seedCounter(currentLimit.ID, bucket, 15, 3)
+	// The two limits met one project each.
+	currentProjects := f.limit(current, "projects")
+	f.seeProject(oldProjects.ID, bucket, "project-one")
+	f.seeProject(currentProjects.ID, bucket, "project-two")
 	f.wantSent(f.dispatch(f.effect(f.plan(effectargs.AuthorityProvision, f.applied().Digest, "wider", 200))))
 	if got := f.scalar(`SELECT count(*) FROM authority_provision_limits`); got != 8 {
 		t.Fatalf("widening lost historical memberships: %d", got)
 	}
 	f.wantCounter(oldLimit.ID, bucket, 12, 7)
-	f.wantCounter(currentLimit.ID, bucket, 8, 3)
+	f.wantCounter(currentLimit.ID, bucket, 15, 3)
 	newLimit := f.limit(provisionNodeID(t, f.applied(), provisionChild), "usd_micros")
-	f.wantCounter(newLimit.ID, bucket, 8, 0)
+	f.wantCounter(newLimit.ID, bucket, 15, 0)
+	f.wantCounter(f.limit(provisionNodeID(t, f.applied(), provisionChild), "projects").ID, bucket, 2, 0)
 	if got := f.scalar(`SELECT count(*) FROM authority_provision_limits WHERE first_revision = 1 AND first_plan_digest = $1 AND attempt_id = $2`, f.original.Digest, f.firstID); got != 3 {
 		t.Fatalf("later plans rewrote first acquisition metadata: %d", got)
 	}
-	// The current used counter and its predecessor each contain 8. Those are
-	// not two charges. Membership lets the reader select original attempts.
+	// The new counter starts from what its predecessors spent. Those are not two
+	// charges. Membership lets the reader select original attempts.
 }
 
 func TestPostgresProvisionLimitMembershipReplayNarrowAndRestrictedRole(t *testing.T) {
@@ -105,7 +111,10 @@ func TestPostgresProvisionLegacyLimitHistoryStaysIncomplete(t *testing.T) {
 		_, err := tx.SQL().ExecContext(f.ctx, `UPDATE authority_provisions SET budget_lineage_complete = false`)
 		return err
 	}))
+	bucket := f.now.Truncate(24 * time.Hour)
+	f.seedCounter(f.limit(provisionNodeID(t, f.original, provisionChild), "usd_micros").ID, bucket, 12, 0)
 	f.wantSent(f.dispatch(f.effect(f.plan(effectargs.AuthorityProvision, f.original.Digest, "v2", 200))))
+	f.wantCounter(f.limit(provisionNodeID(t, f.applied(), provisionChild), "usd_micros").ID, bucket, 12, 0)
 	if got := f.scalar(`SELECT count(*) FROM authority_provisions WHERE budget_lineage_complete`); got != 0 {
 		t.Fatal("applying a new plan falsely repaired lost legacy history")
 	}

@@ -63,12 +63,22 @@ func enrollProjectionOwner(t *testing.T, f *planFixture, provisionByOwner bool) 
 	ownerID, ownerKey := approverB.PrincipalID, key
 	if !provisionByOwner {
 		f.enrollPasskey(tenantA, approverB.PrincipalID, key)
+		f.confirmPasskey(tenantA, key)
 		ownerID, ownerKey = "human-c", passkey.New(t, passkey.ES256, testRPID)
 	}
 	challenge := GenesisChallengeV1(tenantA, ownerID, ownerKey.ID)
 	assertion := assertionOf(ownerKey.Assert(t, challenge))
 	counter, err := VerifyAssertion(effectargs.Credential{ID: ownerKey.ID, Alg: ownerKey.Alg, PublicKeySPKI: ownerKey.SPKI, RPID: ownerKey.RPID}, 0, assertion, challenge)
 	must(t, err)
+	// The fixture founded the tenant without its owner, and the schema lets a
+	// genesis passkey in only with the founding (migration 29): the schema owner
+	// sets that aside for this one row.
+	late := func(state string) {
+		_, err := f.owner.Exec(`ALTER TABLE authority_principal_credentials ` + state + ` TRIGGER authority_genesis_with_its_tenant`)
+		must(t, err)
+	}
+	late("DISABLE")
+	defer late("ENABLE")
 	f.exec(tenantA, `INSERT INTO authority_principal_credentials
 		(tenant_id,credential_id,principal_id,alg,public_key_spki,rp_id,enrolled_by,sign_count,
 		genesis_authenticator_data,genesis_client_data_json,genesis_signature)
@@ -92,6 +102,7 @@ func checkOwnerProjection(t *testing.T, input []byte, expected string, approvalR
 	}, nil)
 	svc, err := New(f.runtime, Config{ProjectionDirectory: dir, OwnerAssertionRequired: true, ReceiptSigner: testReceiptSigner, Credentials: fakeCredentials{}, Adapters: []adapters.Adapter{f.adapter, receiver}})
 	must(t, err)
+	must(t, svc.RequireOwnerPasskeys(ctx))
 	p := projectionManifest{Schema: "helm.projection.v1", Tenant: tenantA, Workspace: workspace, Actor: actor, Organization: planOrg, Dataset: "inventory", Catalog: disclosure.CatalogID, Task: disclosure.TaskID, Computation: disclosure.ComputationID, Threshold: 8, Case: "threshold-report", Effect: noteType, Target: "ops", Field: "text", Arguments: map[string]json.RawMessage{}, Quote: []Amount{}}
 	p, id := installProjection(t, dir, p, input)
 	p.Threshold++
@@ -159,7 +170,7 @@ func checkOwnerProjection(t *testing.T, input []byte, expected string, approvalR
 	must(t, err)
 	if approvalRequired {
 		wantState(t, "ordinary mandate policy applies", a, "ESCALATED", contracts.ReasonApprovalRequired)
-		a, _, err = svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), approval(a, "ordinary effect approval"))
+		a, _, err = svc.Approve(ctx, approverB, decideToken("helm.gateway.decide"), withOwner(t, approval(a, "ordinary effect approval"), approverB, a, key))
 		must(t, err)
 	}
 	wantState(t, "computed proposal", a, "ADMITTED", "")

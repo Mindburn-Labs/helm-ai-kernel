@@ -76,15 +76,12 @@ func newBindingGitHub(t *testing.T) *bindingGitHub {
 	return g
 }
 
-func (g *bindingGitHub) credentials(t *testing.T, installations ...[]byte) *custody.GitHubApp {
+func (g *bindingGitHub) credentials(t *testing.T) *custody.GitHubApp {
 	t.Helper()
-	if len(installations) == 0 {
-		installations = [][]byte{[]byte(`{"installations":[{"tenant_id":"tenant-a","owner":"Mindburn-Labs","installation_id":7,"repositories":["Mindburn-Labs/example"]},{"tenant_id":"tenant-a","owner":"Another-Owner","installation_id":8,"repositories":["Another-Owner/example"]}]}`)}
-	}
 	return githubAppForTokens(t, map[string]string{
 		"/app/installations/7/access_tokens": g.providers[testRepo].Token(),
 		"/app/installations/8/access_tokens": g.providers["github.com/Another-Owner/example"].Token(),
-	}, installations...)
+	}, testkit.Installed(map[[2]string]int64{{"tenant-a", "mindburn-labs"}: 7, {"tenant-a", "another-owner"}: 8}))
 }
 
 func (g *bindingGitHub) branchRequest(t *testing.T, key, head, target, base string) *gatewayv1.ProposeRequest {
@@ -137,6 +134,15 @@ func (g *bindingGitHub) pullWrites(head string) int {
 		total += provider.AppliedPull(head)
 	}
 	return total
+}
+
+// Prepare reads the destination's own provider. Its reads are not counted:
+// the fixture counts effects sent and read back.
+func (g *bindingGitHub) Prepare(ctx context.Context, creds adapters.TokenSource, effect adapters.Effect) (*adapters.Preparation, error) {
+	if implementation := g.implementations[effect.Target]; implementation != nil {
+		return implementation.Prepare(ctx, creds, effect)
+	}
+	return g.Adapter.Prepare(ctx, creds, effect)
 }
 
 func (g *bindingGitHub) Dispatch(ctx context.Context, creds adapters.TokenSource, effect adapters.Effect, digest []byte) adapters.DispatchResult {

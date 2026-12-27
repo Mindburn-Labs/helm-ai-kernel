@@ -47,6 +47,10 @@ var Tables = []string{
 	"authority_disclosure_restrictions",
 	"authority_projection_scopes",
 	"authority_projection_bindings",
+	"authority_connections",
+	"authority_confirmed_passkeys",
+	"authority_page_names",
+	"authority_ended_episodes",
 }
 
 // migration is one version of the gateway schema.
@@ -135,6 +139,36 @@ var migrations = []migration{
 	}},
 	{23, "require projection and rolling-exposure aware permit writers", func() (string, error) {
 		return withRowSecurity("", "schema/023_permit_writer_protocol.sql", nil)
+	}},
+	{24, "one attempt per act that must not repeat", func() (string, error) {
+		return withRowSecurity("", "schema/024_once_keys.sql", nil)
+	}},
+	{25, "accounts owners connect", func() (string, error) {
+		return withRowSecurity("", "schema/025_connections.sql", []string{"authority_connections"})
+	}},
+	{26, "find the mandates below one", func() (string, error) {
+		return withRowSecurity("", "schema/026_mandate_children.sql", nil)
+	}},
+	{27, "record which budget a limit continues", func() (string, error) {
+		return withRowSecurity("", "schema/027_limit_continues.sql", nil)
+	}},
+	{28, "require owners' passkeys for a whole database, and keep who asked for a connect link", func() (string, error) {
+		return withRowSecurity("", "schema/028_owner_passkeys_required.sql", []string{"authority_confirmed_passkeys"})
+	}},
+	{29, "enrol a genesis passkey only with its tenant", func() (string, error) {
+		return withRowSecurity("", "schema/029_genesis_with_its_tenant.sql", nil)
+	}},
+	{30, "who holds a public site or host name", func() (string, error) {
+		return withRowSecurity("", "schema/030_page_names.sql", []string{"authority_page_names"})
+	}},
+	{31, "record which attempt ended a stop", func() (string, error) {
+		return withRowSecurity("", "schema/031_lift_attempts.sql", nil)
+	}},
+	{32, "episodes whose session is over", func() (string, error) {
+		return withRowSecurity("", "schema/032_ended_episodes.sql", []string{"authority_ended_episodes"})
+	}},
+	{33, "find the acts of a work item and the dropped nodes of a plan", func() (string, error) {
+		return withRowSecurity("", "schema/033_work_attempts.sql", nil)
 	}},
 }
 

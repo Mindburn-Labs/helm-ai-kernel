@@ -296,52 +296,6 @@ func (s *Store) Stop(ctx context.Context, tenantID string, spec StopSpec) (Stop,
 	return stop, err
 }
 
-// Lift lifts an active stop. Lifting widens authority, so it needs an
-// approval; without one the stop stays and nothing changes. It bumps the
-// scope's control row like any other authority change.
-func (s *Store) Lift(ctx context.Context, tenantID string, stopID uuid.UUID, approval WideningApproval) error {
-	if err := approval.check(); err != nil {
-		return err
-	}
-	return s.inTenant(ctx, tenantID, func(tx *sql.Tx) error {
-		var scope Scope
-		var kind string
-		var lifted sql.NullTime
-		err := tx.QueryRowContext(ctx, `SELECT scope_kind, scope_key, lifted_at FROM authority_stops
-			WHERE tenant_id = $1 AND stop_id = $2 FOR UPDATE`, tenantID, stopID).Scan(&kind, &scope.Key, &lifted)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("%w: stop %s", ErrNotFound, stopID)
-		} else if err != nil {
-			return err
-		}
-		scope.Kind = ScopeKind(kind)
-		if lifted.Valid {
-			return fmt.Errorf("%w: stop %s is already lifted", ErrInactive, stopID)
-		}
-		subject := ""
-		switch scope.Kind {
-		case ScopePrincipal:
-			subject = scope.Key
-		case ScopeMandate:
-			if err := tx.QueryRowContext(ctx, `SELECT holder_id FROM authority_mandates WHERE tenant_id = $1 AND mandate_id = $2::uuid`,
-				tenantID, scope.Key).Scan(&subject); err != nil {
-				return err
-			}
-		}
-		if approval.ApproverID == subject {
-			return fmt.Errorf("%w: the approver is the stopped principal", ErrApproverNotDistinct)
-		}
-		if err := approval.verify(ctx, tx, tenantID); err != nil {
-			return err
-		}
-		return bumpControlRow(ctx, tx, tenantID, scope, func() error {
-			_, err := tx.ExecContext(ctx, `UPDATE authority_stops SET lifted_at = now(), lift_requested_by = $3, lift_approved_by = $4
-				WHERE tenant_id = $1 AND stop_id = $2`, tenantID, stopID, approval.RequesterID, approval.ApproverID)
-			return classify(err)
-		})
-	})
-}
-
 // ActiveStops returns the stops of the tenant that are active at `at`: not
 // lifted and not expired. With scopes, it returns only stops on one of them.
 //

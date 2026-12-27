@@ -645,7 +645,8 @@ func (failingHookWriter) Write([]byte) (int, error) {
 }
 
 func TestHookPreToolDeniesCodexMCPButSkipsHelmSelfMCP(t *testing.T) {
-	tmp := t.TempDir()
+	tmp, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
 	restoreHookClock(t)
 	payload := `{"toolName":"mcp__filesystem__write_file","toolInput":{"path":"/tmp/x"}}`
 	var stdout, stderr bytes.Buffer
@@ -662,7 +663,8 @@ func TestHookPreToolDeniesCodexMCPButSkipsHelmSelfMCP(t *testing.T) {
 
 	stdout.Reset()
 	stderr.Reset()
-	self := `{"toolName":"mcp__helm-ai-kernel-governance__decide","toolInput":{}}`
+	self := fmt.Sprintf(`{"toolName":"mcp__helm-ai-kernel-governance__decide","toolInput":{},"cwd":%q}`, t.TempDir())
+	writeOwnCodexServer(t, home, tmp)
 	code = runHookPreToolCmd([]string{"--client", "codex", "--data-dir", tmp}, strings.NewReader(self), &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("self hook exit = %d stderr = %s", code, stderr.String())
@@ -962,6 +964,14 @@ func TestShellscanReceiptMetadataPreservesAuditSignals(t *testing.T) {
 
 func TestHookPreToolStillAllowsBenignBashAfterASTClassifier(t *testing.T) {
 	tmp := t.TempDir()
+	// A script is read before it may run, so the one named here exists.
+	workspace := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(workspace, "scripts"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "scripts", "deploy.sh"), []byte("echo \"$1\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	benign := []string{
 		"git status --short",
 		"go build ./... && go vet ./...",
@@ -985,6 +995,7 @@ func TestHookPreToolStillAllowsBenignBashAfterASTClassifier(t *testing.T) {
 			payload, err := json.Marshal(map[string]any{
 				"tool_name":  "Bash",
 				"tool_input": map[string]any{"command": command},
+				"cwd":        workspace,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -1640,8 +1651,10 @@ func TestHookPreToolExemptsOnlyTheInstalledHelmMCPServer(t *testing.T) {
 			}
 		})
 	}
+	t.Setenv("HOME", tmp)
+	writeOwnMCPServer(t, filepath.Join(tmp, ".claude.json"), tmp)
 	before := len(globReceipts(t, tmp))
-	if runHookPreToolForTest(t, tmp, map[string]any{"tool_name": "mcp__" + setupMCPServerName + "__decide", "tool_input": map[string]any{}}) {
+	if runHookPreToolForTest(t, tmp, map[string]any{"tool_name": "mcp__" + setupMCPServerName + "__decide", "tool_input": map[string]any{}, "cwd": tmp}) {
 		t.Fatal("the installed HELM MCP server was denied")
 	}
 	if after := len(globReceipts(t, tmp)); after != before {

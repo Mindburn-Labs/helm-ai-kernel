@@ -19,6 +19,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -29,8 +30,10 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/github"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/lift"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/provision"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/admission"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/custody"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/effectargs"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/authorityrows"
 	gatewayv1 "github.com/Mindburn-Labs/helm-ai-kernel/sdk/go/gen/helm/gateway/v1"
@@ -53,8 +56,15 @@ type adminWire struct {
 	// authority plans through the adapter.
 	effects gatewayv1.EffectGatewayServiceClient
 	iss     *issuer
+	api     *AdminServer
 	rows    *authorityrows.Store
 	adapter *provision.Adapter
+	// connections is the custody the admin API serves; it offers no provider
+	// until a test calls Offer.
+	connections *custody.Connections
+	// schemaOwner and runtime are the two roles of the gateway's database: the
+	// one that migrated the schema, and the one serve connects as.
+	schemaOwner, runtime *sql.DB
 }
 
 // newAdminWire migrates a fresh schema, serves the admin API over it through a
@@ -66,9 +76,13 @@ func newAdminWire(t *testing.T) *adminWire {
 }
 
 // newAdminWireWith is newAdminWire with HELM_GATEWAY_OWNER_ASSERTION_REQUIRED
-// on or off for both services, as serve sets it.
-func newAdminWireWith(t *testing.T, ownerAssertionRequired bool) *adminWire {
+// on or off for both services, as serve sets it. hands replace the GitHub
+// adapter, so that a test can see what the gateway sends.
+func newAdminWireWith(t *testing.T, ownerAssertionRequired bool, hands ...adapters.Adapter) *adminWire {
 	t.Helper()
+	if len(hands) == 0 {
+		hands = []adapters.Adapter{github.New()}
+	}
 	base := os.Getenv("HELM_TEST_POSTGRES_URL")
 	if base == "" {
 		t.Skip("set HELM_TEST_POSTGRES_URL to run the authority administration wire proofs")
@@ -91,10 +105,11 @@ func newAdminWireWith(t *testing.T, ownerAssertionRequired bool) *adminWire {
 	t.Cleanup(func() { _ = owner.Close() })
 	must(t, admission.Migrate(ctx, owner))
 	for _, stmt := range []string{
-		`CREATE ROLE ` + role + ` NOLOGIN NOSUPERUSER NOBYPASSRLS`,
+		`CREATE ROLE ` + role + ` LOGIN PASSWORD 'gateway-probe' NOSUPERUSER NOBYPASSRLS`,
 		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
 		`GRANT SELECT, INSERT, UPDATE ON ALL TABLES IN SCHEMA ` + schema + ` TO ` + role,
 		`REVOKE UPDATE ON authority_distinct_values, authority_token_replay FROM ` + role,
+		`REVOKE INSERT, UPDATE ON authority_confirmed_passkeys, gateway_policy_generation FROM ` + role,
 		// A decide token is used up in a transaction that also clears expired
 		// replay rows: the grant the chart's 002_grants.sql gives helm_gateway.
 		`GRANT DELETE ON authority_token_replay TO ` + role,
@@ -106,24 +121,30 @@ func newAdminWireWith(t *testing.T, ownerAssertionRequired bool) *adminWire {
 		_, _ = admin.Exec(`DROP SCHEMA ` + schema + ` CASCADE`)
 		_, _ = admin.Exec(`DROP ROLE ` + role)
 	})
-	query.Set("options", "-c role="+role)
-	parsed.RawQuery = query.Encode()
+	parsed.User = url.UserPassword(role, "gateway-probe")
 	db, err := sql.Open("postgres", parsed.String())
 	must(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 
 	adapter, err := provision.New(db)
 	must(t, err)
-	catalog, err := BuildCatalog([]adapters.Adapter{github.New(), adapter})
+	lifter, err := lift.New(adapter.Store())
+	must(t, err)
+	composed := append([]adapters.Adapter{adapter, lifter}, hands...)
+	catalog, err := BuildCatalog(composed)
 	must(t, err)
 	// Admission holds the GitHub declarations as serve does: a plan's stage is
 	// judged from them (github.repository.get is a read).
-	svc, err := admission.New(db, admission.Config{ReceiptSigner: testReceiptSigner, Adapters: []adapters.Adapter{adapter, github.New()},
+	svc, err := admission.New(db, admission.Config{ReceiptSigner: testReceiptSigner, Adapters: composed,
 		OwnerAssertionRequired: ownerAssertionRequired})
 	must(t, err)
+	must(t, svc.RequireOwnerPasskeys(ctx))
 	iss := newIssuer(t)
 	auth := &Authenticator{Validator: iss.validator(), Actor: testActor}
-	api := &AdminServer{Rows: adapter.Store(), Auth: auth, Catalog: catalog, OwnerAssertionRequired: ownerAssertionRequired}
+	connections := custody.NewConnections(db, db)
+	connections.ActThrough(svc.Act)
+	api := &AdminServer{Rows: adapter.Store(), Auth: auth, Catalog: catalog, OwnerAssertionRequired: ownerAssertionRequired,
+		Admission: svc, Connections: connections}
 	effects := &Server{Admission: svc, Auth: auth}
 	mux := http.NewServeMux()
 	mux.Handle(api.Handler())
@@ -133,10 +154,10 @@ func newAdminWireWith(t *testing.T, ownerAssertionRequired bool) *adminWire {
 	srv.EnableHTTP2 = true
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
-	return &adminWire{t: t, client: gatewayv1.NewAuthorityAdminServiceClient(srv.Client(), srv.URL, connect.WithGRPC()),
+	return &adminWire{t: t, api: api, client: gatewayv1.NewAuthorityAdminServiceClient(srv.Client(), srv.URL, connect.WithGRPC()),
 		httpClient: srv.Client(), baseURL: srv.URL,
 		effects: gatewayv1.NewEffectGatewayServiceClient(srv.Client(), srv.URL, connect.WithGRPC()),
-		iss:     iss, rows: adapter.Store(), adapter: adapter}
+		iss:     iss, rows: adapter.Store(), adapter: adapter, connections: connections, schemaOwner: owner, runtime: db}
 }
 
 func (w *adminWire) token(tenant, principal, scope string) string {
@@ -176,6 +197,55 @@ func (w *adminWire) stored(tenant, id string) (authorityrows.Principal, error) {
 		return err
 	})
 	return p, err
+}
+
+// A registration takes its principals in id order, as a proposal does, whatever
+// the order of the request. While it waits for the first one it holds none of
+// the others, so the proposal that has the first gets the rest.
+func TestPostgresEnsurePrincipalsLocksInAdmissionsOrder(t *testing.T) {
+	w := newAdminWire(t)
+	const first, last = "agt:first", "svc:last"
+	request := []*gatewayv1.PrincipalSpec{serviceSpec(last), principal(first, gatewayv1.PrincipalKind_PRINCIPAL_KIND_AGENT, "", "")}
+	_, err := w.ensure("tenant-a", request...)
+	must(t, err)
+
+	type answer struct {
+		resp *gatewayv1.EnsurePrincipalsResponse
+		err  error
+	}
+	done := make(chan answer, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	must(t, w.rows.InTenant(ctx, "tenant-a", func(tx *authorityrows.Tx) error {
+		const lock = `SELECT 1 FROM authority_principals WHERE tenant_id = $1 AND principal_id = $2 FOR SHARE`
+		if _, err := tx.SQL().ExecContext(ctx, lock, "tenant-a", first); err != nil {
+			return err
+		}
+		go func() {
+			resp, err := w.ensure("tenant-a", request...)
+			done <- answer{resp, err}
+		}()
+		for waits := false; !waits; {
+			if err := tx.SQL().QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks
+				WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waits); err != nil {
+				return err
+			}
+			select {
+			case got := <-done:
+				return fmt.Errorf("the registration did not wait for %s: %w", first, got.err)
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+		if _, err := tx.SQL().ExecContext(ctx, lock+` NOWAIT`, "tenant-a", last); err != nil {
+			return fmt.Errorf("the registration waits for %s and holds %s: %w", first, last, err)
+		}
+		return nil
+	}))
+	got := <-done
+	must(t, got.err)
+	if p := got.resp.GetPrincipals(); len(p) != 2 || p[0].GetPrincipalId() != last || p[1].GetPrincipalId() != first {
+		t.Fatalf("the answer is not in the request's order: %+v", p)
+	}
 }
 
 func TestPostgresEnsurePrincipalsOnTheWire(t *testing.T) {
@@ -411,13 +481,19 @@ func TestPostgresGetProvisioningOnTheWire(t *testing.T) {
 }
 
 func TestPostgresProvisionBudgetOnTheWire(t *testing.T) {
+	for _, window := range []string{"none", "month"} {
+		t.Run(window, func(t *testing.T) { provisionBudgetOnTheWire(t, window) })
+	}
+}
+
+func provisionBudgetOnTheWire(t *testing.T, window string) {
 	w := newAdminWire(t)
 	ctx := context.Background()
 	_, err := w.ensure("tenant-a", serviceSpec(adminProvision), humanSpec(adminOwner, adminOwner))
 	must(t, err)
 	var plan map[string]any
 	must(t, json.Unmarshal(adminPlan(t, "", "budget-v1", time.Now()), &plan))
-	plan["limits"] = []any{map[string]any{"node": adminOrg, "unit": "usd_micros", "measure": "sum", "window": "none", "span": 1, "value": 5000000}}
+	plan["limits"] = []any{map[string]any{"node": adminOrg, "unit": "usd_micros", "measure": "sum", "window": window, "span": 1, "value": 5000000}}
 	raw, err := json.Marshal(plan)
 	must(t, err)
 	w.apply("tenant-a", raw)
@@ -430,7 +506,7 @@ func TestPostgresProvisionBudgetOnTheWire(t *testing.T) {
 		t.Fatalf("wire readback cannot construct a budget binding: %+v", node)
 	}
 	l := node.GetLimits()[0]
-	if l.GetUnit() != "usd_micros" || l.GetMeasure() != "sum" || l.GetWindow() != "none" || l.GetSpan() != 1 || l.GetValue() != 5000000 || l.GetVersion() < 1 {
+	if l.GetUnit() != "usd_micros" || l.GetMeasure() != "sum" || l.GetWindow() != window || l.GetSpan() != 1 || l.GetValue() != 5000000 || l.GetVersion() < 1 {
 		t.Fatalf("wire limit metadata: %+v", l)
 	}
 	binding := &gatewayv1.ProvisionBudgetBinding{
@@ -444,6 +520,16 @@ func TestPostgresProvisionBudgetOnTheWire(t *testing.T) {
 	if !x.GetCoverageComplete() || x.GetAmounts() == nil || x.GetAmounts().GetCap() != 5000000 ||
 		x.GetActivity() != gatewayv1.ProvisionBudgetActivity_PROVISION_BUDGET_ACTIVITY_NO_RUNS_YET || len(x.GetEvidenceDigest()) != sha256.Size {
 		t.Fatalf("wire budget: %+v", x)
+	}
+	if window == "none" {
+		if x.WindowStart != nil || x.WindowEnd != nil {
+			t.Fatalf("a lifetime limit has a window: %+v", x)
+		}
+	} else {
+		start, end, now := x.GetWindowStart().AsTime(), x.GetWindowEnd().AsTime(), x.GetAsOf().AsTime()
+		if start.Day() != 1 || !end.Equal(start.AddDate(0, 1, 0)) || now.Before(start) || !now.Before(end) {
+			t.Fatalf("the month is %v to %v at %v", start, end, now)
+		}
 	}
 	for _, principal := range []string{adminOwner, "svc:not-registered"} {
 		_, err = w.client.GetProvisionBudget(ctx, withToken(req, w.token("tenant-a", principal, ScopeRead)))
@@ -471,14 +557,14 @@ func TestPostgresListEffectTypesOnTheWire(t *testing.T) {
 	}
 	want := []string{"github.branch.create_from_changes", "github.git.push", "github.pull_request.create",
 		"github.pull_request.create_draft", "github.pull_request.merge", "github.repository.get",
-		effectargs.AuthorityNarrow, effectargs.AuthorityProvision}
+		effectargs.AuthorityLift, effectargs.AuthorityNarrow, effectargs.AuthorityProvision}
 	if fmt.Sprint(names) != fmt.Sprint(want) {
 		t.Fatalf("catalog = %v, want %v", names, want)
 	}
 	for _, name := range want {
 		schema, _ := effectargs.ArgumentSchema(name)
 		e := byName[name]
-		grantable := name != effectargs.AuthorityNarrow && name != effectargs.AuthorityProvision
+		grantable := !strings.HasPrefix(name, "helm.authority.")
 		if string(e.GetArgumentSchema()) != string(schema) || e.GetGrantable() != grantable || e.GetTargetForm() == "" ||
 			e.GetRiskClass() == gatewayv1.RiskClass_RISK_CLASS_UNSPECIFIED || e.GetMediation() != "enforced" {
 			t.Errorf("%s entry = %+v", name, e)
@@ -490,5 +576,67 @@ func TestPostgresListEffectTypesOnTheWire(t *testing.T) {
 	// The same for every tenant.
 	if other := list("tenant-b"); len(other) != len(got) {
 		t.Fatalf("tenant b lists %d entries, tenant a %d", len(other), len(got))
+	}
+}
+
+// A tenant has the operator's limits from its first registration, and takes a
+// changed setting at its next one.
+func TestPostgresRegistrationSetsTheTenantsLimits(t *testing.T) {
+	w := newAdminWire(t)
+	limits := func() string {
+		var got []string
+		must(t, w.rows.InTenant(t.Context(), "tenant-a", func(tx *authorityrows.Tx) error {
+			rows, err := tx.SQL().QueryContext(t.Context(), `SELECT unit, measure, window_kind, limit_value FROM authority_limits
+				WHERE tenant_id = 'tenant-a' AND mandate_id IS NULL ORDER BY window_kind`)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = rows.Close() }()
+			for rows.Next() {
+				var unit, measure, window string
+				var value int64
+				if err := rows.Scan(&unit, &measure, &window, &value); err != nil {
+					return err
+				}
+				got = append(got, fmt.Sprint(unit, " ", measure, " ", window, " ", value))
+			}
+			return rows.Err()
+		}))
+		return strings.Join(got, ", ")
+	}
+	spec := func(window string, value int64) authorityrows.LimitSpec {
+		return authorityrows.LimitSpec{Unit: "usd_micros", Measure: "sum", Window: window, Span: 1, Value: value}
+	}
+	w.api.TenantLimits = []authorityrows.LimitSpec{spec("none", 150), spec("month", 60)}
+	_, err := w.ensure("tenant-a", serviceSpec(adminProvision))
+	must(t, err)
+	if got := limits(); got != "usd_micros sum month 60, usd_micros sum none 150" {
+		t.Fatalf("a new tenant's limits = %s", got)
+	}
+	w.api.TenantLimits = []authorityrows.LimitSpec{spec("none", 300)}
+	_, err = w.ensure("tenant-a", serviceSpec(adminProvision))
+	must(t, err)
+	if got := limits(); got != "usd_micros sum month 60, usd_micros sum none 300" {
+		t.Fatalf("the limits after the setting changed = %s", got)
+	}
+}
+
+// The operator's setting takes back nothing that the owner said yes to: a plan
+// approved before the limit appears, or before it moves, is applied.
+func TestPostgresTheTenantsLimitUndoesNoApprovedPlan(t *testing.T) {
+	a := newAttack(t)
+	for i, dollars := range []int64{150, 90, 300} {
+		version := fmt.Sprint("v", i+2)
+		plan := a.proposePlan(version, a.seatPlan(effectargs.AuthorityProvision, a.appliedDigest(), version))
+		_, err := a.approveAsOwner(plan, a.owner, nil, false, a.nextJTI())
+		must(t, err)
+		a.api.TenantLimits = []authorityrows.LimitSpec{{Unit: "usd_micros", Measure: "sum", Window: "none", Value: dollars * 1_000_000, Span: 1}}
+		_, err = a.ensure("tenant-a", serviceSpec(adminProvision))
+		must(t, err)
+		got, err := a.dispatch("tenant-a", plan.GetAttemptId())
+		must(t, err)
+		if got.GetOutcome() != gatewayv1.EffectOutcome_EFFECT_OUTCOME_SUCCEEDED {
+			t.Fatalf("the plan approved before the limit became $%d: %s %q", dollars, got.GetState(), got.GetReasonCode())
+		}
 	}
 }

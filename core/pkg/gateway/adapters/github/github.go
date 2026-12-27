@@ -226,10 +226,11 @@ func declaration(effectType string) (adapters.Declaration, bool) {
 	return adapters.Declaration{}, false
 }
 
-// Prepare implements adapters.Adapter. It reads the default branch and, for
-// a branch, refuses a head that is the default branch or already exists and a
-// base_sha the repository does not have; for a pull request, a head that is
-// not at head_sha.
+// Prepare implements adapters.Adapter. It refuses what Dispatch could not do:
+// for a branch, a head that is the default branch or holds other content, and a
+// base_sha the repository does not have; for a push, a head that moved from
+// base_sha to anything but this push; for a pull request, a head that is not
+// at head_sha.
 func (a *Adapter) Prepare(ctx context.Context, creds adapters.TokenSource, effect adapters.Effect) (*adapters.Preparation, error) {
 	decl, ok := declaration(effect.EffectType)
 	if !ok {
@@ -420,6 +421,18 @@ func (a *Adapter) Observe(ctx context.Context, creds adapters.TokenSource, effec
 	default:
 		return unknown(schemaViolation("effect type %q is not a GitHub adapter effect", effect.EffectType))
 	}
+}
+
+// heldByThis is nil when a read-back finds this very effect at the provider,
+// and a refusal otherwise: the read's own when it established nothing.
+func heldByThis(r adapters.ObserveResult, format string, args ...any) error {
+	switch r.Outcome {
+	case adapters.OutcomeSucceeded:
+		return nil
+	case adapters.OutcomeUnknown:
+		return adapters.Refuse(r.Reason, "%s", r.Detail)
+	}
+	return adapters.Refuse(contracts.ReasonPreconditionFailed, format, args...)
 }
 
 // refusal turns any error into a *adapters.Refusal.

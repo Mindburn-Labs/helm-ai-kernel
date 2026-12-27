@@ -26,6 +26,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"time"
 
@@ -39,7 +40,11 @@ type Adapter interface {
 	// performs.
 	Declarations() []Declaration
 	// Prepare validates the effect and reads the provider state it depends
-	// on. It changes nothing. A refusal is a *Refusal.
+	// on. It changes nothing. A refusal is a *Refusal. Admission calls it
+	// before an attempt exists, for an effect the mandate admits or escalates,
+	// so effect.Invocation names the tenant, the workspace and the requester
+	// only. A refused effect is stored nowhere; a key that already names an
+	// attempt is not prepared again.
 	Prepare(ctx context.Context, creds TokenSource, effect Effect) (*Preparation, error)
 	// Dispatch performs the effect once. permitArgumentDigest is the permit's
 	// argument_digest; the adapter refuses unless it is SHA-256 of
@@ -47,15 +52,61 @@ type Adapter interface {
 	// tell; it answers DispatchIndefinite and leaves the outcome to Observe.
 	Dispatch(ctx context.Context, creds TokenSource, effect Effect, permitArgumentDigest []byte) DispatchResult
 	// Observe reads the provider state back and compares it with the effect.
-	// It changes nothing and may be called any number of times.
+	// It changes nothing at the provider and may be called any number of times.
 	Observe(ctx context.Context, creds TokenSource, effect Effect) ObserveResult
+}
+
+// Assessor is an Adapter whose effects spend something a limit counts, or must
+// not happen twice. Assess reads the effect's type, target and arguments and
+// nothing else, so it judges the signed bytes and every replay gets the same
+// answer. A refusal is a *Refusal.
+type Assessor interface {
+	Assess(effect Effect) (Assessment, error)
+}
+
+// Assessment is what Assess reads from an effect.
+type Assessment struct {
+	// Quote is what the effect spends. Each amount replaces whatever the caller
+	// quoted for its unit. A money effect quotes one unit: a mandate's approval
+	// threshold adds the units of a quote together.
+	Quote []Amount
+	// Distinct is what the effect reaches, for limits on how many different
+	// ones there may be, such as recipients. Each replaces the value the caller
+	// stated for its unit.
+	Distinct []Distinct
+	// OnceKey names the act in the world, for example a payment and the amount
+	// refunded from it so far. Of one tenant and effect type, no two attempts
+	// that are open, unknown or succeeded carry the same key, whatever their
+	// work items. Empty where a repeat is harmless. A release that changes how a
+	// key is written frees every key held under the old form.
+	OnceKey string
+}
+
+// Distinct is one value a distinct-value limit counts.
+type Distinct struct {
+	Unit, Value string
 }
 
 // TokenSource yields the credential for one provider call, for example a
 // GitHub App installation token minted by the gateway's connection custody.
 // The adapter asks for it on every operation and never stores it.
+//
+// In a dispatch it is also how a stop reaches an act that is under way: the
+// gateway reads the stops again each time and gives nothing for an act that one
+// covers. So a Dispatch that reads before it writes asks again right before each
+// write, and does not write without an answer.
 type TokenSource interface {
 	Token(ctx context.Context) (string, error)
+}
+
+// NoCredential is the refusal for a TokenSource that gave nothing: its own
+// reason if it is a *Refusal, else a rejected credential, described by detail and
+// never by err, which may hold what no caller should read.
+func NoCredential(err error, detail string) *Refusal {
+	if why, ok := errors.AsType[*Refusal](err); ok {
+		return why
+	}
+	return Refuse(contracts.ReasonProviderCredentialRejected, "%s", detail)
 }
 
 // Effect is the admitted effect: EffectDescriptor's three fields. Arguments
@@ -65,8 +116,10 @@ type Effect struct {
 	Target     string
 	Arguments  []byte
 	// Invocation is gateway-owned execution context, never effect arguments.
-	// Dispatch receives it only after the single-use claim commits. Observe
-	// reconstructs it from the same persisted permit; it grants no new dispatch.
+	// Prepare receives the authenticated scope alone: no attempt, permit or
+	// claim exists yet. Dispatch receives it whole, only after the single-use
+	// claim commits. Observe reconstructs it from the same persisted permit; it
+	// grants no new dispatch.
 	Invocation *Invocation `json:"-"`
 }
 
@@ -179,12 +232,27 @@ type Declaration struct {
 	// internal write and no other (helm-tracker#334). The composition that
 	// declares the effect type sets it; nothing in a request does.
 	Internal bool
+	// PerEpisode marks an Internal write that is one try's own statement about
+	// itself, for example its report. The same words from another try of the
+	// work are another statement, not a repeat of the first. The composition
+	// that applies the write must bound it itself; the gateway refuses the mark
+	// on any write that is not Internal.
+	PerEpisode bool
 }
 
 // Writes reports whether the effect is a write: anything whose Reversible is
 // not "not applicable". An operation that writes nothing has nothing to
 // reverse, so a read declares ReversibleNotApplicable.
 func (d Declaration) Writes() bool { return d.Reversible != ReversibleNotApplicable }
+
+// OwnToEpisode reports whether the same call from another try (episode) of a
+// work item is a call of its own: a read, which writes nothing and may be
+// repeated freely, or a write declared PerEpisode. Everything else, an
+// undeclared effect type included, is done once for the work, whoever asks. A
+// model call writes nothing either, but its repeat is conditional: it costs.
+func (d Declaration) OwnToEpisode() bool {
+	return d.EffectType != "" && (d.PerEpisode || !d.Writes() && d.Idempotent == IdempotentYes)
+}
 
 // Catalog is the declarations of every effect type a gateway performs, by
 // effect type: what admission holds once every adapter is composed.

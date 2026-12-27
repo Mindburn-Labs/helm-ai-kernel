@@ -10,11 +10,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,10 +27,17 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
 )
 
-const installations = `{"installations":[
-	{"tenant_id":"tenant-a","owner":"Mindburn-Labs","installation_id":41,"repositories":["Mindburn-Labs/example","mindburn-labs/other"]},
-	{"tenant_id":"tenant-b","owner":"Mindburn-Labs","installation_id":42,"repositories":["Mindburn-Labs/b-only"]}
-]}`
+// installed answers as workspace "ws" of each tenant's connections would.
+func installed(_ context.Context, tenant, workspace, owner string) (int64, error) {
+	ids := map[string]int64{"tenant-a": 41, "tenant-b": 42}
+	if id, ok := ids[tenant]; ok && workspace == "ws" && strings.EqualFold(owner, "Mindburn-Labs") {
+		return id, nil
+	}
+	return 0, errors.New("no GitHub connection")
+}
+
+// included is what each installation may access, as chosen on GitHub.
+var included = map[int64][]string{41: {"example", "other"}, 42: {"b-only"}}
 
 // fakeGitHubApps answers POST /app/installations/{id}/access_tokens for a
 // JWT signed by key, the way GitHub does.
@@ -74,6 +83,10 @@ func newFakeGitHubApps(t *testing.T) *fakeGitHubApps {
 			http.Error(w, `{"message":"one repository"}`, http.StatusUnprocessableEntity)
 			return
 		}
+		if !slices.Contains(included[installation], strings.ToLower(body.Repositories[0])) {
+			http.Error(w, `{"message":"There is at least one repository that does not exist or is not accessible to the parent installation."}`, http.StatusUnprocessableEntity)
+			return
+		}
 		f.mu.Lock()
 		hold := f.hold
 		stall := hold != nil && body.Repositories[0] == f.holdRepo
@@ -112,12 +125,16 @@ func (f *fakeGitHubApps) mintedList() []string {
 }
 
 func effect(target string) adapters.Effect {
-	return adapters.Effect{EffectType: "github.branch.create_from_changes", Target: target}
+	return typed("github.branch.create_from_changes", target)
+}
+
+func typed(effectType, target string) adapters.Effect {
+	return adapters.Effect{EffectType: effectType, Target: target, Invocation: &adapters.Invocation{WorkspaceID: "ws"}}
 }
 
 func TestGitHubAppMintsRepositoryScopedTokensAndCachesThem(t *testing.T) {
 	f := newFakeGitHubApps(t)
-	app, err := NewGitHubApp("1234", f.keyPEM(false), []byte(installations), f.server.URL)
+	app, err := NewGitHubApp("1234", f.keyPEM(false), installed, f.server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,28 +163,37 @@ func TestGitHubAppMintsRepositoryScopedTokensAndCachesThem(t *testing.T) {
 	}
 }
 
-func TestGitHubAppRefusesRepositoriesOutsideTheTenantsAllowlist(t *testing.T) {
+func TestGitHubAppGivesNoTokenBeyondTheWorkspacesInstallation(t *testing.T) {
 	f := newFakeGitHubApps(t)
-	app, err := NewGitHubApp("1234", f.keyPEM(true), []byte(installations), f.server.URL)
+	app, err := NewGitHubApp("1234", f.keyPEM(true), installed, f.server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
 	for name, c := range map[string]struct{ tenant, target string }{
-		"another tenant's repository": {"tenant-a", "github.com/Mindburn-Labs/b-only"},
-		"a repository nobody allows":  {"tenant-a", "github.com/Mindburn-Labs/secret"},
-		"another owner":               {"tenant-a", "github.com/evil/example"},
-		"an unknown tenant":           {"tenant-c", "github.com/Mindburn-Labs/example"},
-		"tenant b on a's repository":  {"tenant-b", "github.com/Mindburn-Labs/example"},
-		"not a GitHub target":         {"tenant-a", "gitlab.com/Mindburn-Labs/example"},
-		"no repository":               {"tenant-a", "github.com/Mindburn-Labs"},
+		"another tenant's repository":            {"tenant-a", "github.com/Mindburn-Labs/b-only"},
+		"a repository the installation omits":    {"tenant-a", "github.com/Mindburn-Labs/secret"},
+		"an owner nobody connected":              {"tenant-a", "github.com/evil/example"},
+		"an unknown tenant":                      {"tenant-c", "github.com/Mindburn-Labs/example"},
+		"tenant b on a repository of tenant a's": {"tenant-b", "github.com/Mindburn-Labs/example"},
+		"not a GitHub target":                    {"tenant-a", "gitlab.com/Mindburn-Labs/example"},
+		"no repository":                          {"tenant-a", "github.com/Mindburn-Labs"},
 	} {
 		if token, err := app.Token(ctx, c.tenant, effect(c.target)); err == nil || token != "" {
 			t.Errorf("%s: minted %q", name, token)
 		}
 	}
+	outside := effect("github.com/Mindburn-Labs/example")
+	outside.Invocation = &adapters.Invocation{WorkspaceID: "another"}
+	bare := outside
+	bare.Invocation = nil
+	for name, e := range map[string]adapters.Effect{"another workspace": outside, "no workspace": bare} {
+		if token, err := app.Token(ctx, "tenant-a", e); err == nil || token != "" {
+			t.Errorf("%s: minted %q", name, token)
+		}
+	}
 	if got := f.mintedList(); len(got) != 0 {
-		t.Fatalf("refused calls reached GitHub: %v", got)
+		t.Fatalf("refused calls minted: %v", got)
 	}
 	// Known good after the refusals.
 	if _, err := app.Token(ctx, "tenant-b", effect("github.com/Mindburn-Labs/b-only")); err != nil {
@@ -179,7 +205,7 @@ func TestGitHubAppRefusesRepositoriesOutsideTheTenantsAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	wrong, err := NewGitHubApp("1234", pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(other)}),
-		[]byte(installations), f.server.URL)
+		installed, f.server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,41 +225,42 @@ func TestGitHubAppConfiguration(t *testing.T) {
 		return p
 	}
 	env := map[string]string{
-		EnvGitHubAppIDFile:         write("app-id", "1234\n"),
-		EnvGitHubPrivateKeyFile:    write("private-key.pem", string(f.keyPEM(false))),
-		EnvGitHubInstallationsFile: write("installations.json", installations),
-		EnvGitHubAPIURL:            f.server.URL,
+		EnvGitHubAppIDFile:      write("app-id", "1234\n"),
+		EnvGitHubPrivateKeyFile: write("private-key.pem", string(f.keyPEM(false))),
+		EnvGitHubAPIURL:         f.server.URL,
 	}
 	getenv := func(k string) string { return env[k] }
-	app, err := GitHubAppFromEnv(getenv)
+	app, err := GitHubAppFromEnv(getenv, installed)
 	if err != nil || app == nil {
 		t.Fatalf("GitHubAppFromEnv = %v, %v", app, err)
 	}
 	if _, err := app.Token(context.Background(), "tenant-a", effect("github.com/Mindburn-Labs/example")); err != nil {
 		t.Fatal(err)
 	}
-	if app, err := GitHubAppFromEnv(func(string) string { return "" }); app != nil || err != nil {
+	if app, err := GitHubAppFromEnv(func(string) string { return "" }, installed); app != nil || err != nil {
 		t.Fatalf("no configuration = %v, %v, want none", app, err)
 	}
 	partial := map[string]string{EnvGitHubAppIDFile: env[EnvGitHubAppIDFile]}
-	if _, err := GitHubAppFromEnv(func(k string) string { return partial[k] }); err == nil {
+	if _, err := GitHubAppFromEnv(func(k string) string { return partial[k] }, installed); err == nil {
 		t.Fatal("a partial configuration was accepted")
+	}
+	// An operator upgrading with the old file learns what replaced it.
+	env[envInstallationsFile] = write("installations.json", `{"installations":[]}`)
+	if _, err := GitHubAppFromEnv(getenv, installed); err == nil || !strings.Contains(err.Error(), "connections screen") {
+		t.Fatalf("the old installations file: %v", err)
 	}
 
 	key := f.keyPEM(false)
 	for name, c := range map[string]struct {
-		appID, installations string
-		key                  []byte
+		appID         string
+		key           []byte
+		installations Installations
 	}{
-		"a non-numeric App ID":   {"app", installations, key},
-		"not a key":              {"1234", installations, []byte("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n")},
-		"an unknown field":       {"1234", `{"installations":[],"extra":1}`, key},
-		"a missing tenant":       {"1234", `{"installations":[{"owner":"o","installation_id":1}]}`, key},
-		"another owner's repo":   {"1234", `{"installations":[{"tenant_id":"t","owner":"o","installation_id":1,"repositories":["x/r"]}]}`, key},
-		"a nested repo path":     {"1234", `{"installations":[{"tenant_id":"t","owner":"o","installation_id":1,"repositories":["o/r/s"]}]}`, key},
-		"a repeated tenant pair": {"1234", `{"installations":[{"tenant_id":"t","owner":"o","installation_id":1},{"tenant_id":"t","owner":"O","installation_id":2}]}`, key},
+		"a non-numeric App ID": {"app", key, installed},
+		"not a key":            {"1234", []byte("-----BEGIN RSA PRIVATE KEY-----\nAAAA\n-----END RSA PRIVATE KEY-----\n"), installed},
+		"no installations":     {"1234", key, nil},
 	} {
-		if _, err := NewGitHubApp(c.appID, c.key, []byte(c.installations), f.server.URL); err == nil {
+		if _, err := NewGitHubApp(c.appID, c.key, c.installations, f.server.URL); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
@@ -254,7 +281,7 @@ func TestGitHubAppConfiguration(t *testing.T) {
 
 func TestGitHubAppAsksForTheLeastPermissionsPerEffectType(t *testing.T) {
 	f := newFakeGitHubApps(t)
-	app, err := NewGitHubApp("1234", f.keyPEM(false), []byte(installations), f.server.URL)
+	app, err := NewGitHubApp("1234", f.keyPEM(false), installed, f.server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,7 +292,7 @@ func TestGitHubAppAsksForTheLeastPermissionsPerEffectType(t *testing.T) {
 		"github.pull_request.create_draft":  {"pull_requests": "write", "contents": "read", "metadata": "read"},
 	}
 	for _, effectType := range []string{"github.repository.get", "github.branch.create_from_changes", "github.pull_request.create_draft"} {
-		if _, err := app.Token(ctx, "tenant-a", adapters.Effect{EffectType: effectType, Target: "github.com/Mindburn-Labs/example"}); err != nil {
+		if _, err := app.Token(ctx, "tenant-a", typed(effectType, "github.com/Mindburn-Labs/example")); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -280,7 +307,7 @@ func TestGitHubAppAsksForTheLeastPermissionsPerEffectType(t *testing.T) {
 			t.Errorf("%s asked for %v, want %v", effectType, got[i], want[effectType])
 		}
 	}
-	if _, err := app.Token(ctx, "tenant-a", adapters.Effect{EffectType: "github.repository.delete", Target: "github.com/Mindburn-Labs/example"}); err == nil {
+	if _, err := app.Token(ctx, "tenant-a", typed("github.repository.delete", "github.com/Mindburn-Labs/example")); err == nil {
 		t.Fatal("a token was minted for an effect type with no permissions defined")
 	}
 }
@@ -288,7 +315,7 @@ func TestGitHubAppAsksForTheLeastPermissionsPerEffectType(t *testing.T) {
 func TestGitHubAppSlowMintBlocksOnlyItsOwnKey(t *testing.T) {
 	f := newFakeGitHubApps(t)
 	f.hold, f.holdRepo = make(chan struct{}), "example"
-	app, err := NewGitHubApp("1234", f.keyPEM(false), []byte(installations), f.server.URL)
+	app, err := NewGitHubApp("1234", f.keyPEM(false), installed, f.server.URL)
 	if err != nil {
 		t.Fatal(err)
 	}

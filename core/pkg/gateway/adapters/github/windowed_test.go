@@ -74,7 +74,7 @@ func TestWindowedPublisherChecksBothReadsAndClosesItsPool(t *testing.T) {
 			transport := WindowedTransport(server.Client().Transport.(*http.Transport))
 			var diagnostics bytes.Buffer
 			adapter := New(WithBaseURL(server.URL), WithWindowedPublisher(transport, slog.New(slog.NewJSONHandler(&diagnostics, nil))))
-			client := &client{a: adapter, repo: repository{Owner: "o", Name: "r"}, token: "secret-test-token"}
+			client := &client{a: adapter, repo: repository{Owner: "o", Name: "r"}, creds: staticToken("secret-test-token"), token: "secret-test-token"}
 			args := pullRequestArgs{Head: "topic", Base: "main", HeadSHA: sha, Draft: true, Title: "Review", Body: "private-body"}
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()

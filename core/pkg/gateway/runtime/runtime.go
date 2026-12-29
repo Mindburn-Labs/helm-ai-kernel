@@ -39,6 +39,16 @@
 // settings are operator-provided; the chart does not mount them yet. Every
 // mainnet operation, and script.testnet, is refused at admission.
 //
+// HELM_GATEWAY_EVM_CHAIN_ID, _RPC_URLS, _TOKENS, _MAX_FEE_GWEI and _KEY_FILE, all
+// or none, let agents pay from an owner's on-chain wallet contract
+// (adapters/evmwallet) on a test network: the chain's number (97 is BNB Smart
+// Chain Testnet), node URLs separated by commas, which all have to agree on an
+// outcome, the dollar tokens that are counted, the highest fee one transaction may
+// name, and an owner-only file with 32 bytes in hexadecimal from which each
+// tenant's account is derived. That account needs a little of the chain's coin for
+// fees and can hold nothing else of value: the money stays in the owner's contract.
+// GET /v1/agent-wallet on the main listener tells an owner the account to name.
+//
 // Dispatch and Observe act on GitHub through the GitHub App whose files the
 // chart mounts into the gateway Pod only (R8): HELM_GATEWAY_GITHUB_APP_ID_FILE
 // and HELM_GATEWAY_GITHUB_APP_PRIVATE_KEY_FILE, both or neither, and optionally
@@ -367,6 +377,11 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 	if err := pagesFromEnv(getenv, db, &admissionConfig); err != nil {
 		return err
 	}
+	// The on-chain agent wallet, when an operator configures a test network.
+	agentWallet, err := evmWalletFromEnv(getenv, db, &admissionConfig)
+	if err != nil {
+		return err
+	}
 	// The sandbox effects, when an operator configures a provider (P17).
 	if err := sandboxFromEnv(getenv, &admissionConfig); err != nil {
 		return err
@@ -433,6 +448,9 @@ func serve(ctx context.Context, args []string, getenv func(string) string, stder
 		mux.Handle("POST /internal/github/activity", activity.webhook)
 	}
 	mux.Handle(admin.TeamCounterHandler())
+	if agentWallet != nil {
+		mux.Handle(admin.AgentWalletHandler(*agentWallet))
+	}
 	// The public half of the receipt key, where the Kernel publishes its own.
 	keyringPattern, keyring, err := receiptKeyringHandler(admissionConfig.ReceiptSigner)
 	if err != nil {

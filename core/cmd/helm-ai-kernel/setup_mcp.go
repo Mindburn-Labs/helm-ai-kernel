@@ -41,7 +41,7 @@ func installSetupMCP(opts setupOptions, bin string) error {
 			return nil
 		}
 		if setupMCPIsForeign(opts, path) {
-			fmt.Fprintf(os.Stderr, "setup: left the MCP server %s in %s alone: it is not the one that setup writes for the data folder %s. If it starts HELM from an old path, change its command to %s\n", setupMCPServerName, path, opts.DataDir, bin)
+			fmt.Fprintf(os.Stderr, "setup: left the MCP server %s in %s alone: it is not the one that setup writes for the data folder %s. If it starts the Kernel from an old path, change its command to %s\n", setupMCPServerName, path, opts.DataDir, bin)
 			return nil
 		}
 		if _, named := setupMCPEntry(opts, path); named {

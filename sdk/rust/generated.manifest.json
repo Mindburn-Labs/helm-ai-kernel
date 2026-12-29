@@ -2,13 +2,13 @@
   "files": [
     {
       "path": "src/types_gen.rs",
-      "sha256": "9bfa232d1c855f4f0eed015ea1f8d430d4ef8474caf4045ff51cae3c47f81224"
+      "sha256": "de4fca957eaf9dc352b65c6a2a6e32ba7e62d3e99afe48213bbc6ab46a4934cc"
     }
   ],
   "generator": "openapitools/openapi-generator-cli:v7.4.0@sha256:579832bed49ea6c275ce2fb5f2d515f5b03d2b6243f3c80fa8430e4f5a770e9a",
   "sdk": "rust",
   "source": {
-    "sha256": "cb6c3cad20a058be3ae123808ca273a9281c6118f097fae9e370e96364c98669",
+    "sha256": "6ae37e1fad27c8278c851e87e69c7776d34d3386ba149b0d1b760509a544082d",
     "spec": "api/openapi/helm.openapi.yaml"
   }
 }

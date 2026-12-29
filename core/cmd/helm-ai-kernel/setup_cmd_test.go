@@ -188,7 +188,7 @@ func TestConfirmSetupInstallRequiresExactApproval(t *testing.T) {
 				&chrome,
 				ui.Capabilities{Interactive: true, Width: 100},
 				summary,
-				[]string{"configure the HELM MCP server", "configure the HELM PreToolUse hook"},
+				[]string{"configure the Kernel MCP server", "configure the Kernel PreToolUse hook"},
 				func() error {
 					applied = true
 					return nil
@@ -203,7 +203,7 @@ func TestConfirmSetupInstallRequiresExactApproval(t *testing.T) {
 			if applied != test.wantApply {
 				t.Fatalf("apply = %v, want %v", applied, test.wantApply)
 			}
-			for _, want := range []string{"HELM setup preview", "MCP config", "Hook config", "Data dir", "Recovery", "Type APPROVE"} {
+			for _, want := range []string{"Kernel setup preview", "MCP config", "Hook config", "Data dir", "Recovery", "Type APPROVE"} {
 				if !strings.Contains(chrome.String(), want) {
 					t.Fatalf("confirmation preview missing %q:\n%s", want, chrome.String())
 				}

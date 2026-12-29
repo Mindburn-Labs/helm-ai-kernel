@@ -523,13 +523,17 @@ func TestSetupCodexNamesTheApprovalOfTheHook(t *testing.T) {
 				if code := Run(args, &stdout, &stderr); code != 0 && operation != "status" {
 					t.Fatalf("exit %d:\n%s%s", code, stdout.String(), stderr.String())
 				}
-				want := []string{"HELM cannot see whether you have approved"}
+				want := []string{"The Kernel cannot see whether you have approved"}
 				if format == "text" {
-					want = append(want, "open /hooks and approve the HELM hook")
+					want = append(want, "open /hooks and approve the Kernel hook")
+				}
+				said := stdout.String()
+				if operation == "install" && format == "text" { // on the card, in lines
+					said = strings.Join(strings.Fields(strings.ReplaceAll(stderr.String(), "|", " ")), " ")
 				}
 				for _, text := range want {
-					if !strings.Contains(stdout.String(), text) {
-						t.Errorf("no %q in:\n%s", text, stdout.String())
+					if !strings.Contains(said, text) {
+						t.Errorf("no %q in:\n%s", text, said)
 					}
 				}
 				out := stdout.String() + stderr.String()

@@ -167,6 +167,7 @@ func (c *collector) report(reason string) {
 
 // placed puts the line of the script being read before a reason.
 func (c *collector) placed(reason string) string {
+	reason = c.withoutValues(reason)
 	if c.script == nil || c.script.line == 0 {
 		return reason
 	}

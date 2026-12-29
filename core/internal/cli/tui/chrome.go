@@ -79,9 +79,9 @@ func verbRank(name string) int {
 
 func pendingQueueLabel(n int) string {
 	if n == 1 {
-		return "1 pending ceremony"
+		return "1 pending approval"
 	}
-	return fmt.Sprintf("%d pending ceremonies", n)
+	return fmt.Sprintf("%d pending approvals", n)
 }
 
 func (m *model) addHit(kind hitKind, index, x, y, w, h int) {

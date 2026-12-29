@@ -125,8 +125,10 @@ Use `docs/architecture/policy-languages.md` for the longer comparison and comman
 ## Deployment Surface
 
 The repository keeps Docker, Docker Compose, and a Kubernetes Helm chart for
-the headless kernel. It does not ship hosted operations, a browser Console,
-static report viewer, or tenant-admin services in HELM AI Kernel.
+the headless kernel. None of them serves a page: the Kernel console
+(`helm-ai-kernel console`) listens on loopback only, for the person at the
+computer. HELM AI Kernel does not ship hosted operations, a Console for
+organizations, a static report viewer, or tenant-admin services.
 
 | Deployment | Status | Source |
 | --- | --- | --- |

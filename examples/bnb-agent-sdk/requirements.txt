@@ -1,0 +1,2 @@
+bnbagent==0.5.1
+pytest==9.2.0

@@ -13,4 +13,4 @@ mcp:
 
 codex:
   upstream: https://api.openai.com/v1
-  model: codex-mini-latest
+  model: gpt-6.2-sol

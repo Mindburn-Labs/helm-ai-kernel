@@ -9,6 +9,7 @@ import (
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
+	authorityrows "github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/kernel/authority/mandates"
 )
 
 // onceByText is a money hand whose act is named by the note's text.
@@ -247,6 +248,43 @@ func TestPostgresAModelCallThatWasNotSentFreesItsHold(t *testing.T) {
 	must(t, err)
 	if used, reserved := f.counter(limit.ID.String()); used != 0 || reserved != 0 {
 		t.Fatalf("used %d, reserved %d after the timer", used, reserved)
+	}
+}
+
+// TestPostgresAPermitEndsWithItsMandate: nobody can use a permit once a mandate
+// above it is over, also when the act has left the gateway by then. The earliest
+// end in the chain counts, and the timer with it.
+func TestPostgresAPermitEndsWithItsMandate(t *testing.T) {
+	f := newFixture(t)
+	var due timers
+	svc, err := New(f.runtime, Config{ReceiptSigner: testReceiptSigner, Jobs: &due})
+	must(t, err)
+	must(t, f.rows.CreatePrincipal(t.Context(), tenantA, "agent-b", authorityrows.PrincipalAgent))
+	child, err := f.rows.Delegate(t.Context(), tenantA, f.mandate.ID, "human-a", "agent-b", authorityrows.Terms{
+		EffectTypes: []string{noteType}, ValidFrom: f.now.Add(-30 * time.Minute), ValidUntil: f.now.Add(4 * time.Minute),
+		Targets: []string{"ops"}, Condition: skeletonCondition})
+	must(t, err)
+	caller := Caller{TenantID: tenantA, WorkspaceID: workspace, PrincipalID: "agent-b", ActorID: actor}
+	propose := func(key string) Attempt {
+		t.Helper()
+		due = nil
+		a, _, err := svc.Propose(t.Context(), caller, note(key))
+		must(t, err)
+		wantState(t, key, a, "ADMITTED", "")
+		if len(due) != 1 || due[0].Kind != JobExpire || due[0].RunAt.Sub(a.Permit.ExpiresAt).Abs() > time.Second {
+			t.Fatalf("%s: enqueued %+v for a permit until %v", key, due, a.Permit.ExpiresAt)
+		}
+		return a
+	}
+	if a := propose("own-end"); a.Permit.ExpiresAt.After(child.Terms.ValidUntil) {
+		t.Errorf("the permit lasts until %v, the mandate until %v", a.Permit.ExpiresAt, child.Terms.ValidUntil)
+	}
+	// The one above it ends earlier still, written around the store.
+	root := f.now.Add(2 * time.Minute)
+	f.exec(tenantA, `UPDATE authority_mandates SET valid_until = $2 WHERE mandate_id = $1`, f.mandate.ID, root)
+	f.exec(tenantA, `UPDATE authority_mandates SET valid_until = $2 WHERE mandate_id = $1`, child.ID, root)
+	if a := propose("the-end-above"); a.Permit.ExpiresAt.After(root) {
+		t.Errorf("the permit lasts until %v, the mandate above until %v", a.Permit.ExpiresAt, root)
 	}
 }
 

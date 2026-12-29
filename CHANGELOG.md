@@ -28,6 +28,144 @@ All notable changes to the retained HELM AI Kernel surface are documented here. 
 
 ## [Unreleased]
 
+## [0.16.0]
+
+Every call of a coding agent is on record, a person writes their own rules for it
+in plain words, and an optional page on their own computer shows all of it live.
+An agent can pay from its owner's on-chain wallet, and only what the owner allowed.
+If you use HELM in Claude Code, Codex, Hermes or DeepSeek, run `setup status` in
+each project folder after the upgrade, and the `setup repair` command it prints.
+To go back to 0.15.0, first run `setup remove` with 0.16.0.
+
+### Security
+
+- **The hook judges the programs that git and tar are told to start.** A pager, an
+  editor, `core.fsmonitor`, a filter, a diff or merge tool given with `git -c`,
+  `git config` or a variable such as `GIT_PAGER`, and `tar` with
+  `--checkpoint-action`, `--to-command`, `-I` or `-F`, name a command. The hook now
+  reads that command as if it were typed, with the script file it runs. Before, it
+  found `rm -rf` written there and not one behind a script, a decoder or a
+  substitution. A setting that git does not list as one without a program is
+  judged as a command too, and a file or folder of git settings named on the line
+  is refused. An upgrade does not rewrite the hook that is installed: in each
+  project folder run `helm-ai-kernel setup status`, then
+  `helm-ai-kernel setup repair <client> --yes`.
+
+### Added
+
+- The hook looks at whose database a call empties. `npm test`, `make check` or
+  `npx prisma migrate reset --force` passes when the database is on this computer
+  and is refused when it is on another one, with the server and the line in the
+  code that empties it. It follows the package script or `Makefile`, the tests and
+  the files they load, and looks for the address in the command, the environment
+  and the env files. The refusal gives the agent the command to run
+  with the project's database on this computer, when an example env file names one,
+  and tells it to go on with that one. It judges the same statements typed to a
+  database at its host (`wrangler d1 execute --remote`, `turso db shell`,
+  `heroku pg:psql`), and commands that run elsewhere (`heroku run`,
+  `fly ssh console`, `kubectl exec`) or with the addresses of a secret store
+  (`doppler run`, `op run`, `railway run`).
+  See
+  [Whose database it is](docs/reference/workstation-governance.md#whose-database-it-is).
+- The Kernel console: `helm-ai-kernel console` opens an optional page on this computer: what your
+  coding agents asked for and what the hook answered, live, with the receipt of
+  each call and the records that are missing. A stopped call says why: whose
+  database it would have emptied, in which file and line. There you write a rule
+  in your own words, with a model of your choice or without one, try it on the recorded
+  calls, turn it on and answer the calls that wait. Say yes, and Claude Code or
+  Codex goes on by itself. What HELM blocks by default you allow there for that
+  one command, and a no you gave you can take back. A call that can do harm says
+  so before anything else. The page
+  listens on `127.0.0.1` only and is off until you start it. See
+  [Kernel console](docs/reference/cli.md#kernel-console).
+- The hook for Claude Code, Codex, Hermes and DeepSeek records every call it is
+  asked about, also one that no rule applies to. Before, such a call left
+  nothing: in a replay of 80 recorded calls, 51 left no receipt; now all 80 are
+  on record. Each record is a signed `receipt.v5` receipt linked to the one
+  before it, in `<data-dir>/receipts/calls/<key>.ndjson`. It names the call by
+  the SHA-256 of its input and does not hold the input.
+- `helm-ai-kernel workstation verify-calls` checks that record: signatures,
+  links and missing records. It says that the end of a record is not proven.
+- A person can write rules for their coding agents, and the hook obeys them:
+  `never`, `ask` and `allow`, about a tool, a program and its arguments, a
+  destination, a file or a directory. A rule also finds a command inside
+  `sh -c`, `env`, `sudo`, a pipeline or a git alias on the command line, and in
+  a script file that the call runs. It reads Python and JavaScript, typed or in a
+  file, for the commands, addresses and files such code names. It counts a part
+  that is computed at run time as a possible match. What it does not find is
+  [written down](docs/reference/workstation-governance.md#what-rules-do-not-stop).
+- `helm-ai-kernel rules draft "never push to main"` turns a sentence into a rule
+  without a model and says what it would have stopped; `rules on` with the same
+  sentence turns it on. "Never delete a volume on Railway" becomes Railway's own
+  delete commands and API calls, "never delete my home folder" the folder as a
+  whole, and what HELM knows no command for it asks about. `helm-ai-kernel rules` also tries a rule on recorded
+  calls and answers the calls that wait. The question you see and your answer are
+  signed. A yes lets one exact call run once, with its scripts and the files it
+  names as they were, and ends after 15 minutes. Where HELM sees that it does
+  not cover every file, the question says so. A no holds for a day, whatever the
+  agent changes. What each is bound to stands in
+  [one table](docs/reference/workstation-governance.md#calls-that-wait).
+- After three yes to calls of one kind the console offers to stop asking about
+  them. What it turns on is an
+  [exception](docs/reference/workstation-governance.md#an-exception-to-an-ask-rule)
+  of the `ask` rule: one command with exactly its arguments, in one directory.
+- The rules are a signed document,
+  [`helm.workstation.rule-set.v1`](protocols/json-schemas/workstation/rule_set.v1.schema.json),
+  and each record of a call names the one in force. When that file is missing,
+  changed or older than the last one on record, the hook refuses every call and
+  says what a person has to do.
+- **An agent pays from its owner's on-chain wallet.** The money is in a contract
+  that belongs to the owner. The owner sets who may be paid, how much in all,
+  until when, and from which sum they approve a payment themselves. The gateway
+  checks each payment first and signs it once; the contract then checks it again
+  by the owner's list and limits. Someone who steals the agent's token, talks the
+  agent round or takes the gateway's key still meets that list. The owner stops
+  the wallet and takes the money out from their own wallet app, also when the
+  gateway is down. An outcome counts only when every configured node shows it in
+  the finalized chain. It runs on BNB Smart Chain Testnet and on a local chain,
+  and is off until you set it up: see
+  [On-chain agent wallet](docs/architecture/gateway-effect-api.md#on-chain-agent-wallet).
+  The gateway's database gets migration 034.
+- `examples/agent-wallet` lets you rob such a wallet: talk to the agent or take
+  its keys, and watch the balances on the chain. `examples/bnb-agent-sdk` lets
+  BNB Chain's agent SDK pay through the gateway.
+- The Helm chart has `gateway.evmWallet` for the wallet's settings.
+
+### Changed
+
+- A call that the hook would let through and cannot record is now refused.
+- The hook lets more of an ordinary day through: a search for `DROP TABLE`,
+  `psql -h localhost -c "DROP TABLE users"`, `dropdb -h localhost shop_test`,
+  `doppler run -- npm test` and `git push -- origin main`.
+- `helm-ai-kernel setup` says in a few lines what it did and what to do next, and
+  gives the hook of Claude Code and Codex the time to wait for your answer.
+- `helm-ai-kernel setup repair <client> --yes` without `--scope` brings every
+  install of the client up to date, the one of this project and the one of your
+  user account, and `setup status` names a hook of an earlier release that ends
+  before you can answer. Where the client is not set up, `setup repair` changes
+  nothing and prints the command that sets it up.
+- The hook, `setup` and the example wallet call themselves the Kernel. A refusal
+  still begins with `HELM denied`, for whatever reads it.
+- On macOS and Windows the hook judges `Git push --force` as `git push --force`,
+  typed or in a shell script.
+- The hook refuses a call whose payload can be read in two ways, such as one with
+  the same member twice.
+- The hook refuses an agent's call that reads or changes the rules or the
+  answers in the HELM data directory. The record of calls can be read and not
+  changed.
+
+### Fixed
+
+- A variable set before one command (`DATABASE_URL=... npm test; ...`) counts for
+  that command alone when the hook looks for the database of the next one.
+- A no that you gave can be taken back in the console for as long as it holds,
+  and a button there works again after an error.
+- "Never delete a customer" asks where customers are kept before it becomes a rule.
+- **The provider starters name models that answer.** The Anthropic, Google, OpenAI
+  and Codex starters named models that their makers have retired or are about to.
+  They now name `claude-sonnet-5-6`, `gemini-3.8-flash` and `gpt-6.2-sol`, and a gate
+  refuses a model whose maker has named its last day.
+
 ## [0.15.0]
 
 A HELM hook that is broken, missing or ends quietly blocks, and it reads the

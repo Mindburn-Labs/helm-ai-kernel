@@ -42,6 +42,8 @@ Or run the binary directly with an explicit port:
 | --- | --- |
 | `python_sdk/` | First-class Python SDK example covering ALLOW, DENY, MCP fail-closed denial, receipt verification, sandbox preflight, and evidence verification | `make sdk-examples-smoke` |
 | `ts_sdk/` | First-class TypeScript SDK example covering ALLOW, DENY, MCP fail-closed denial, receipt verification, sandbox preflight, and evidence verification | `make sdk-examples-smoke` |
+| `agent-wallet/` | Rob an AI agent's on-chain wallet: the real gateway, a real contract on a local or forked chain, and stolen keys | `cd examples/agent-wallet && go run ./cmd/agent-wallet` |
+| `bnb-agent-sdk/` | BNB Chain's agent SDK pays through the gateway; the same attacks on its own key wallet and on this one | `cd examples/bnb-agent-sdk && .venv/bin/python -m pytest` |
 | `go_client/` | Go SDK source example using `sdk/go/client` | `go test ./examples/go_client/... -run '^$'` |
 | `java_client/` | Java SDK source example using `sdk/java` | Requires `cd sdk/java && mvn -q test package` before compiling `Main.java`. |
 | `rust_client/` | Rust SDK source example using `sdk/rust` | Source example; the SDK itself is validated by `make test-sdk-rust`. |

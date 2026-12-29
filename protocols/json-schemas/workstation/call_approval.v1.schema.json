@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.helm.mindburn.run/workstation/call_approval.v1.schema.json",
+  "title": "HELM Workstation Call Approval v1",
+  "description": "helm.workstation.call-approval.v1: a person's answer to one tool call that an ask rule holds back. It is the payload of a DSSE envelope whose payloadType is this name, signed over the exact RFC 8785 bytes with the workstation key. A yes lets exactly the call it names run once; the record of that call carries the approval_id. It answers the ask rules only. Every member is present.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["approval_version", "approval_id", "answer", "call_ids", "request", "answered_at", "expires_at"],
+  "properties": {
+    "approval_version": { "const": "helm.workstation.call-approval.v1" },
+    "approval_id": { "type": "string", "pattern": "^approval_[0-9a-f]{32}$" },
+    "answer": { "enum": ["yes", "no"] },
+    "call_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^hookcall_[0-9a-f]{32}$" },
+      "description": "The call_id of each WAITING call record of this call, oldest first: an agent can repeat a call before the person answers. What the answer is for, request says."
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The call the answer is for. A yes is for a later call that is the same in every member. A no is for every later call with the same client, session_id, workspace, tool and input_sha256, whatever the rules and the files are by then.",
+      "required": ["client", "session_id", "workspace", "tool", "input_sha256", "rule_set_sha256", "ask_rules", "files_sha256"],
+      "properties": {
+        "client": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string" },
+        "workspace": { "type": "string" },
+        "tool": { "type": "string" },
+        "input_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical (RFC 8785) tool input."
+        },
+        "rule_set_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The rule set the call was judged with. A yes ends when other rules ask about the call; a no does not."
+        },
+        "ask_rules": {
+          "type": "string",
+          "pattern": "^rule_[0-9a-f]{16}(,rule_[0-9a-f]{16})*$",
+          "description": "The ids of the rules that asked, sorted and joined by commas. When another rule asks about the call too, a yes to it is no longer enough."
+        },
+        "files_sha256": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$",
+          "description": "One digest of the names and contents of the files that were read to judge the call and of those that its words name, empty when there were none. A yes ends when one of them changes; a no does not."
+        }
+      }
+    },
+    "answered_at": { "type": "string", "format": "date-time" },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "15 minutes after a yes, 24 hours after a no."
+    }
+  }
+}

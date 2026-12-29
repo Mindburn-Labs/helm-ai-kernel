@@ -120,6 +120,7 @@ source "$SCENARIO_DIR/production.sh"
 source "$SCENARIO_DIR/policy_sources.sh"
 source "$SCENARIO_DIR/api_authentication.sh"
 source "$SCENARIO_DIR/gateway.sh"
+source "$SCENARIO_DIR/gateway_wallet.sh"
 # The gateway episode and serving scenarios reuse the fixtures above.
 source "$SCENARIO_DIR/gateway_episode_services.sh"
 source "$SCENARIO_DIR/gateway_serving_image.sh"

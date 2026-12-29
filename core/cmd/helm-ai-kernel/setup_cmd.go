@@ -68,6 +68,7 @@ type setupOptions struct {
 	Target           string
 	Operation        string
 	Scope            string
+	ScopeSet         bool
 	Workspace        string
 	WorkspaceSet     bool
 	Yes              bool
@@ -86,6 +87,8 @@ type setupOptions struct {
 	// dataDirDefault says that nobody named DataDir, so an inspection uses the
 	// folder that the installed hook names.
 	dataDirDefault bool
+	// noProbe keeps an inspection to the files: it starts no client.
+	noProbe bool
 }
 
 func init() {
@@ -128,7 +131,7 @@ func runSetupCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func runSetupGuidedChooser(input *bufio.Reader, stdout, stderr io.Writer, caps ui.Capabilities) int {
-	fmt.Fprintln(stderr, "HELM setup configures one client for this project (project scope is the default).")
+	fmt.Fprintln(stderr, "Kernel setup configures one client for this project (project scope is the default).")
 	fmt.Fprintln(stderr, "  1) Claude Code (recommended, default)")
 	fmt.Fprintln(stderr, "  2) Codex")
 	fmt.Fprintln(stderr, "  3) Hermes — shell pre_tool_call (user scope)")
@@ -179,7 +182,7 @@ func runSetupFrontDoorFlags(args []string, stdout, stderr io.Writer) int {
 	dryRun := fs.Bool("dry-run", false, "Preview first-run changes without writing local state")
 	dataDir := fs.String("data-dir", defaultQuickstartDataDir(), "Directory for local first-run state")
 	offline := fs.Bool("offline", false, "Refuse optional network checks during first run")
-	reset := fs.Bool("reset", false, "Replace HELM-owned first-run state")
+	reset := fs.Bool("reset", false, "Replace Kernel-owned first-run state")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -409,14 +412,14 @@ func printSetupFrontDoorUsage(w io.Writer) {
 	fmt.Fprintln(w, "  --profile claude|codex|mcp|openai-compatible  First-run profile (default mcp)")
 	fmt.Fprintln(w, "  --data-dir DIR                                Local first-run state directory")
 	fmt.Fprintln(w, "  --offline | --reset | --dry-run | --json     Constrain, reset, preview, or automate the first run")
-	fmt.Fprintln(w, "  --yes                                         Apply the first run; otherwise HELM previews and exits")
+	fmt.Fprintln(w, "  --yes                                         Apply the first run; otherwise the Kernel previews and exits")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Safety: only --quickstart can make local changes, and it requires --yes. Use --dry-run to inspect its exact plan.")
 }
 
 func printSetupInstallUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage: helm-ai-kernel setup <claude-code|codex|hermes|deepseek> [options]")
-	fmt.Fprintln(w, "Install a scoped HELM integration for one local coding agent.")
+	fmt.Fprintln(w, "Install a scoped Kernel integration for one local coding agent.")
 	fmt.Fprintln(w, "Claude Code and Codex write an MCP server plus a PreToolUse hook.")
 	fmt.Fprintln(w, "Hermes writes a pre_tool_call shell hook only.")
 	fmt.Fprintln(w, "DeepSeek writes a Kernel hook file plus a stock DSH hook-bridge configPath.")
@@ -424,7 +427,7 @@ func printSetupInstallUsage(w io.Writer) {
 	fmt.Fprintln(w, "Options:")
 	fmt.Fprintln(w, "  --scope user|project                          Install scope (default project)")
 	fmt.Fprintln(w, "  --workspace DIR                               Project-scope workspace (defaults to the current directory)")
-	fmt.Fprintln(w, "  --data-dir DIR                                HELM local state directory")
+	fmt.Fprintln(w, "  --data-dir DIR                                Kernel local state directory")
 	fmt.Fprintln(w, "  --dry-run | --json | --yes                    Preview, automate output, or approve installation")
 	fmt.Fprintln(w, "  --no-quickstart | --quickstart                Keep setup headless (default) or start the proof path")
 	fmt.Fprintln(w, "  --signing-seed-file FILE | --policy-profile FILE  Supply explicit local signing or policy material")
@@ -435,16 +438,18 @@ func printSetupInstallUsage(w io.Writer) {
 func printSetupInspectUsage(w io.Writer, operation string, includeYes bool) {
 	if operation == "status" {
 		fmt.Fprintln(w, "Usage: helm-ai-kernel setup status [<claude-code|codex|hermes|deepseek|cursor|vscode|windsurf>|--all] [options]")
-		fmt.Fprintln(w, "Inspect local HELM integration without changing configuration.")
+		fmt.Fprintln(w, "Inspect local Kernel integration without changing configuration.")
 		fmt.Fprintln(w, "No target inspects every supported client at both user and project locations where supported. Print-config clients never claim native_loaded.")
 	} else {
 		fmt.Fprintf(w, "Usage: helm-ai-kernel setup %s <claude-code|codex|hermes|deepseek> [options]\n", operation)
-		fmt.Fprintf(w, "%s HELM-owned local integration configuration.\n", strings.ToUpper(operation[:1])+operation[1:])
+		fmt.Fprintf(w, "%s Kernel-owned local integration configuration.\n", strings.ToUpper(operation[:1])+operation[1:])
 	}
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Options:")
 	if operation == "status" {
 		fmt.Fprintln(w, "  --scope user|project                          Scope for a named client (default project for Claude Code/Codex; user for Hermes/DeepSeek)")
+	} else if operation == "repair" {
+		fmt.Fprintln(w, "  --scope user|project                          Installation scope (default: each one that has the Kernel hook)")
 	} else {
 		fmt.Fprintln(w, "  --scope user|project                          Installation scope (default user)")
 	}
@@ -470,7 +475,7 @@ func parseSetupInstallArgs(args []string, stderr io.Writer) (setupOptions, int) 
 	formatFlag := ui.RegisterFormat(fs, ui.FormatText)
 	fs.BoolVar(&opts.NoQuickstart, "no-quickstart", opts.NoQuickstart, "Install without starting the blocking Quickstart server")
 	fs.BoolVar(&opts.Quickstart, "quickstart", false, "Start the blocking Quickstart server after setup")
-	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for HELM local state")
+	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for Kernel local state")
 	fs.StringVar(&opts.SigningSeedFile, "signing-seed-file", "", "Path to 0600 file containing a 32-byte Ed25519 seed as hex")
 	fs.StringVar(&opts.PolicyProfile, "policy-profile", "", "Policy profile JSON path for installed pre-tool hooks")
 	if err := fs.Parse(args[1:]); err != nil {
@@ -511,7 +516,7 @@ func parseSetupInspectArgs(name string, args []string, stderr io.Writer, include
 	fs.BoolVar(&opts.JSON, "json", false, "Print machine-readable summary")
 	formatFlag := ui.RegisterFormat(fs, ui.FormatText)
 	fs.BoolVar(&opts.NoQuickstart, "no-quickstart", false, "Report a headless setup without a Quickstart server")
-	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for HELM local state")
+	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for Kernel local state")
 	fs.StringVar(&opts.SigningSeedFile, "signing-seed-file", "", "Path to 0600 file containing a 32-byte Ed25519 seed as hex")
 	fs.StringVar(&opts.PolicyProfile, "policy-profile", "", "Policy profile JSON path for installed pre-tool hooks")
 	if includeYes {
@@ -523,12 +528,17 @@ func parseSetupInspectArgs(name string, args []string, stderr io.Writer, include
 	opts.JSON = opts.JSON || formatFlag.IsJSON()
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
+		case "scope":
+			opts.ScopeSet = true
 		case "workspace":
 			opts.WorkspaceSet = true
 		case "policy-profile":
 			opts.PolicyProfileSet = true
 		}
 	})
+	if name == "setup repair" && opts.WorkspaceSet && !opts.ScopeSet {
+		opts.Scope, opts.ScopeSet = "project", true // only a project has one
+	}
 	if fs.NArg() != 0 {
 		fmt.Fprintf(stderr, "%s: unexpected argument %q\n", name, fs.Arg(0))
 		return opts, 2

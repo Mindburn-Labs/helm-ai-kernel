@@ -23,16 +23,16 @@ func confirmSetupInstall(input io.Reader, chrome io.Writer, caps ui.Capabilities
 	// scope; a user was asked to approve an install without being told what it
 	// would do. Enumerate the actions first, the way a person would want them
 	// explained before consenting.
-	fmt.Fprintf(chrome, "HELM setup will configure %s at %s scope for %s. It will:\n", summary.Target, summary.Scope, summary.Workspace)
+	fmt.Fprintf(chrome, "Kernel setup will configure %s at %s scope for %s. It will:\n", summary.Target, summary.Scope, summary.Workspace)
 	steps := make([]ui.Step, 0, len(actions))
 	for _, action := range actions {
-		steps = append(steps, ui.Step{Status: ui.StatusWait, Title: action})
+		steps = append(steps, ui.Step{Status: ui.StatusWait, Title: shortPlaces(action, summary.Workspace)})
 	}
-	renderer.WriteTimeline("HELM setup preview", steps)
+	renderer.WriteTimeline("Kernel setup preview", steps)
 	return renderer.ConfirmDecision(input, ui.DecisionContext{
 		Action:  ui.DecisionApprove,
 		Subject: "setup " + summary.Target,
-		Summary: "Write only the scoped local HELM configuration below.",
+		Summary: "Write only the scoped local Kernel configuration below.",
 		Details: setupConfirmationDetails(summary),
 	}, apply)
 }
@@ -55,7 +55,7 @@ func applySetupSteps(opts setupOptions, summary *setupSummary) ([]ui.Step, error
 	}
 	if setupIncludesMCP(opts.Target) {
 		plan = append(plan, setupStep{
-			"configure the HELM MCP server in " + summary.ClientConfigPath,
+			"configure the Kernel MCP server in " + summary.ClientConfigPath,
 			func() error { return setupInstallMCP(opts, summary.BinaryPath) },
 			"install MCP server",
 		})
@@ -166,7 +166,9 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 			return 2
 		}
 	}
-	printSetupPlan(stderr, summary)
+	if opts.JSON {
+		printSetupPlan(stderr, summary)
+	}
 	if err := os.MkdirAll(opts.DataDir, 0o750); err != nil {
 		fmt.Fprintf(stderr, "setup: create data dir: %v\n", err)
 		return 1
@@ -206,12 +208,12 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 		}
 	}
 	if opts.NoQuickstart {
-		printSetupSummary(stdout, summary, opts.JSON)
+		printSetupResult(stdout, summary, opts.JSON)
 		return 0
 	}
 	if !opts.JSON {
 		fmt.Fprintln(stdout)
-		fmt.Fprintln(stdout, "Leave this terminal open. HELM is starting the local Kernel proof path now.")
+		fmt.Fprintln(stdout, "Leave this terminal open. The Kernel is starting its local proof path now.")
 	}
 	quickstartArgs := setupQuickstartArgs(setupQuickstartProfile(opts.Target), filepath.Join(opts.DataDir, "quickstart"), false, false, false)
 	quickstartStdout := stdout
@@ -224,12 +226,12 @@ func runSetupInstallCmdWithInput(args []string, stdout, stderr io.Writer, input 
 			return
 		}
 		summary.QuickstartStarted = true
-		printSetupSummary(stdout, summary, opts.JSON)
+		printSetupResult(stdout, summary, opts.JSON)
 		summaryPrinted = true
 	})
 	if !summaryPrinted {
 		summary.KernelURL = ""
-		printSetupSummary(stdout, summary, opts.JSON)
+		printSetupResult(stdout, summary, opts.JSON)
 	}
 	return code
 }
@@ -255,7 +257,7 @@ func setupInstallActions(opts setupOptions) []string {
 		"write draft-only inventory and policy artifacts under " + filepath.Join(opts.DataDir, "autoconfigure"),
 	}
 	if setupIncludesMCP(opts.Target) {
-		actions = append(actions, "configure the HELM MCP server in "+setupClientConfigPath(opts))
+		actions = append(actions, "configure the Kernel MCP server in "+setupClientConfigPath(opts))
 	}
 	actions = append(actions, setupHookInstallAction(opts.Target, setupHookConfigPath(opts)))
 	if action := setupProfileInstallAction(opts.Target, setupClientConfigPath(opts)); action != "" {

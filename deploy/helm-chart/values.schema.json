@@ -1398,6 +1398,46 @@
             }
           }
         },
+        "evmWallet": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional gateway wallet for test networks only.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "chainId": {
+              "type": "integer",
+              "enum": [
+                0,
+                97,
+                31337
+              ],
+              "default": 0
+            },
+            "tokens": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^0x[0-9a-fA-F]{40}$"
+              },
+              "default": []
+            },
+            "maxFeeGwei": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000000,
+              "default": 0
+            },
+            "existingSecret": {
+              "type": "string",
+              "default": "",
+              "description": "Gateway Secret with accounts-key and rpc-urls."
+            }
+          }
+        },
         "pages": {
           "type": "object",
           "additionalProperties": false,

@@ -164,7 +164,7 @@ func runSetupStatusFleetCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		return exit
 	}
-	fmt.Fprintf(stdout, "HELM setup status (%s)\n", fleet.DataDir)
+	fmt.Fprintf(stdout, "Kernel setup status (%s)\n", fleet.DataDir)
 	for _, client := range clients {
 		fmt.Fprintf(stdout, "  %-12s  scope=%-7s  lifecycle=%-10s  state=%s  loaded=%v  config=%s\n",
 			client.Target, client.Scope, client.Lifecycle, client.ClientState, client.NativeLoaded, client.ClientConfigPath)
@@ -196,7 +196,7 @@ func parseSetupFleetArgs(name string, args []string, stderr io.Writer) (setupOpt
 	fs.SetOutput(stderr)
 	fs.BoolVar(&opts.JSON, "json", false, "Print machine-readable summary")
 	formatFlag := ui.RegisterFormat(fs, ui.FormatText)
-	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for HELM local state")
+	fs.StringVar(&opts.DataDir, "data-dir", "", "Directory for Kernel local state")
 	fs.StringVar(&opts.Workspace, "workspace", "", "Workspace used to resolve project config paths")
 	all := fs.Bool("all", false, "Inspect every supported client")
 	_ = all
@@ -302,7 +302,7 @@ func inspectPrintConfigClient(opts setupOptions) (setupSummary, error) {
 	if path == "" {
 		summary.ClientState = "print_config_only"
 		summary.Lifecycle = "absent"
-		summary.PlannedActions = []string{"HELM prints config only; it does not own a canonical " + target + " path and does not claim the client loaded it"}
+		summary.PlannedActions = []string{"The Kernel prints config only; it does not own a canonical " + target + " path and does not claim the client loaded it"}
 		return summary, nil
 	}
 	raw, err := os.ReadFile(path)
@@ -379,84 +379,171 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 		opts.Operation = "repair"
 	}
 	if !opts.Yes && !opts.DryRun {
-		fmt.Fprintln(stderr, "setup repair: pass --yes to repair HELM-owned config, or --dry-run to preview changes")
+		fmt.Fprintln(stderr, "setup repair: pass --yes to repair Kernel-owned config, or --dry-run to preview changes")
 		return 2
 	}
+	installs, code := setupRepairInstalls(opts, stderr)
+	if code != 0 {
+		return code
+	}
+	var repaired []setupSummary
+	for _, install := range installs {
+		summary, result := repairSetup(install, stderr)
+		if result != 0 {
+			code = result // the other install is repaired all the same
+			continue
+		}
+		repaired = append(repaired, summary)
+	}
+	if opts.JSON && len(installs) > 1 {
+		if err := json.NewEncoder(stdout).Encode(setupFleetStatus{Operation: opts.Operation, DataDir: opts.DataDir, Clients: repaired}); err != nil {
+			return 1
+		}
+		return code
+	}
+	for _, summary := range repaired {
+		printSetupSummary(stdout, summary, opts.JSON)
+	}
+	return code
+}
+
+// setupRepairInstalls are the installs that a repair looks at: the scope that
+// was named, or else each one that has this install's hook. A repair that took
+// the user scope unasked would add a second hook and leave the old one of the
+// project, which then decides for both. Where no scope has a hook, one that was
+// begun, or that has HELM's MCP server, lost it. With nothing at all there is
+// nothing to repair: a hook for every project of the user is an install, and that
+// is asked for by its own command.
+func setupRepairInstalls(opts setupOptions, stderr io.Writer) ([]setupOptions, int) {
+	if opts.ScopeSet {
+		return []setupOptions{opts}, 0
+	}
+	var installs, partial []setupOptions
+	begun, seen := false, map[string]bool{}
+	for _, scope := range setupInspectionScopes(opts.Target) {
+		install := opts
+		if scope != opts.Scope {
+			install.Scope = scope
+			if opts.dataDirDefault {
+				install.DataDir = "" // each scope has the folder that its own hook names
+			}
+			var code int
+			if install, code = normalizeSetupOptions(install, stderr); code != 0 {
+				return nil, code
+			}
+		}
+		summary, err := buildSetupSummary(install)
+		if err != nil {
+			fmt.Fprintf(stderr, "setup repair: %v\n", err)
+			return nil, 2
+		}
+		hooks, err := setupInstalledHookCommands(install, summary.HookConfigPath, summary.BinaryPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "setup repair: %s: %v\n", summary.HookConfigPath, err)
+			return nil, 2
+		}
+		if len(hooks) > 0 && !seen[summary.HookConfigPath] {
+			seen[summary.HookConfigPath] = true
+			installs = append(installs, install)
+		} else if len(hooks) == 0 {
+			marker, pending, err := readSetupRecoveryMarker(install)
+			begun = begun || pending || err != nil
+			if pending && err == nil && marker.matches(install) || setupIncludesMCP(install.Target) && setupMCPInstalled(install, summary.ClientConfigPath, summary.BinaryPath) {
+				partial = append(partial, install)
+			}
+		}
+	}
+	if len(installs) > 0 {
+		return installs, 0
+	}
+	if len(partial) > 0 {
+		return partial, 0
+	}
+	if begun {
+		return []setupOptions{opts}, 0 // The repair says which setup it was.
+	}
+	fmt.Fprintf(stderr, "setup repair: %s is not set up with the Kernel, neither here nor for your user, so there is nothing to repair and nothing was changed\n", opts.Target)
+	fmt.Fprintf(stderr, "  to set it up in every project: %s\n", "helm-ai-kernel setup "+opts.Target+" --yes")
+	return nil, 2
+}
+
+// repairSetup brings one install up to date.
+func repairSetup(opts setupOptions, stderr io.Writer) (setupSummary, int) {
+	fail := func(code int) (setupSummary, int) { return setupSummary{}, code }
 	marker, recoveryPending, err := readSetupRecoveryMarker(opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "setup repair: recovery marker: %v\n", err)
-		return 2
+		return fail(2)
 	}
 	if recoveryPending {
 		if !marker.matches(opts) {
 			fmt.Fprintf(stderr, "setup repair: recovery marker belongs to a different setup; run `%s`\n", setupRecoveryCommand(marker.options(opts)))
-			return 2
+			return fail(2)
 		}
 		opts, err = applySetupRecoveryMarker(opts, marker)
 		if err != nil {
 			fmt.Fprintf(stderr, "setup repair: recovery marker: %v\n", err)
-			return 2
+			return fail(2)
 		}
 	}
 	summary, err := buildSetupSummary(opts)
 	if err != nil {
 		fmt.Fprintf(stderr, "setup repair: %v\n", err)
-		return 2
+		return fail(2)
 	}
 	if err := inheritInstalledHookSettings(&opts, summary.HookConfigPath, summary.BinaryPath); err != nil {
 		fmt.Fprintf(stderr, "setup repair: %v\n", err)
-		return 2
+		return fail(2)
 	}
 	opts.SigningSeedFile = cmp.Or(opts.SigningSeedFile, opts.installedSeedFile)
 	if err := populateSetupPolicyProfileDigest(&opts); err != nil {
 		fmt.Fprintf(stderr, "setup repair: policy profile: %v\n", err)
-		return 2
+		return fail(2)
 	}
 	printKeptPolicy(stderr, opts, summary.HookConfigPath)
 	if err := preflightSetup(opts, &summary); err != nil {
 		fmt.Fprintf(stderr, "setup repair: %v\n", err)
-		return 1
+		return fail(1)
 	}
 	summary.MCPInstalled = setupMCPInstalled(opts, summary.ClientConfigPath, summary.BinaryPath)
 	summary.HookInstalled = setupHookInstalled(opts, summary.HookConfigPath, summary.BinaryPath)
 	summary.RecoveryRequired = recoveryPending
 	installed := summary
 	observeSetupHookMatcher(opts, &installed)
-	hookCurrent := summary.HookInstalled && !installed.HookFailsOpen && !installed.HookMatcherOutdated
+	hookCurrent := summary.HookInstalled && !installed.HookFailsOpen && !installed.HookMatcherOutdated && !installed.HookCannotWait
 	summary.PlannedActions = setupRepairActions(summary, hookCurrent)
 	if opts.DryRun {
-		printSetupSummary(stdout, summary, opts.JSON)
-		return 0
+		return summary, 0
 	}
 	printSetupPlan(stderr, summary)
 	if recoveryPending {
 		if err := provisionSetupLocalState(opts, &summary); err != nil {
-			return reportSetupRecovery(stderr, opts, err)
+			return fail(reportSetupRecovery(stderr, opts, err))
 		}
 	}
 	if !summary.MCPInstalled && setupIncludesMCP(opts.Target) {
 		if err := setupInstallMCP(opts, summary.BinaryPath); err != nil {
 			if recoveryPending {
-				return reportSetupRecovery(stderr, opts, fmt.Errorf("install MCP server: %w", err))
+				return fail(reportSetupRecovery(stderr, opts, fmt.Errorf("install MCP server: %w", err)))
 			}
 			fmt.Fprintf(stderr, "setup repair: install MCP server: %v\n", err)
-			return 1
+			return fail(1)
 		}
 		summary.MCPInstalled = !setupMCPIsForeign(opts, summary.ClientConfigPath)
 	}
 	if !hookCurrent {
 		if err := setupInstallHook(opts, summary.BinaryPath); err != nil {
 			if recoveryPending {
-				return reportSetupRecovery(stderr, opts, fmt.Errorf("install pre-tool hook: %w", err))
+				return fail(reportSetupRecovery(stderr, opts, fmt.Errorf("install pre-tool hook: %w", err)))
 			}
 			fmt.Fprintf(stderr, "setup repair: install pre-tool hook: %v\n", err)
-			return 1
+			return fail(1)
 		}
 		summary.HookInstalled = true
 	}
 	if recoveryPending {
 		if err := clearSetupRecovery(opts); err != nil {
-			return reportSetupRecovery(stderr, opts, fmt.Errorf("clear recovery marker: %w", err))
+			return fail(reportSetupRecovery(stderr, opts, fmt.Errorf("clear recovery marker: %w", err)))
 		}
 		summary.RecoveryRequired = false
 	}
@@ -464,8 +551,7 @@ func runSetupRepairCmd(args []string, stdout, stderr io.Writer) int {
 	observeSetupHookMatcher(opts, &summary)
 	observeForeignHooks(opts, &summary)
 	observeDisabledHooks(opts, &summary)
-	printSetupSummary(stdout, summary, opts.JSON)
-	return 0
+	return summary, 0
 }
 
 func runSetupRemoveCmd(args []string, stdout, stderr io.Writer) int {
@@ -568,12 +654,12 @@ func printHooksOfOtherScopes(w io.Writer, opts setupOptions) {
 		if dataDir != "" {
 			command += " --data-dir " + shellQuote(other.DataDir)
 		}
-		fmt.Fprintf(w, "A HELM hook is still installed in %s. To remove it, run `%s --yes`.\n", summary.HookConfigPath, command)
+		fmt.Fprintf(w, "A Kernel hook is still installed in %s. To remove it, run `%s --yes`.\n", summary.HookConfigPath, command)
 	}
 }
 
 func setupStatusHealthy(summary setupSummary) bool {
-	if !summary.HookInstalled || !summary.ClientDetected || !summary.NativeLoaded || summary.CodexTrustPending || summary.HookMatcherOutdated || summary.HookFailsOpen || summary.ForeignHookBlocks || summary.HooksDisabledIn != "" {
+	if !summary.HookInstalled || !summary.ClientDetected || !summary.NativeLoaded || summary.CodexTrustPending || summary.HookMatcherOutdated || summary.HookFailsOpen || summary.HookCannotWait || summary.ForeignHookBlocks || summary.HooksDisabledIn != "" {
 		return false
 	}
 	if setupIncludesMCP(summary.Target) && !summary.MCPInstalled {
@@ -585,10 +671,10 @@ func setupStatusHealthy(summary setupSummary) bool {
 func setupRepairActions(summary setupSummary, hookCurrent bool) []string {
 	actions := make([]string, 0, 3)
 	if summary.RecoveryRequired {
-		actions = append(actions, "resume the incomplete HELM setup")
+		actions = append(actions, "resume the incomplete Kernel setup")
 	}
 	if !summary.MCPInstalled && setupIncludesMCP(summary.Target) {
-		actions = append(actions, "configure the HELM MCP server in "+summary.ClientConfigPath)
+		actions = append(actions, "configure the Kernel MCP server in "+summary.ClientConfigPath)
 	}
 	if !hookCurrent {
 		actions = append(actions, setupHookInstallAction(summary.Target, summary.HookConfigPath))
@@ -706,7 +792,7 @@ func reportSetupRecovery(stderr io.Writer, opts setupOptions, err error) int {
 func setupRemoveActions(summary setupSummary) []string {
 	actions := make([]string, 0, 2)
 	if summary.MCPInstalled {
-		actions = append(actions, "remove the HELM MCP server from "+summary.ClientConfigPath)
+		actions = append(actions, "remove the Kernel MCP server from "+summary.ClientConfigPath)
 	}
 	if summary.HookInstalled {
 		switch summary.Target {
@@ -715,7 +801,7 @@ func setupRemoveActions(summary setupSummary) []string {
 		case "deepseek":
 			actions = append(actions, "remove the DeepSeek PreToolUse hook from "+summary.HookConfigPath)
 		default:
-			actions = append(actions, "remove the HELM PreToolUse hook from "+summary.HookConfigPath)
+			actions = append(actions, "remove the Kernel PreToolUse hook from "+summary.HookConfigPath)
 		}
 		if action := setupProfileRemoveAction(summary.Target, summary.ClientConfigPath); action != "" {
 			actions = append(actions, action)
@@ -762,6 +848,10 @@ func observeSetupClientState(opts setupOptions, summary *setupSummary) {
 	}
 	// DeepSeek Harness has no probe that proves the profile configPath is loaded.
 	if opts.Target == "deepseek" {
+		summary.ClientState = "configured_unverified"
+		return
+	}
+	if opts.noProbe {
 		summary.ClientState = "configured_unverified"
 		return
 	}

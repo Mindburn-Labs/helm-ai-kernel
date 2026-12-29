@@ -343,6 +343,7 @@ func enforceEffects(flags enforceFlags) (effects []hookClassification, refusal s
 	// the destinations undetermined.
 	scan := shellscan.ClassifyArgvAt(flags.argv, cwd,
 		shellscan.WithPathGuard(workstationPathGuard(dataDir, flags.seedFile, flags.policyPath)),
+		shellscan.WithDatabases(os.Environ()),
 		shellscan.WithEnvironment(enforceEnvironment(os.Environ())))
 	derived := shellClassifications("workstation.enforce", command, scan)
 	if scan.ProtectedPath != "" {

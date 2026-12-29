@@ -5,8 +5,8 @@ last_reviewed: 2026-10-01
 
 # Quickstart
 
-Run HELM locally and prove the boundary before connecting it to a real agent.
-No account or model key is required.
+Connect your coding agent and watch what it does, or run a server and check three
+receipts yourself. No account or model key is required.
 
 ## Install
 
@@ -31,7 +31,7 @@ From the released source tag:
 ```bash
 git clone https://github.com/Mindburn-Labs/helm-ai-kernel.git
 cd helm-ai-kernel
-git checkout v0.15.0
+git checkout v0.16.0
 mise trust
 mise install
 mise exec -- make build
@@ -42,6 +42,23 @@ The source build uses Go 1.26.12, pinned by `go.work` and `mise.toml`. The
 recipe explicitly trusts the checked-out mise configuration and installs the
 pinned toolchain before building. If mise is unavailable, use a compatible
 native Go toolchain instead.
+
+## Watch Your Coding Agent
+
+```bash
+helm-ai-kernel setup claude-code
+helm-ai-kernel console
+```
+
+`codex`, `hermes --scope user` and `deepseek --scope user` stand in the place of
+`claude-code` for the other agents. The console opens in your browser. Restart the
+agent, give it a task, and each of its actions appears with HELM's answer and the
+signed receipt.
+
+Write a rule in the console, for example "ask me before git push". The next push
+waits there for your yes; Claude Code and Codex then go on by themselves. See
+[Kernel console](reference/cli.md#kernel-console) and
+[A person's rules](reference/workstation-governance.md#a-persons-rules).
 
 ## Get An ALLOW, A DENY And An ESCALATE
 
@@ -110,7 +127,7 @@ output directory or repeat verification.
 
 ## Delivery Surfaces
 
-These are distinct delivery surfaces for the released `v0.15.0` Kernel. The
+These are distinct delivery surfaces for the released `v0.16.0` Kernel. The
 Homebrew, binary, container, and chart rows install or retrieve the Kernel;
 the MCPB bundle is a release artifact and not a CLI substitute; SDKs
 are client libraries, not executable Kernel installs.
@@ -118,11 +135,11 @@ are client libraries, not executable Kernel installs.
 | Surface | Install or artifact | Verification / boundary |
 | --- | --- | --- |
 | Homebrew CLI formula | `brew install mindburn-labs/tap/helm-ai-kernel` | Canonical formula `mindburn-labs/tap/helm-ai-kernel` |
-| GitHub release binaries | [HELM Kernel v0.15.0 release](https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.15.0): macOS/Linux `amd64` and `arm64`, Windows `amd64` assets | Download `SHA256SUMS.txt` and the matching per-asset Cosign bundle |
-| GHCR images | `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.15.0` or `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.15.0-slim` | Verify the image signature before use |
-| OCI chart | `helm pull oci://ghcr.io/mindburn-labs/charts/helm-ai-kernel --version 0.15.0` | Verify the chart signature before deployment |
+| GitHub release binaries | [HELM Kernel v0.16.0 release](https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.16.0): macOS/Linux `amd64` and `arm64`, Windows `amd64` assets | Download `SHA256SUMS.txt` and the matching per-asset Cosign bundle |
+| GHCR images | `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.16.0` or `docker pull ghcr.io/mindburn-labs/helm-ai-kernel:v0.16.0-slim` | Verify the image signature before use |
+| OCI chart | `helm pull oci://ghcr.io/mindburn-labs/charts/helm-ai-kernel --version 0.16.0` | Verify the chart signature before deployment |
 | MCPB bundle | `helm-ai-kernel.mcpb` release asset | Holds only a Linux program and does not start in Claude Desktop; use the [settings file](INTEGRATIONS/agent-clients.md#config-print) |
-| SDKs | npm `@mindburn/helm-ai-kernel@0.15.0`; PyPI `helm-sdk==0.15.0`; crates `helm-sdk@0.15.0`; Maven `io.github.mindburnlabs:helm-sdk:0.15.0`; Go `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.15.0` | Client libraries only; use the SDK docs for integration, not executable installation |
+| SDKs | npm `@mindburn/helm-ai-kernel@0.16.0`; PyPI `helm-sdk==0.16.0`; crates `helm-sdk@0.16.0`; Maven `io.github.mindburnlabs:helm-sdk:0.16.0`; Go `github.com/Mindburn-Labs/helm-ai-kernel/sdk/go@v0.16.0` | Client libraries only; use the SDK docs for integration, not executable installation |
 
 ## Supported CLI Paths
 
@@ -130,6 +147,8 @@ are client libraries, not executable Kernel installs.
 | --- | --- |
 | Install | `brew install mindburn-labs/tap/helm-ai-kernel` or the source build above |
 | Operator TUI | `helm-ai-kernel` or `helm-ai-kernel tui` (escape: `HELM_NO_TUI=1`, `TERM=dumb`). Catalog ranks Doctor/Watch/Policy/Freeze/Threat first. Ceremony is typed `APPROVE`/`DENY` only. |
+| Kernel console | `helm-ai-kernel console` |
+| Rules from a sentence | `helm-ai-kernel rules draft "never push to main"` |
 | Setup inspect | `helm-ai-kernel setup status --format json` |
 | Local proof | `helm-ai-kernel mcp proof --json --out ~/.helm-ai-kernel/proofs` |
 | Codex setup | `helm-ai-kernel setup codex --dry-run --json` |
@@ -190,7 +209,7 @@ helm-ai-kernel verify --bundle ~/.helm-ai-kernel/proofs/<run-id>/evidencepacks/<
 The explicit opt-in is required because this local proof creates its own
 signing key. It proves internal consistency, not provenance.
 
-When the `v0.15.0` GitHub Release publishes an `evidence-pack.tar`, use that
+When the `v0.16.0` GitHub Release publishes an `evidence-pack.tar`, use that
 release asset for release verification instead of a local proof bundle. Until
 then, the local proof bundle above is the verifiable path.
 

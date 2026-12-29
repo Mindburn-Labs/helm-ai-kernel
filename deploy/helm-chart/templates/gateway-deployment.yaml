@@ -38,6 +38,29 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if $g.evmWallet.enabled }}
+      # fsGroup can add group read to projected files. Custody requires an
+      # owner-only file, so copy just that key as the gateway UID, in memory.
+      initContainers:
+        - name: prepare-evm-wallet
+          image: {{ .Values.runtimeInit.image | quote }}
+          imagePullPolicy: {{ .Values.runtimeInit.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              umask 077
+              rm -f /wallet/accounts-key
+              cat /source/accounts-key > /wallet/accounts-key
+              chmod 0400 /wallet/accounts-key
+          volumeMounts:
+            - name: evm-wallet-source
+              mountPath: /source
+              readOnly: true
+            - name: evm-wallet
+              mountPath: /wallet
+      {{- end }}
       containers:
         - name: helm-gateway
           image: {{ include "helm-ai-kernel.gatewayServingImage" . | quote }}
@@ -193,6 +216,21 @@ spec:
             - name: HELM_GATEWAY_KEY_FILE
               value: "/var/run/secrets/helm-gateway-connect/keys.json"
             {{- end }}
+            {{- if $g.evmWallet.enabled }}
+            - name: HELM_GATEWAY_EVM_CHAIN_ID
+              value: {{ int64 $g.evmWallet.chainId | quote }}
+            - name: HELM_GATEWAY_EVM_RPC_URLS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $g.evmWallet.existingSecret | quote }}
+                  key: rpc-urls
+            - name: HELM_GATEWAY_EVM_TOKENS
+              value: {{ join "," $g.evmWallet.tokens | quote }}
+            - name: HELM_GATEWAY_EVM_MAX_FEE_GWEI
+              value: {{ int64 $g.evmWallet.maxFeeGwei | quote }}
+            - name: HELM_GATEWAY_EVM_KEY_FILE
+              value: "/var/run/secrets/helm-gateway-evm-wallet/accounts-key"
+            {{- end }}
             {{- if $g.pages.existingSecret }}
             - name: HELM_GATEWAY_PAGES_ENDPOINT
               value: {{ $g.pages.endpoint | quote }}
@@ -277,6 +315,11 @@ spec:
               readOnly: true
             - name: connect-keys
               mountPath: /var/run/secrets/helm-gateway-connect
+              readOnly: true
+            {{- end }}
+            {{- if $g.evmWallet.enabled }}
+            - name: evm-wallet
+              mountPath: /var/run/secrets/helm-gateway-evm-wallet
               readOnly: true
             {{- end }}
             {{- if $g.pages.existingSecret }}
@@ -387,6 +430,19 @@ spec:
           secret:
             secretName: {{ $g.connect.secret | quote }}
             defaultMode: 256
+        {{- end }}
+        {{- if $g.evmWallet.enabled }}
+        - name: evm-wallet-source
+          secret:
+            secretName: {{ $g.evmWallet.existingSecret | quote }}
+            defaultMode: 256
+            items:
+              - key: accounts-key
+                path: accounts-key
+        - name: evm-wallet
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
         {{- end }}
         {{- if $g.pages.existingSecret }}
         - name: pages

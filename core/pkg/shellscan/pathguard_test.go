@@ -553,7 +553,7 @@ func TestPathGuardRefusesAGlobOutsideTheGrammarWhereItCanReach(t *testing.T) {
 		{f.data, "[a-z]*", `"["`, true},
 		{filepath.Join(f.data, "receipts"), "[a-z]*", `"["`, true},
 		{"", "[a-z]*", `"["`, true},
-		{copies, `*.see\d`, "a copy of HELM signing material", true},
+		{copies, `*.see\d`, "a copy of Kernel signing material", true},
 		{empty, "*.see[]d]", "", false},
 		{empty, "!**/node_modules/**", "", false},
 		{filepath.Join(empty, "absent"), "[ab]*", "", false},

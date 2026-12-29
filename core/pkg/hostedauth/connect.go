@@ -182,7 +182,7 @@ func RunConnect(opts ConnectOptions) (ConnectResult, error) {
 		return ConnectResult{}, err
 	}
 
-	fmt.Fprintf(opts.Stdout, "\nTo connect this machine, approve it in the HELM Console:\n\n")
+	fmt.Fprintf(opts.Stdout, "\nTo connect this machine, approve it in HELM:\n\n")
 	fmt.Fprintf(opts.Stdout, "  1. Open: %s\n", code.VerificationURI)
 	fmt.Fprintf(opts.Stdout, "  2. Enter code: %s\n\n", code.UserCode)
 	if err := opts.OpenBrowser(verificationTarget(code)); err == nil {
@@ -311,7 +311,7 @@ func pollDeviceToken(opts ConnectOptions, base string, code deviceCodeResponse) 
 		case "expired_token":
 			return machineTokenResponse{}, errors.New("device authorization expired before it was approved; run connect again")
 		case "access_denied":
-			return machineTokenResponse{}, errors.New("device authorization was denied in the Console")
+			return machineTokenResponse{}, errors.New("device authorization was denied in HELM")
 		case "invalid_grant":
 			return machineTokenResponse{}, errors.New("device authorization is invalid or was already used; run connect again")
 		default:

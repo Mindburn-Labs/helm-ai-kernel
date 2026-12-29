@@ -92,7 +92,7 @@ func IsListenerVerb(name string, args []string) bool {
 		return !hasFlag(args, "--dry-run")
 	case "setup":
 		return hasFlag(args, "--quickstart") && !hasFlag(args, "--dry-run")
-	case "dev", "proxy", "spend-proxy", "connect", "login", "up":
+	case "console", "dev", "proxy", "spend-proxy", "connect", "login", "up":
 		return true
 	case "mcp":
 		return hasExactArg(args, "serve") || hasExactArg(args, "bridge")

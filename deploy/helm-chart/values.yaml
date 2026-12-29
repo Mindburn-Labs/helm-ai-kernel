@@ -558,6 +558,15 @@ gateway:
     # credential-keys init), and each client secret the connect file names.
     # The gateway does not start without keys.json.
     secret: ""
+  # Agent wallet. Only a local chain (31337) or BNB Smart Chain Testnet (97).
+  # Set all four fields when enabling. Keep RPC credentials and account
+  # material out of values. See README.md for Secret keys and rotation.
+  evmWallet:
+    enabled: false
+    chainId: 0
+    tokens: []
+    maxFeeGwei: 0
+    existingSecret: ""
   # Public pages (docs/architecture/gateway-effect-api.md, "Public pages"):
   # publish, close and attach a host. All five are set, or none.
   pages:

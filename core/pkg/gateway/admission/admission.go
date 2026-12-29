@@ -164,7 +164,8 @@ const MaxTransaction = 2 * time.Minute
 type Config struct {
 	// ProjectionDirectory is a read-only mount for signed descriptors and immutable snapshots.
 	ProjectionDirectory string
-	// PermitTTL is how long an issued permit stays claimable. Default 10m.
+	// PermitTTL is how long an issued permit stays claimable, unless a mandate it
+	// rests on ends before. Default 10m.
 	PermitTTL time.Duration
 	// ApprovalWindow bounds how long an escalation stays pending; a
 	// requested approval_expires_at is clamped to it. Default 24h.
@@ -819,6 +820,14 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 				return err
 			}
 		}
+		// The provider carries out an act until the permit's end, so a permit never
+		// outlasts a mandate it rests on.
+		expires := now.Add(s.cfg.PermitTTL)
+		for _, m := range auth.chain {
+			if m.Terms.ValidUntil.Before(expires) {
+				expires = m.Terms.ValidUntil
+			}
+		}
 		permitID, err := uuid.NewV7()
 		if err != nil {
 			return err
@@ -829,12 +838,12 @@ func (s *Service) admit(ctx context.Context, tx *sql.Tx, caller Caller, in Propo
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO authority_permits (tenant_id, permit_id, attempt_id, argument_digest, authority_versions, expires_at)
 			VALUES ($1, $2, $3, $4, $5, $6)`,
-			caller.TenantID, permitID, attemptID, argumentDigest, versions, now.Add(s.cfg.PermitTTL)); err != nil {
+			caller.TenantID, permitID, attemptID, argumentDigest, versions, expires); err != nil {
 			return err
 		}
 		// A permit nobody uses is cleared when it lapses.
 		if err := s.enqueue(ctx, tx, Job{Kind: JobExpire, TenantID: caller.TenantID, WorkspaceID: caller.WorkspaceID,
-			AttemptID: attemptID, RunAt: now.Add(s.cfg.PermitTTL)}); err != nil {
+			AttemptID: attemptID, RunAt: expires}); err != nil {
 			return err
 		}
 		return s.recordDecision(ctx, tx, decisionWrite{tenantID: caller.TenantID, attemptID: attemptID, from: from, state: "ADMITTED",

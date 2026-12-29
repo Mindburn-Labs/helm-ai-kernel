@@ -40,23 +40,24 @@ func printFrontDoor(out io.Writer) {
 	renderer.WriteTimeline("Your first governed-agent run", []ui.Step{
 		{
 			Status: ui.StatusWait,
-			Title:  "Start the local Kernel",
-			Detail: "helm-ai-kernel quickstart. It listens on this computer only.",
-		},
-		{
-			Status: ui.StatusWait,
 			Title:  "Connect the coding agent you use",
-			Detail: "helm-ai-kernel setup codex, helm-ai-kernel setup claude-code, helm-ai-kernel setup hermes --scope user, or helm-ai-kernel setup deepseek --scope user. Interactive terminals show the scoped change before confirmation.",
+			Detail: "helm-ai-kernel setup claude-code. The same with codex, with hermes --scope user and with deepseek --scope user. You see each change before it is made.",
 		},
 		{
 			Status: ui.StatusWait,
-			Title:  "Review live decisions when they need you",
-			Detail: "helm-ai-kernel watch. Approve or deny only after the complete server-derived ceremony is shown.",
+			Title:  "See everything it does",
+			Detail: "helm-ai-kernel console. Every act as it happens, with its signed receipt, on this computer only.",
+		},
+		{
+			Status: ui.StatusWait,
+			Title:  "Say what it may not do",
+			Detail: `helm-ai-kernel rules draft "Never push to main" shows what that would have stopped. Turn it on there or in the console.`,
 		},
 	})
 	renderer.WriteCompletion(ui.CompletionCard{
 		Title: "Useful next commands",
 		Fields: []ui.KeyValue{
+			{Key: "Gateway", Value: "helm-ai-kernel quickstart  (the local Kernel, for agents that reach tools through it)"},
 			{Key: "Inspect", Value: "helm-ai-kernel mcp scan  (the MCP servers that this computer configures)"},
 			{Key: "Receipts", Value: "helm-ai-kernel receipts status  (list|show|verify|export; tail needs --agent)"},
 			{Key: "Automation", Value: "helm-ai-kernel help --json"},

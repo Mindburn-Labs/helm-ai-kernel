@@ -44,13 +44,16 @@ helm-ai-kernel
 helm-ai-kernel setup status --format json
 helm-ai-kernel setup status cursor --format json
 helm-ai-kernel setup claude-code --dry-run --format json
-helm-ai-kernel setup repair claude-code --scope project --dry-run
+helm-ai-kernel setup repair claude-code --dry-run
 helm-ai-kernel setup remove claude-code --scope project --dry-run
 helm-ai-kernel setup --client cursor --print-config
 ```
 
 Inspect first. Apply, repair, and remove require `--dry-run` or explicit
-`--yes` / typed APPROVE. Cursor/VS Code status names the documented config
+`--yes` / typed APPROVE. Without `--scope`, `setup repair` looks at every
+install that has the hook: the one of this project and the one of your user
+account. Where neither is set up it changes nothing and prints the command that
+sets one up. Cursor/VS Code status names the documented config
 path and never claims the editor loaded HELM. Windsurf is print-config-only.
 
 Setup JSON reports `client_state` and a projected `lifecycle`
@@ -66,6 +69,66 @@ only; it does not write MCP. DeepSeek setup writes a Kernel hook file and
 points the stock DSH `dsh-hooks-claude-code` bridge `configPath` at it; it
 does not add a HELM-native agent runtime and does not claim
 `npx @deepseek-ai/dsh web` sees DENY.
+
+## Rules for coding agents
+
+| Command | Purpose |
+| --- | --- |
+| `helm-ai-kernel rules list` | The rules that are on. Exits 1 when the hook cannot trust them and refuses every call. |
+| `helm-ai-kernel rules check --rule <file>` | Say in plain words what a rule means. |
+| `helm-ai-kernel rules try --rule <file> --calls <calls.ndjson>` | Say what a rule would have done to recorded hook payloads. `--policy-profile` names the profile the hook is installed with. |
+| `helm-ai-kernel rules on --rule <file>` | Turn a rule on. `--last` turns the last sound rules on again. |
+| `helm-ai-kernel rules off --id <rule-id>` | Turn a rule off. `--all` turns every rule off. |
+| `helm-ai-kernel rules waiting` | The calls that wait for your answer. |
+| `helm-ai-kernel rules yes --call <call-id>` | Let a call that waits run once, within 15 minutes. |
+| `helm-ai-kernel rules no --call <call-id>` | Refuse a call that waits. |
+
+Every command takes `--json` and `--data-dir`; `--rule -` reads standard input.
+`on`, `off`, `yes` and `no` need a terminal and a typed `APPROVE` or `DENY`.
+[A person's rules](workstation-governance.md#a-persons-rules) describes a rule
+and says what rules do not stop.
+
+## Kernel console
+
+```bash
+helm-ai-kernel console
+```
+
+The command opens the Kernel console, a page on this computer. It needs no account
+and no server of ours. It shows every call that your coding
+agents asked for, what the hook answered and the receipt of each, live. There
+you also write a rule in your own words, see which of the recorded calls it
+would have stopped, turn it on, and answer the calls that wait for you.
+
+A call that can do harm, such as a read of a secret, a delete outside the project
+or a release, says so first. A call that was stopped because it would have emptied
+a database names the server, the file and the line. While the page is open, a call that waits holds the
+agent of Claude Code and Codex for up to two minutes: say yes, and it goes on by
+itself. The call an agent stands at comes before those it went on without. A call
+that HELM blocks by default can be allowed from the page, for that command alone.
+The bell lets your browser notify you when something waits while the page is out
+of sight; the notification names the agent and the project, not the command.
+
+Calls of one kind that wait for the same rule stand on one card, and one yes covers the calls whose words you see there.
+A call that one line cannot show whole has to be opened before a yes.
+After three yes to one kind the page offers to stop asking about it. The page
+shows a long record at once and checks its signatures while you read; until a
+record is checked, nobody can say yes to its call.
+
+| Flag | Meaning |
+| --- | --- |
+| `--data-dir` | The HELM state to show. Without it, the one that the installed hook names. |
+| `--policy-profile`, `--signing-seed-file` | The profile and the key of the hook. Without them, those that the installed hook names. |
+| `--port` | The port on `127.0.0.1`, 7717 by default; any free one when it is in use. |
+| `--no-open` | Print the link and open no browser. |
+
+It is off until you start it and stops with `Ctrl+C`. It listens on `127.0.0.1`
+only and answers only the page that its one-time link opened. A new link ends the
+one before it, and a page whose console has stopped gives its key up. The page
+asks nothing from another host. When you choose a model to read your sentence, that
+model gets the sentence and the names of the programs and tools that your agents
+have used; without a model the sentence is read on this computer. A program that
+runs with your rights can still act as you, as it can with the `rules` commands.
 
 ## MCP Authorization Commands
 
@@ -120,6 +183,8 @@ helm-ai-kernel receipts export --evidence DIR --out DIR
 helm-ai-kernel receipts tail --agent <session-id>
 helm-ai-kernel workstation verify-decision --receipt <receipt.json>
 helm-ai-kernel workstation verify-decision --receipt <receipt.json> --trusted-public-key-file <expected-ed25519-public-key>
+helm-ai-kernel workstation verify-calls
+helm-ai-kernel workstation verify-calls --journal <calls.ndjson> --trusted-public-key-file <expected-ed25519-public-key>
 helm-ai-kernel verify receipt --receipt <receipt.v5.json> --trusted-public-key-file <expected-ed25519.pub>
 ```
 

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.helm.mindburn.run/workstation/call_question.v1.schema.json",
+  "title": "HELM Workstation Call Question v1",
+  "description": "helm.workstation.call-question.v1: a tool call that an ask rule holds back, as the hook puts it to the person. It is the payload of a DSSE envelope whose payloadType is this name, signed over the exact RFC 8785 bytes with the workstation key. It gives no right: the answer to it is a call approval. Every member is present.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["question_version", "question_id", "call_ids", "request", "possible", "files_open", "asked_at", "held_until", "said_yes"],
+  "properties": {
+    "question_version": { "const": "helm.workstation.call-question.v1" },
+    "question_id": {
+      "type": "string",
+      "pattern": "^question_[0-9a-f]{32}$",
+      "description": "The question that the person reads and answers. A change of the rules keeps it only when the very same rules ask, and a no ends it."
+    },
+    "call_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^hookcall_[0-9a-f]{32}$" },
+      "description": "The call_id of each WAITING call record of this call, oldest first."
+    },
+    "request": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The call that waits, and what an answer to it is bound to.",
+      "required": ["client", "session_id", "workspace", "tool", "input_sha256", "rule_set_sha256", "ask_rules", "files_sha256"],
+      "properties": {
+        "client": { "type": "string", "minLength": 1 },
+        "session_id": { "type": "string" },
+        "workspace": { "type": "string" },
+        "tool": { "type": "string" },
+        "input_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "SHA-256 of the canonical (RFC 8785) tool input."
+        },
+        "rule_set_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "description": "The rule set the call was judged with."
+        },
+        "ask_rules": {
+          "type": "string",
+          "pattern": "^rule_[0-9a-f]{16}(,rule_[0-9a-f]{16})*$",
+          "description": "The ids of the rules that asked, sorted and joined by commas. When another rule asks about the call too, a yes to it is no longer enough."
+        },
+        "files_sha256": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64})?$",
+          "description": "One digest of the names and contents of the files that were read to judge the call and of those that its words name, empty when there were none."
+        }
+      }
+    },
+    "possible": { "type": "boolean", "description": "True when the rules only may be about the call, because a part of it is computed when it runs." },
+    "files_open": { "type": "boolean", "description": "True when the call can use a file that files_sha256 does not cover: one whose name shows only when the call runs, a database, a log, the working directory itself, or more than is read. An answer is not bound to such a file." },
+    "asked_at": { "type": "string", "format": "date-time" },
+    "held_until": { "type": "string", "description": "RFC 3339 time until which the hook held the call for the answer, or empty when it did not." },
+    "said_yes": { "type": "boolean", "description": "True when the person has said yes. The question then stays only to go along with a change of the rules." }
+  }
+}

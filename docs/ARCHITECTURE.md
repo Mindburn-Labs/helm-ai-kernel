@@ -80,11 +80,27 @@ The public client surface is:
 - Rust SDK in `sdk/rust`
 - Java SDK in `sdk/java`
 
-The repository does not include Console source code, browser UI source, or bundled UI assets. It
-remains a headless kernel and API engine over the kernel contracts, CLI/API JSON
-output, SDKs, evidence bundles, and conformance reports. External frontends must
-integrate through the retained HTTP routes, OpenAPI schema, SDKs, CORS controls,
-receipts, and conformance fixtures.
+The repository does not include Console source code for organizations.
+It remains a headless kernel and API whose only page is the Kernel console below;
+the API itself serves no page. External frontends integrate through the
+retained HTTP routes, OpenAPI schema, SDKs, CORS controls, receipts, and
+conformance fixtures.
+
+## 6. Kernel Console
+
+`helm-ai-kernel console` is optional and off until a person starts it. It serves
+one page on `127.0.0.1` from the same binary (`core/pkg/localconsole/`): the call
+records that the pre-tool hook wrote on this computer, the checks of each
+receipt, and the rules a person turns on for their own coding agents. It is no
+part of `serve` or of a deployment, reads local files only, and takes no
+decision: the hook decides, and the page asks the hook's own code what a rule
+would do.
+
+It answers only requests that carry the key of the link it printed, come from
+its own origin and name its own address as host. The page asks nothing from
+another host. The one thing that can leave the computer is the sentence of a rule
+draft with the names of programs and tools seen, and only to the model that the
+person chooses for that draft; without a model the sentence is read locally.
 
 ## Directory Layout
 
@@ -99,7 +115,7 @@ receipts, and conformance fixtures.
 
 ## Non-Goals of the OSS Repo
 
-This repository does not present a hosted SaaS control plane, product UI
-surface, bundled viewer, or private operational material. The OSS shape is a
-kernel, its CLI, its API contracts, its SDKs, and release/conformance evidence
-for external clients.
+This repository does not present a hosted SaaS control plane, a product UI for
+organizations, or private operational material. The OSS shape is a kernel, its
+CLI with one local page, its API contracts, its SDKs, and release/conformance
+evidence for external clients.

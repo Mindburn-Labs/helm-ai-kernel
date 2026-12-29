@@ -2128,6 +2128,55 @@ The approval of a library publish covers the path of the file and not its
 content: a file that changes in the workspace after the approval is published as
 it is then.
 
+## On-chain agent wallet
+
+`adapters/evmwallet` pays from a wallet contract that belongs to the owner, on a
+test network (BNB Smart Chain Testnet, 97, or a local chain, 31337). The money is
+in the contract. The gateway has one account for each tenant and chain, which the
+owner names as the wallet's agent: it holds a little coin for fees and nothing
+else.
+
+| Effect type | Arguments | What it does |
+| --- | --- | --- |
+| `evm.agent_wallet.pay` | `chain_id`, `wallet`, `to`, `amount_micros`, `invoice`, `fee_limit_gwei` | `pay` on the contract |
+| `evm.agent_wallet.stop` | `chain_id`, `wallet`, `fee_limit_gwei` | `stop`: ends the session |
+
+The target of a payment is `eip155:{chain}:{wallet}:{to}`, so a mandate names its
+recipients. `amount_micros` is counted as `usd_micros`, whatever quote the caller
+sends, and a payment that no sum limit counts is refused.
+
+Two checks stand one behind the other. The gateway holds the mandate, its limits,
+the approval and the stop. The contract holds the owner's session: recipients, a
+total, an end time, a sum from which the owner has to approve the invoice on the
+chain, and each invoice once. Whoever steals the gateway's secret still meets the
+contract. When the gateway is down nobody pays, and the owner ends the session
+(`stop`) or takes the money out (`withdraw`) from their own wallet app or a block
+explorer. That key is the owner's account on the chain. It is no way to sign in to
+HELM and HELM never has it.
+
+- **Prepare** reads the contract's code from every node. It has to be the known one
+  over a listed token, and to count that token by the token's own `decimals()`.
+  Then it asks a node to run the call. The contract's refusal comes back
+  before anything is signed.
+- **Dispatch** signs one transaction for an attempt and writes it to
+  `authority_chain_sends` before it is sent. A second dispatch of the attempt never
+  signs again. The contract refuses the transaction after the permit's end, which is
+  never later than the mandate's, so one that lands late moves nothing. An answer that does not come is `INDEFINITE`.
+- **Observe** asks every configured node for the finalized chain and takes an
+  outcome only when all show the same: the receipt of the written transaction, one
+  transfer of the exact amount and the wallet's record of the invoice. It is absent
+  only when a final block is past the deadline or the nonce was used by another
+  transaction. Everything else stays unknown and keeps its reservation.
+
+`GET /v1/agent-wallet` on the main listener, with a read token, answers what an
+owner's wallet app needs: the chain, the tenant's account, the listed tokens and
+the contract's code with the digest of its source. The control is CTL-075, with
+what it does not stop.
+
+An x402 payment is this effect with the amount the seller asks for. The wallet
+signs no free-form payment message, so an x402 seller that takes only a signed
+authorization cannot be paid from it.
+
 ## Public pages
 
 `adapters/page` publishes and closes a site's page and says which site answers a

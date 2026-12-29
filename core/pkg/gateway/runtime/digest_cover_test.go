@@ -20,6 +20,8 @@ import (
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts/actuators"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/evmwallet"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/evmwallet/evm"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/github"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/lift"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/gateway/adapters/page"
@@ -59,9 +61,11 @@ func everyAdapter(t *testing.T) map[string]adapters.Adapter {
 	must(err)
 	ton, err := tonacton.New(tonacton.Config{Binary: "/acton", WorkspaceRoot: "/work", Chain: noChain{}, Isolation: []string{"/isolate"}})
 	must(err)
+	wallet, err := evmwallet.New(evmwallet.Config{DB: db, ChainID: 97, Nodes: []string{"https://node.example"}, Tokens: []evm.Address{{1}}, MaxFeeGwei: 1})
+	must(err)
 	return map[string]adapters.Adapter{"adapters/github": github.New(), "adapters/provision": plans, "adapters/reassignment": grants,
 		"adapters/sandbox": sandboxes, "adapters/tonacton": ton, "modelgw": modelgw.NewAdapter(),
-		"adapters/lift": new(lift.Adapter), "adapters/page": new(page.Adapter)}
+		"adapters/evmwallet": wallet, "adapters/lift": new(lift.Adapter), "adapters/page": new(page.Adapter)}
 }
 
 func TestEveryEffectTypeIsNamedInItsSignedArguments(t *testing.T) {

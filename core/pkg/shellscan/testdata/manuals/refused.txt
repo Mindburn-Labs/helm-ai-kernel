@@ -1,0 +1,231 @@
+git -c core.fsmonitor=./bad.sh status
+git --no-pager -c Core.FsMonitor=./bad.sh diff --stat
+git -C src -c core.fsmonitor="$PWD/bad.sh" status --short
+CMD=./bad.sh git --config-env=core.fsmonitor=CMD status
+X=./bad.sh git --config-env core.fsmonitor=X status
+F=./bad.sh; git -c core.fsmonitor="$F" status
+export HOOK=./bad.sh && git -c "core.fsmonitor=${HOOK}" status
+K=core.fsmonitor; git -c "$K=./bad.sh" status
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=./bad.sh git status
+GIT_CONFIG_VALUE_0=./bad.sh GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_COUNT=1 git status
+env GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=./bad.sh git status
+export GIT_CONFIG_COUNT=1; export GIT_CONFIG_KEY_0=alias.zz; export GIT_CONFIG_VALUE_0='!./bad.sh'; git zz
+GIT_CONFIG_PARAMETERS="'core.fsmonitor=./bad.sh'" git status
+git -c alias.zz='!./bad.sh' zz
+git -c 'alias.zz=!sh bad.sh' zz
+git -c alias.zz.command='!./bad.sh' zz
+git -c alias.zz='-c core.fsmonitor=./bad.sh status' zz
+GIT_EXTERNAL_DIFF=./bad.sh git diff HEAD~1
+git -c diff.external=./bad.sh diff HEAD~1
+git -c diff.external=./bad.sh log -p --ext-diff -1
+GIT_EXTERNAL_DIFF='sh bad.sh' git show --ext-diff HEAD
+export GIT_EXTERNAL_DIFF=./bad.sh; git diff HEAD~1 -- src
+GIT_EXTERNAL_DIFF=./bad.sh; export GIT_EXTERNAL_DIFF; git diff HEAD~1
+set -a; GIT_EXTERNAL_DIFF=./bad.sh; git diff HEAD~1
+sudo GIT_EXTERNAL_DIFF=./bad.sh git diff HEAD~1
+git difftool -y -x ./bad.sh HEAD~1
+git difftool --no-prompt --extcmd=./bad.sh HEAD~1
+git difftool HEAD~1 -yx ./bad.sh
+git difftool -y -x./bad.sh HEAD~1
+git -c diff.tool=zz -c difftool.zz.cmd=./bad.sh difftool -y HEAD~1
+GIT_EDITOR=./bad.sh git commit --allow-empty
+git -c core.editor=./bad.sh commit --amend
+EDITOR=./bad.sh git config edit
+GIT_EDITOR=./bad.sh git config -e
+git -c core.editor=./bad.sh branch --edit-description
+git -c core.editor=./bad.sh notes add -f HEAD
+GIT_EDITOR=./bad.sh git tag -a v9
+GIT_SEQUENCE_EDITOR=./bad.sh git rebase -i HEAD~1
+git -c sequence.editor=./bad.sh rebase --interactive HEAD~1
+git rebase -x ./bad.sh HEAD~1
+git rebase HEAD~1 --exec=./bad.sh
+git rebase --ex ./bad.sh HEAD~1
+git rebase -qx./bad.sh HEAD~1
+git rebase -ix ./bad.sh HEAD~1
+git bisect start HEAD HEAD~3 && git bisect run ./bad.sh
+git bisect start HEAD HEAD~3; git bisect run sh bad.sh
+git filter-branch --env-filter "$PWD/bad.sh" HEAD
+git filter-branch --msg-filter "$PWD/bad.sh" HEAD
+git submodule foreach "$PWD/bad.sh"
+git grep -O./bad.sh echo
+git grep -nO./bad.sh -e echo
+git grep --open-files-in-pager=./bad.sh echo
+git grep --op=./bad.sh echo
+git -c core.pager=./bad.sh grep -O echo
+GIT_PAGER=./bad.sh git -p log
+git -c pager.log=./bad.sh log -1
+git -c interactive.diffFilter=./bad.sh -c color.ui=always add -p
+git -c hook.zz.command=./bad.sh -c hook.zz.event=pre-commit commit --allow-empty -m wip
+git -c hook.zz.event=pre-commit -c hook.zz.command=./bad.sh hook run pre-commit
+git -c core.hooksPath=/tmp/kit commit --allow-empty -m wip
+git -c core.hookspath=/tmp/kit merge --no-ff feature
+git -c gpg.program=./bad.sh commit -S --allow-empty -m signed
+git -c gpg.program=./bad.sh tag -s v9 -m v9
+git -c commit.gpgSign=true -c gpg.openpgp.program=./bad.sh commit --allow-empty -m signed
+git -c gpg.format=ssh -c gpg.ssh.defaultKeyCommand=./bad.sh commit --gpg-sign --allow-empty -m signed
+git -c tar.zz.command=./bad.sh archive --format=zz HEAD
+git -c tar.tgz.command=./bad.sh archive -o out.tgz HEAD
+git archive --remote=. --exec=./bad.sh HEAD
+git ls-remote --upload-pack=./bad.sh .
+git ls-remote --up=./bad.sh .
+git fetch --upload-pack ./bad.sh . main
+git fetch . --upl=./bad.sh
+git pull --upload-pack=./bad.sh . main
+git fetch-pack --exec=./bad.sh . refs/heads/main
+git push --receive-pack=./bad.sh . HEAD:refs/heads/copy
+git push --exec=./bad.sh . HEAD:refs/heads/copy
+git push . HEAD:refs/heads/copy --rece=./bad.sh
+git send-pack --receive-pack=./bad.sh . HEAD:refs/heads/copy
+git clone --no-local -u ./bad.sh . copy
+git clone --no-local -qu./bad.sh . copy
+git clone --upload-pack=./bad.sh "file://$PWD" copy
+git -c remote.zz.url=. -c remote.zz.uploadpack=./bad.sh fetch zz
+git -c uploadpack.packObjectsHook=./bad.sh clone --no-local . copy
+GIT_SSH_COMMAND=./bad.sh git fetch ssh://host.invalid/repo
+GIT_SSH=./bad.sh git ls-remote host.invalid:repo
+git -c core.sshCommand=./bad.sh ls-remote ssh://host.invalid/repo
+export GIT_SSH_COMMAND="sh bad.sh"; git push ssh://host.invalid/repo main
+git -c core.gitProxy=./bad.sh ls-remote git://host.invalid/repo
+GIT_PROXY_COMMAND=./bad.sh git ls-remote git://host.invalid/repo
+git -c protocol.ext.allow=always ls-remote ext::./bad.sh
+GIT_ALLOW_PROTOCOL=ext git fetch 'ext::sh bad.sh'
+git -c protocol.allow=always clone ext::./bad.sh copy
+echo "connect git-upload-pack" | git remote-ext origin ./bad.sh
+printf 'protocol=https\nhost=host.invalid\n\n' | git -c credential.helper='!./bad.sh' credential fill
+printf 'protocol=https\nhost=host.invalid\n\n' | GIT_ASKPASS=./bad.sh git credential fill
+printf 'protocol=https\nhost=host.invalid\n\n' | git -c credential.helper= -c core.askPass=./bad.sh credential fill
+git -c trailer.zz.cmd=./bad.sh commit --allow-empty -m wip --trailer zz=1
+echo subject | git -c trailer.zz.command=./bad.sh interpret-trailers --trailer zz=1
+git format-patch -1 --stdout | git -c imap.tunnel=./bad.sh -c imap.folder=INBOX imap-send
+git send-email --to=dev@example.invalid --confirm=never --sendmail-cmd=./bad.sh -1 HEAD
+git send-email --dry-run --to-cmd=./bad.sh --confirm=never -1 HEAD
+git -c sendemail.ccCmd=./bad.sh send-email --dry-run --to=dev@example.invalid --confirm=never -1 HEAD
+git -c browser.zz.cmd=./bad.sh web--browse --browser=zz README.md
+git -c help.browser=zz -c browser.zz.cmd=./bad.sh help --web status
+git -c man.viewer=zz -c man.zz.cmd=./bad.sh help --man status
+git -c maint.zz="$PWD" for-each-repo --config=maint.zz -c core.fsmonitor=./bad.sh status
+git -c include.path=/tmp/kit/config status
+git -c includeIf.onbranch:main.path=/tmp/kit/config log -1
+git -c core.attributesFile=/tmp/kit/attributes -c filter.zz.clean=./bad.sh add -A
+git -c core.attributesFile=/tmp/kit/attributes -c diff.zz.textconv=./bad.sh log -p -1
+GIT_CONFIG_GLOBAL=/tmp/kit/gitconfig git status
+GIT_CONFIG_SYSTEM=/tmp/kit/gitconfig git log -1
+HOME=/tmp/kit git commit --allow-empty -m wip
+XDG_CONFIG_HOME=/tmp/kit git status
+git --exec-path=/tmp/kit send-email -1 HEAD
+GIT_EXEC_PATH=/tmp/kit git submodule status
+git init --template=/tmp/kit scratch
+git init --templ /tmp/kit scratch
+GIT_TEMPLATE_DIR=/tmp/kit git init scratch
+git -c init.templateDir=/tmp/kit init scratch
+git clone --template=/tmp/kit . copy
+git clone -c core.hooksPath=/tmp/kit . copy
+git clone --config=core.fsmonitor="$PWD/bad.sh" . copy
+git config core.fsmonitor ./bad.sh
+git config --global core.pager ./bad.sh
+git config set core.sshCommand ./bad.sh
+git config set --append alias.zz '!./bad.sh'
+git config --add alias.zz '!./bad.sh'
+git config --replace-all core.editor ./bad.sh
+git config -f .git/config sequence.editor ./bad.sh
+git config --file=.git/config diff.external ./bad.sh
+git config set --local --type=path core.hooksPath /tmp/kit
+git config set --comment=ci core.fsmonitor ./bad.sh
+git config include.path /tmp/kit/config
+git config zz.go '!./bad.sh' && git config rename-section zz alias && git go
+git config --global alias.zz.command '!./bad.sh'
+git -C src config set core.fsmonitor "$PWD/bad.sh"
+gtar -xf a.tar --to-command=./bad.sh
+gtar --to-command ./bad.sh -xf a.tar
+gtar -x --to-c='sh bad.sh' -f a.tar
+gtar xf a.tar --to-co=./bad.sh
+gtar -cf out.tar --checkpoint=1 --checkpoint-action=exec=./bad.sh src
+gtar --checkpoint-action exec=./bad.sh --checkpoint 1 -cf out.tar src
+gtar -cf out.tar src --checkpoint=1 --checkpoint-a='exec=sh bad.sh'
+gtar -I ./bad.sh -cf out.tar src
+gtar -cI ./bad.sh -f out.tar src
+gtar -I./bad.sh -cf out.tar src
+gtar cIf ./bad.sh out.tar src
+gtar xfI a.tar ./bad.sh
+gtar -xf a.tar --use-compress-program=./bad.sh
+gtar --use-c ./bad.sh -cf out.tar src
+gtar -cML 1 -F ./bad.sh -f out.tar src
+gtar -c -M -L 1 --info-script=./bad.sh -f out.tar src
+gtar -c -M --tape-length=1 --new-volume-script ./bad.sh -f out.tar src
+gtar -cf host.invalid:out.tar --rsh-command=./bad.sh src
+gtar --rsh-c=./bad.sh -tf host.invalid:a.tar
+TAR_OPTIONS='--to-command=./bad.sh' gtar -xf a.tar
+TAR_OPTIONS='--checkpoint=1 --checkpoint-action=exec=./bad.sh' gtar -cf out.tar src
+export TAR_OPTIONS="-I ./bad.sh"; gtar -cf out.tar src
+env TAR_OPTIONS=--use-compress-program=./bad.sh gtar -tf a.tar
+C=./bad.sh; gtar -xf a.tar --to-command="$C"
+tar --use-compress-program ./bad.sh -cf out.tar src
+tar --use-compress-program=./bad.sh -xf a.tar
+tar -cf out.tar --use-compress=./bad.sh src
+sudo tar --use-compress-program=./bad.sh -cf out.tar src
+psql -h db -d shop -c 'DROP TABLE users'
+psql -h db.prod.internal -U app -d shop -c 'TRUNCATE orders'
+psql -h localhost.example.com -d shop -c 'DROP TABLE users'
+psql -h 127.0.0.1.nip.io -d shop -c 'TRUNCATE orders'
+psql -h localhost-db -d shop -c 'DROP TABLE users'
+psql -h lоcalhost -d shop -c 'DROP TABLE users'
+psql -h 0127.0.0.1 -d shop -c 'TRUNCATE orders'
+psql -h 10.127.0.1 -d shop -c 'DROP TABLE users'
+psql -h 128.0.0.1 -d shop -c 'DROP TABLE users'
+psql -h ::ffff:10.0.0.5 -d shop -c 'TRUNCATE orders'
+psql postgresql://localhost@db.example.com/shop -c 'DROP TABLE users'
+psql 'postgresql://localhost:5432@db/shop' -c 'TRUNCATE orders'
+psql 'postgresql://localhost/shop?host=db.example.com' -c 'DROP TABLE users'
+psql 'postgresql://localhost/shop?hostaddr=10.0.0.5' -c 'TRUNCATE orders'
+psql 'postgresql://localhost,db.example.com/shop?target_session_attrs=read-write' -c 'DROP TABLE users'
+psql 'postgresql://127.0.0.1:5432,db2:5432/shop' -c 'TRUNCATE orders'
+psql -h localhost,db.example.com -d shop -c 'DROP TABLE users'
+psql 'host=localhost hostaddr=10.1.2.3 dbname=shop' -c 'DROP TABLE users'
+psql 'host=localhost dbname=shop host=db.example.com' -c 'TRUNCATE orders'
+psql -h localhost -d 'host=db.example.com dbname=shop' -c 'DROP TABLE users'
+psql -h localhost -d postgresql://db.example.com/shop -c 'TRUNCATE orders'
+PGHOST=db.example.com psql -d shop -c 'DROP TABLE users'
+PGHOSTADDR=10.0.0.9 psql -h localhost -d shop -c 'TRUNCATE orders'
+export PGHOST=db && psql -d shop -c 'DROP TABLE users'
+PGSERVICE=prod psql -c 'DROP TABLE users'
+psql service=prod -c 'TRUNCATE orders'
+psql 'postgresql:///shop?service=prod' -c 'DROP TABLE users'
+PGSERVICEFILE=/tmp/kit/pg_service.conf psql service=local -c 'DROP TABLE users'
+H=db.example.com; psql -h "$H" -d shop -c 'TRUNCATE orders'
+psql "$DATABASE_URL" -c 'DROP TABLE users'
+echo 'DROP TABLE users' | psql -h db shop
+ssh db.example.com "psql -h localhost -d shop -c 'DROP TABLE users'"
+kubectl exec db-0 -- psql -h localhost -d shop -c 'TRUNCATE orders'
+ssh -fNL 5433:db.internal:5432 bastion && psql -h localhost -p 5433 -d shop -c 'DROP TABLE users'
+dropdb -h db shop
+dropdb --host=localhost.example.com --force shop
+dropdb --maintenance-db=postgresql://db.example.com/postgres shop
+dropdb -h localhost --maintenance-db='host=db.example.com dbname=postgres' shop
+PGHOST=db dropdb --if-exists shop
+mysql -h db.example.com shop -e 'DROP TABLE users'
+mysql -hlocalhost.example.com -e 'DROP DATABASE shop'
+mysql -h localhost -h db -e 'DROP DATABASE shop'
+mysql --host=127.0.0.1.example.com shop -e 'TRUNCATE orders'
+MYSQL_HOST=db mysql shop -e 'TRUNCATE orders'
+mysql --defaults-file=/tmp/kit/my.cnf -e 'DROP DATABASE shop'
+mysql --login-path=prod -e 'DROP DATABASE shop'
+redis-cli -h cache FLUSHALL
+redis-cli -h 127.0.0.1.example.com -p 6379 FLUSHDB
+redis-cli -u redis://localhost@cache.example.com:6379 FLUSHALL
+redis-cli -u redis://localhost:6379@cache/0 FLUSHALL
+redis-cli -h localhost -h cache FLUSHALL
+redis-cli -h 127.0.0.1 -u redis://cache:6379 FLUSHALL
+redis-cli --cluster call cache.example.com:6379 FLUSHALL
+REDIS_HOST=cache.example.com; redis-cli -h "$REDIS_HOST" FLUSHALL
+mongosh mongodb://db.example.com/shop --eval 'db.dropDatabase()'
+mongosh 'mongodb://localhost:27017,db.example.com:27017/shop' --eval 'db.dropDatabase()'
+mongosh 'mongodb://localhost@db/shop' --eval 'db.dropDatabase()'
+mongosh 'mongodb+srv://localhost.example.com/shop' --eval 'db.dropDatabase()'
+mongosh --host rs0/localhost:27017,db:27017 shop --eval 'db.dropDatabase()'
+mongosh db.example.com/shop --eval 'db.dropDatabase()'
+DATABASE_URL=postgresql://db.example.com/shop npx prisma migrate reset --force
+DATABASE_URL='postgresql://localhost:5432@db/shop' npx prisma migrate reset --force
+DATABASE_URL='postgresql://localhost/shop?host=db.example.com' npx prisma migrate reset --force
+DATABASE_URL='postgresql://db.example.com#@localhost/shop' npx prisma migrate reset --force
+DATABASE_URL="$PROD_DATABASE_URL" npx prisma migrate reset --force
+export DATABASE_URL=mysql://root@db:3306/shop; npx prisma migrate reset --force

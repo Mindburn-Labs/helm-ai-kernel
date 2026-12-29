@@ -65,8 +65,9 @@ func TestRun_Help(t *testing.T) {
 
 	assert.Equal(t, 0, exitCode)
 	assert.Contains(t, stdout.String(), "Your first governed-agent run")
-	assert.Contains(t, stdout.String(), "Start the local Kernel")
-	assert.Contains(t, stdout.String(), "Review live decisions when they need you")
+	assert.Contains(t, stdout.String(), "helm-ai-kernel setup claude-code")
+	assert.Contains(t, stdout.String(), "helm-ai-kernel console")
+	assert.Contains(t, stdout.String(), `helm-ai-kernel rules draft "Never push to main"`)
 	assert.Contains(t, stdout.String(), "helm-ai-kernel help --all")
 }
 
@@ -78,10 +79,9 @@ func TestRunNoArgsPrintsFrontDoor(t *testing.T) {
 	assert.Contains(t, stdout.String(), "helm-ai-kernel quickstart")
 	assert.NotContains(t, stdout.String(), "--console")
 	assert.Contains(t, stdout.String(), "helm-ai-kernel setup claude-code")
-	assert.Contains(t, stdout.String(), "helm-ai-kernel setup codex")
-	assert.Contains(t, stdout.String(), "setup hermes --scope user")
-	assert.Contains(t, stdout.String(), "setup deepseek --scope user")
-	assert.Contains(t, stdout.String(), "helm-ai-kernel watch")
+	said := strings.Join(strings.Fields(strings.ReplaceAll(stdout.String(), "|", "")), " ")
+	assert.Contains(t, said, "The same with codex, with hermes --scope user and with deepseek --scope user.")
+	assert.Contains(t, said, "helm-ai-kernel console")
 	assert.Contains(t, stdout.String(), "helm-ai-kernel help --json")
 	assert.Empty(t, stderr.String())
 }

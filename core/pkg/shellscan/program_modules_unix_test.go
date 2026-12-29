@@ -136,3 +136,14 @@ func TestScanKnowsTheModulesOfAKnownProgram(t *testing.T) {
 		}
 	}
 }
+
+// What a named pipe gives shows only when the call runs.
+func TestSeenDoesNotKnowWhatAPipeGives(t *testing.T) {
+	dir := t.TempDir()
+	if err := pipe(filepath.Join(dir, "pipe")); err != nil {
+		t.Fatal(err)
+	}
+	if _, every := ClassifyAt("cat pipe | sh", dir).Seen.FilesSHA256(); every {
+		t.Error("the pipe is said to be known")
+	}
+}

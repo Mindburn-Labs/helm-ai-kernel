@@ -451,7 +451,7 @@ func commandSectionSpecs() []commandSectionSpec {
 			ID:    "use-helm",
 			Title: "Use HELM",
 			Commands: []string{
-				"watch", "receipts", "mcp", "proxy", "spend-proxy", "local", "sandbox", "hook", "serve", "server", "dev", "scaffold", "shadow", "skills", "control-plane", "integrate", "health", "threat",
+				"console", "watch", "receipts", "mcp", "proxy", "spend-proxy", "local", "sandbox", "hook", "rules", "serve", "server", "dev", "scaffold", "shadow", "skills", "control-plane", "integrate", "health", "threat",
 			},
 		},
 		{
@@ -474,6 +474,7 @@ func commandSectionSpecs() []commandSectionSpec {
 func completionContexts() []completionContext {
 	return expandCompletionContexts([]completionContext{
 		{Path: []string{"completion"}, Candidates: []string{"bash", "zsh", "fish", "powershell"}},
+		{Path: []string{"console"}, Candidates: []string{"--data-dir", "--trusted-public-key-file", "--port", "--no-open"}},
 		{Path: []string{"help"}, Candidates: append([]string{"--all", "--json"}, completionWords()...)},
 		{Path: []string{"quickstart"}, Candidates: []string{"--addr", "--port", "--data-dir", "--reset", "--offline", "--profile", "claude", "codex", "mcp", "openai-compatible", "--json", "--dry-run", "--yes"}},
 		{Path: []string{"receipts"}, Candidates: []string{"status", "list", "show", "tail", "verify", "export"}},

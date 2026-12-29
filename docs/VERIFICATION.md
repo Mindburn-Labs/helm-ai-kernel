@@ -87,6 +87,23 @@ public key. A zero exit status requires `trusted: true` against the expected
 local key or an explicit `--trusted-public-key-file`; use the latter for a
 receipt copied between machines.
 
+For the record of every call the hook was asked about:
+
+```bash
+helm-ai-kernel workstation verify-calls
+```
+
+Each line of `~/.helm-ai-kernel/receipts/calls/<key>.ndjson` holds one signed
+`receipt.v5` receipt and the document whose SHA-256 it signs as `output_hash`
+([schema](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/protocols/json-schemas/workstation/call_binding.v1.schema.json)).
+The command checks every signature and link and counts the records that are
+missing between two others. A record also names the rule set that was in force,
+the rules that decided and the person's answer that let a call through; one
+answer that let two calls through is reported. The command exits 0 only when
+nothing is missing, changed or unreadable. It cannot show records that were cut
+off after the last one, or calls that the client never sent to the hook. With
+`--json` the answer says the same in `end_proven` and `not_shown`.
+
 For an EvidencePack, name the trust root that says whose signing key you
 expect:
 
@@ -456,17 +473,17 @@ decisions.
 
 ## Release Evidence
 
-Current source release target: `v0.15.0`.
+Current source release target: `v0.16.0`.
 
-The `v0.15.0` release is complete only after the listed local verification
+The `v0.16.0` release is complete only after the listed local verification
 assets appear on the GitHub release and verify locally.
 
 Check the GitHub release and local verification artifacts together:
 
-- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.15.0`
-- v0.15.0 Asset Contract
-- `v0.15.0.openvex.json`
-- `v0.15.0.json`
+- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.16.0`
+- v0.16.0 Asset Contract
+- `v0.16.0.openvex.json`
+- `v0.16.0.json`
 
 ### Verify Release Assets Locally
 

@@ -74,9 +74,11 @@ By default Codex also runs the action when a hook times out or its shell cannot
 start. Setup writes `"onFailure": "block"` into the HELM hook, and Codex 0.173.0
 and later then block it. Older versions ignore the field.
 
-A hook that has not answered after 20 seconds refuses the call itself, before
-the 30-second timeout. A frozen process cannot do that. Codex 0.173.0 and later
-block at the timeout; older versions run the action.
+A hook that has not decided after 20 seconds refuses the call itself. A call that
+waits for your yes in the open console is held for up to two minutes. Setup gives
+the hook a timeout of 150 seconds, so both end before it. A frozen process cannot
+do that. Codex 0.173.0 and later block at the timeout; older versions run the
+action.
 
 This was tried in Codex 0.174.0 on macOS with a stand-in model. The action ran
 after a yes. It was blocked after a refusal, and when the HELM program was
@@ -93,17 +95,21 @@ An older HELM program does not know `--explicit-allow`, so this command blocks
 every matched call with it, and an older `setup` does not recognise the command.
 Before you go back to an older release, run `setup remove` with this one.
 
-An install made by v0.14.1 or earlier has neither guard. To bring it up to date,
-run this in each project folder:
+An install made by v0.14.1 or earlier has neither guard, and one made by v0.15.0
+ends before you can answer a call that waits. To bring it up to date, run this in
+each project folder:
 
 ```bash
 helm-ai-kernel setup status
 ```
 
-It reports an old hook and prints the `setup repair` command for it. Leave the
-client name out: `setup status codex` looks only at the current project, calls an
-install for your whole user account `absent` and prints a repair for the project,
-and the old hook stays as it is. Codex skips a user or project
+```bash
+helm-ai-kernel setup repair codex --yes
+```
+
+The first reports an old hook. Leave the client name out there: `setup status
+codex` looks only at the current project. The second repairs every install that has
+the hook, the one of the project and the one of your user account. Codex skips a user or project
 hook that is new or changed until you approve it, so open `/hooks` in Codex
 after a setup or repair and approve the HELM hook. Until then it checks nothing.
 `codex exec` skips it without asking. HELM cannot see whether you have approved

@@ -8,10 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash"
 	"io"
+	"reflect"
+	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/shellscan"
 )
@@ -29,7 +34,10 @@ type preToolPayload struct {
 	Args           map[string]any `json:"args"`
 	SessionID      string         `json:"session_id"`
 	CWD            string         `json:"cwd"`
+	// ToolUseID is the client's own name for the call, where it sends one.
+	ToolUseID string `json:"tool_use_id"`
 
+	scan *hookScan // where the classifier leaves what it read of a command line
 	// scripts knows the scripts that run without being judged. The hook sets
 	// it; the client has no part in it.
 	scripts shellscan.ScriptTrust
@@ -88,13 +96,25 @@ func decodePreToolPayload(stdin io.Reader) (preToolPayload, error) {
 	reader := &hookPayloadReader{source: io.LimitReader(stdin, hookMaxInputBytes+1), digest: sha256.New()}
 	dec := json.NewDecoder(reader)
 	dec.UseNumber()
-	err := dec.Decode(&payload)
+	var raw json.RawMessage
+	err := dec.Decode(&raw)
 	if dec.InputOffset() > hookMaxInputBytes || (err != nil && reader.read > hookMaxInputBytes) {
 		return preToolPayload{}, &hookOversizedPayload{
 			sha256: "sha256:" + hex.EncodeToString(reader.digest.Sum(nil)),
 			bytes:  reader.read,
 			tool:   payloadToolName(reader.head.Bytes()),
 		}
+	}
+	if err == nil {
+		err = readOneWay(raw)
+	}
+	if err == nil {
+		dec = json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		err = dec.Decode(&payload)
+	}
+	if err == nil {
+		err = payload.agrees()
 	}
 	if err != nil {
 		return payload, fmt.Errorf("decode hook payload: %w", err)
@@ -112,6 +132,114 @@ func decodePreToolPayload(stdin io.Reader) (preToolPayload, error) {
 		payload.ToolInput = map[string]any{}
 	}
 	return payload, nil
+}
+
+// agrees refuses a payload that names the tool or its input twice, and not
+// alike: the client can run the one that was not judged.
+func (p preToolPayload) agrees() error {
+	if p.ToolName != "" && p.ToolNameCamel != "" && p.ToolName != p.ToolNameCamel {
+		return errors.New("tool_name and toolName differ")
+	}
+	var first map[string]any
+	for _, input := range []map[string]any{p.ToolInput, p.ToolInputCamel, p.Args} {
+		switch {
+		case input == nil:
+		case first == nil:
+			first = input
+		case !reflect.DeepEqual(first, input):
+			return errors.New("the payload has two inputs that differ")
+		}
+	}
+	return nil
+}
+
+// readOneWay refuses JSON that two programs can read differently: bytes that are
+// no UTF-8, half of a UTF-16 pair, and a member that is there twice. What is
+// judged, shown to the person and signed would then not be what the client runs.
+func readOneWay(raw []byte) error {
+	if !utf8.Valid(raw) {
+		return errors.New("the payload is not UTF-8")
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] != '\\' {
+			continue
+		}
+		if i++; raw[i] != 'u' {
+			continue
+		}
+		unit := escapedUnit(raw[i-1:])
+		if i += 4; !utf16.IsSurrogate(unit) {
+			continue
+		}
+		if utf16.DecodeRune(unit, escapedUnit(raw[i+1:])) == utf8.RuneError {
+			return errors.New("the payload has half of a character")
+		}
+		i += 6
+	}
+	type level struct {
+		names  map[string]bool // of an object, nil for a list
+		member bool            // the next token names a member
+	}
+	var open []level
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if n := len(open); n > 0 && open[n-1].member {
+			if name, ok := token.(string); ok {
+				if n == 1 {
+					name = payloadMember(name)
+				}
+				if open[n-1].names[name] {
+					return fmt.Errorf("the payload has the member %.40q twice", name)
+				}
+				open[n-1].names[name], open[n-1].member = true, false
+				continue
+			}
+		}
+		switch token {
+		case json.Delim('{'):
+			open = append(open, level{names: map[string]bool{}, member: true})
+			continue
+		case json.Delim('['):
+			open = append(open, level{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+		}
+		if n := len(open); n > 0 && open[n-1].names != nil {
+			open[n-1].member = true
+		}
+	}
+}
+
+// escapedUnit is the UTF-16 unit that "\uXXXX" stands for, or 0.
+func escapedUnit(text []byte) rune {
+	if len(text) < 6 || text[0] != '\\' || text[1] != 'u' {
+		return 0
+	}
+	unit, err := strconv.ParseUint(string(text[2:6]), 16, 16)
+	if err != nil {
+		return 0
+	}
+	return rune(unit)
+}
+
+// payloadMember is the member of preToolPayload that a name fills. The decoder
+// takes it in upper case and lower case alike.
+func payloadMember(name string) string {
+	for _, member := range []string{"tool_name", "toolName", "tool_input", "toolInput", "args", "session_id", "cwd", "tool_use_id"} {
+		if strings.EqualFold(name, member) {
+			return member
+		}
+	}
+	return name
 }
 
 // payloadToolName reads the tool name from the start of a payload that may

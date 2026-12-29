@@ -328,7 +328,8 @@ type claimInput struct {
 // claimRefusal is the dispatch claim's decision (ADR-0001 §1), pure: why the
 // claim is refused, or "" when the permit may be consumed. Order: an active
 // stop, an approval without the owner's passkey where one is required, an
-// approver who is no active human any more, the permit's expiry, any change to a row the permit was issued under
+// approver who is no active human any more, the permit's expiry unless a mandate
+// ended with it, any change to a row the permit was issued under
 // (conservative, ADR-0001 §5.4: even an unrelated widening; the caller
 // proposes again), then a link's validity window, which ends without a
 // version change.
@@ -342,7 +343,7 @@ func claimRefusal(in claimInput) contracts.ReasonCode {
 		return contracts.ReasonPrincipalInactive
 	case in.DisclosureDenied:
 		return contracts.ReasonInformationFlowDenied
-	case in.Expired:
+	case in.Expired && withinValidity(in.Chain, in.Now):
 		return contracts.ReasonPermitExpired
 	case in.PolicyChanged || !sameVersions(in.Permitted, in.Current):
 		return contracts.ReasonAuthorityChanged

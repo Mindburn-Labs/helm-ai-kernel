@@ -225,6 +225,13 @@ func TestPostgresNoGenesisPasskeyIsPlantedInATenantThatExists(t *testing.T) {
 	a.issuerApplies("", "v1", lists(withCredential(adminOwner, true, a.owner)))
 	a.serve(true)
 	a.chartGrants()
+	// The chart's bootstrap revokes TEMPORARY from PUBLIC; a deployment that
+	// does not is the case to prove, so the runtime role gets it here.
+	var role, database string
+	must(t, a.runtime.QueryRow(`SELECT current_user, current_database()`).Scan(&role, &database))
+	t.Cleanup(func() { _, _ = a.schemaOwner.Exec(`REVOKE TEMPORARY ON DATABASE ` + database + ` FROM ` + role) })
+	_, err = a.schemaOwner.Exec(`GRANT TEMPORARY ON DATABASE ` + database + ` TO ` + role)
+	must(t, err)
 
 	mine := passkey.New(t, passkey.ES256, ownerRPID)
 	proof := mine.Assert(t, admission.GenesisChallengeV1("tenant-a", adminOwner, mine.ID))

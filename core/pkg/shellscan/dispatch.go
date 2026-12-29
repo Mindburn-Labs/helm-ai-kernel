@@ -2,14 +2,54 @@ package shellscan
 
 import (
 	"fmt"
+	"os"
 	"path"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/netdest"
 )
 
+// foldsNames is true where the file system finds a program whatever the case of
+// its name: Git starts git.
+var foldsNames = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// ownCase are programs that this package knows by a capital letter, and words
+// that a shell carries out itself and only as they are written: as a program,
+// "Cd" changes no folder of the shell.
+var ownCase = names("rscript cd pushd popd set shift unset export declare typeset local readonly read alias unalias exit return exec trap break continue wait source . let mapfile readarray shopt")
+
+// asStarted is the word of a command with the name of the program that the
+// system starts for it.
+func (c *collector) asStarted(head wordTok) wordTok {
+	text := slashPath(head.text)
+	at := strings.LastIndexByte(text, '/') + 1
+	lower := strings.ToLower(text[at:])
+	if !foldsNames || head.dynamic || head.glob || lower == text[at:] || assignmentWord(head.text) || contains(ownCase, lower) || c.isWrittenPath(head.text) {
+		return head
+	}
+	if at > 0 {
+		file := c.normalizedPath(text)
+		installed := path.Base(path.Dir(file)) == ".bin" || slices.ContainsFunc([]string{"/bin", "/sbin", "/usr", "/opt"}, func(dir string) bool { return underDir(file, dir) })
+		if !installed && underDir(file, c.cwd) || extensionLanguages[path.Ext(lower)] != "" {
+			return head // a script of the project keeps its name
+		}
+		written, err := c.work.stat(file)
+		if err != nil {
+			return head
+		}
+		if found, err := c.work.stat(path.Join(path.Dir(file), lower)); err != nil || !os.SameFile(written, found) {
+			return head // this volume tells the two apart
+		}
+	}
+	head.text = head.text[:at] + lower
+	return head
+}
+
 func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
+	last, decided := -1, c.decisions
+	defer func() { c.seeEnd(last, decided) }()
 	if depth > maxWrapperDepth {
 		c.decideOrRefuseScript("wrapper nesting too deep to classify statically")
 		return
@@ -18,7 +58,11 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 		return
 	}
 	for len(args) > 0 {
-		head, given := args[0], args[1:]
+		last = c.see(args, via)
+		head, given := c.asStarted(args[0]), args[1:]
+		if head.text != args[0].text {
+			args = append([]wordTok{head}, given...)
+		}
 		if head.dynamic {
 			if c.script != nil {
 				c.classifyUnknownCommand(args, via, depth)
@@ -47,6 +91,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 			name = path.Base(cleaned)
 		}
 		if spec, ok := interpreterSpecFor(name); ok {
+			c.matchDatabases(args)
 			c.classifyInterpreter(name, args[1:], via, depth, spec)
 			return
 		}
@@ -74,6 +119,9 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 				}
 				if variable, value, _ := strings.Cut(args[0].text, "="); c.script == nil {
 					c.give(variable, wordTok{text: value})
+				}
+				if variable, value, _ := strings.Cut(args[0].markedText(), "="); true {
+					c.judgeVariable(variable, tokenOf(value), via, depth)
 				}
 				args = args[1:]
 			}
@@ -204,6 +252,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 					if c.script == nil {
 						c.give(name, wordTok{text: value})
 					}
+					c.judgeVariable(name, wordTok{text: value}, via, depth)
 					continue // VAR=value assignment
 				}
 				commandIdx = i
@@ -557,6 +606,7 @@ func (c *collector) classifyTokens(args []wordTok, via string, depth int) {
 			}
 			c.matchDestructive(cmd, args, via, depth)
 			c.matchScripts(name, args, via, depth)
+			c.matchDatabases(args)
 			if c.script != nil {
 				c.matchInScript(name, args, via, depth)
 			}

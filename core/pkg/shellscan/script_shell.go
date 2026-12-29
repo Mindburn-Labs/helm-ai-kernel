@@ -101,6 +101,9 @@ func newScriptContext(file string, args []wordTok, given map[string][]shellValue
 		temporary: map[string]bool{}, exported: map[string]bool{}, kept: map[string]bool{},
 	}
 	maps.Copy(s.vars.values, given)
+	for name := range given {
+		s.exported[name] = true // the shell hands on what it was given
+	}
 	s.vars.values["@"] = []shellValue{{words: markedTexts(args), list: true}}
 	return s
 }
@@ -116,9 +119,13 @@ func markedTexts(args []wordTok) []string {
 // readShell reads the text of a script into c, which has a scriptContext.
 func (c *collector) readShell(content, via string, depth int) {
 	if nestsTooDeep(content) {
+		c.work.loose = true
 		c.note(tooDeep)
 		return
 	}
+	// "**" goes down through folders in zsh, and in bash with this option.
+	c.work.loose = c.work.loose || c.work.naming && strings.Contains(content, "globstar")
+	c.work.exportsAll = c.work.exportsAll || c.work.naming && exportsLater.MatchString(content)
 	file, err := parseScript(content)
 	if err != nil {
 		c.script.unparsed = true
@@ -203,11 +210,13 @@ func isRepositoryRootCall(word *syntax.Word) bool {
 // the functions no line calls, with arguments that are not known, and traps.
 func (c *collector) finishShell(via string, depth int) {
 	s := c.script
+	loose := c.work.loose
 	for i := 0; i < len(s.declared); i++ {
 		if name := s.declared[i]; !s.called[name] {
 			c.enterFunction(name, []shellValue{{words: []string{markUnknown}, list: true, absent: true}}, via, depth)
 		}
 	}
+	c.work.loose = loose // Nothing calls these functions.
 	for i := 0; i < len(s.traps); i++ {
 		c.classifyString(s.traps[i], joinVia(via, "trap"), depth+1)
 	}
@@ -323,11 +332,17 @@ func (c *collector) visitScript(node syntax.Node, walk func(syntax.Node), via st
 		return true
 	case *syntax.DeclClause:
 		local := n.Variant.Value != "export" && n.Variant.Value != "readonly"
+		gives := givesVariables(n)
 		for _, arg := range n.Args {
+			c.nameAssigned(arg, gives)
+			if gives && arg.Naked && arg.Name != nil {
+				c.nameExported(arg.Name.Value)
+			}
 			c.assign(arg, local)
 			c.walkValues(arg, walk)
 			if !local && arg.Name != nil {
 				c.script.exported[arg.Name.Value] = true
+				c.judgeExported(arg.Name.Value, via, depth)
 			}
 		}
 		return true
@@ -381,15 +396,21 @@ func (c *collector) classifyScriptCall(call *syntax.CallExpr, via string, depth 
 	c.eachWorld(call, func() {
 		var args []wordTok
 		for _, word := range call.Args {
-			args = append(args, c.expandWord(word)...)
+			words := c.expandWord(word)
+			if len(words) == 1 && words[0].dynamic {
+				words[0].written = writtenWord(word, c.scriptValue)
+			}
+			args = append(args, words...)
 		}
 		// "X=1 command" sets X for the command alone.
 		before := map[string][]shellValue{}
 		for _, assign := range call.Assigns {
 			if assign.Name != nil {
 				before[assign.Name.Value] = c.alternatives(assign.Name.Value)
+				c.nameAssigned(assign, len(args) > 0)
 				c.assign(assign, false)
 				c.script.exported[assign.Name.Value] = true
+				c.judgeExported(assign.Name.Value, via, depth)
 			}
 		}
 		if len(args) > 0 {
@@ -482,7 +503,7 @@ func runsUnread(text, starts string) bool {
 // classifyRunText reads text that a command of a script runs as a shell.
 func (c *collector) classifyRunText(name, text, via string, depth int) {
 	if runsUnread(text, "\n;&|({") {
-		c.note(name + " runs text it reads from a file, the network or its input")
+		c.runsUnreadText(name + " runs text it reads from a file, the network or its input")
 		return
 	}
 	c.classifyString(text, via, depth+1)
@@ -772,7 +793,7 @@ func (c *collector) inputOf(stmt *syntax.Stmt) (*string, string) {
 // standard input, and refuses one that is not in the script.
 func (c *collector) readInput(name string, read func(text string)) {
 	if c.script.fed == nil {
-		c.note(name + " runs a program read from its input")
+		c.runsUnreadText(name + " runs a program read from its input")
 		return
 	}
 	read(*c.script.fed)

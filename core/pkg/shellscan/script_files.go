@@ -3,6 +3,7 @@ package shellscan
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,12 +55,34 @@ type workBudget struct {
 	scripted  []Command              // what the script files that were judged run
 	contents  map[string]readContent // see readScript
 	kept      int                    // bytes of them
-	absent    map[string]error       // folders near the root, and how looking for one failed
+	readings  map[string][sha256.Size]byte
+	mentioned map[string]bool // see Seen.FilesSHA256
+	// loose is true when the call can name a file that mentioned does not hold,
+	// digested counts the bytes read of those, and start is where the call runs.
+	loose    bool
+	digested int64
+	start    string
+	// naming is true while readAgain reads the call. lines are what nameText has
+	// read, and environ is that of the agent.
+	naming bool
+	// exportsAll is true when the text gives its commands every variable.
+	exportsAll bool
+	lines      map[string]bool
+	environ    map[string]string
+	absent     map[string]error // folders near the root, and how looking for one failed
 	// record is what the call changes of what the caller keeps, and recordNamed
 	// what its text names of it. instructions are the agent's own that it writes.
 	record, recordNamed string
-	typed               string // the command line, when it names one
+	typed               string // the command line
+	closed              bool   // no file is looked up or read
+	scriptCalls         []Call // Seen.InScripts
+	scriptKeys          map[string]bool
+	scriptWords         int
+	scriptUnread        bool
+	named               []Place // Seen.Named
+	namedKeys           map[string]bool
 	instructions        []string
+	databases           *databaseLook
 }
 
 const (
@@ -97,6 +120,9 @@ var lookUp = os.Stat
 // /home, and macOS asks its automounter for each of them, which takes up to a
 // fifth of a second.
 func (b *workBudget) stat(file string) (os.FileInfo, error) {
+	if b.closed {
+		return nil, fs.ErrNotExist
+	}
 	near := file
 	if names := strings.SplitN(file, "/", 4); len(names) == 4 && names[0] == "" {
 		near = strings.Join(names[:3], "/")
@@ -158,6 +184,10 @@ const (
 // judgeScript reads the file name runs as a program of language lang, or as
 // its first line says when lang is empty.
 func (c *collector) judgeScript(name wordTok, lang string, args []wordTok, how scriptHow, via string, depth int) {
+	// Seen holds the command that starts the script in full, whatever is found
+	// in the file.
+	decisions := c.decisions
+	defer func() { c.decisions = decisions }()
 	base := path.Base(slashPath(name.text))
 	file := nativePath(name.text)
 	if c.home != "" && strings.HasPrefix(file, "~/") {
@@ -251,6 +281,7 @@ func (c *collector) judgeFile(file, lang string, args []wordTok, how scriptHow, 
 		c.doubtTemporaries()
 		return
 	case written || c.mayRewrite && c.script == nil:
+		c.work.loose = true // What runs is not what is there now.
 		if c.script != nil {
 			refuse("is written, fetched or given to a program by an earlier command, so what runs is not what is read now")
 			return
@@ -424,7 +455,7 @@ func (c *collector) doubtTemporaries() {
 // also refuses the script: what cannot be read there would run unread.
 func (c *collector) decideOrRefuseScript(reason string) {
 	if c.script != nil {
-		c.note(reason)
+		c.runsUnreadText(reason)
 		return
 	}
 	c.decide(reason)
@@ -589,10 +620,19 @@ type readContent struct {
 }
 
 // readFile reads a regular file of at most limit bytes. A pipe or device is
-// not opened: reading it could block or consume what the call would read.
-func (b *workBudget) readFile(file string, limit int64) ([]byte, string) {
+// not opened: reading it could block or consume what the call would read. What
+// was read, or why it was not, goes into Seen.FilesSHA256, for the call was
+// judged with it.
+func (b *workBudget) readFile(file string, limit int64) (content []byte, problem string) {
+	defer func() {
+		if b.readings == nil {
+			b.readings = map[string][sha256.Size]byte{}
+		}
+		b.readings[fmt.Sprintf("%d %s", limit, file)] = sha256.Sum256(append([]byte(problem+"\x00"), content...))
+	}()
 	info, err := b.stat(file)
 	if err != nil {
+		b.loose = b.loose || !noSuchFile(err)
 		return nil, unopened(err)
 	}
 	if !info.Mode().IsRegular() {
@@ -601,17 +641,21 @@ func (b *workBudget) readFile(file string, limit int64) ([]byte, string) {
 	//nolint:gosec // G304: reading the script the caller is about to run is the purpose; the content is only searched.
 	handle, err := os.Open(file)
 	if err != nil {
+		b.loose = b.loose || !noSuchFile(err)
 		return nil, unopened(err)
 	}
 	defer func() { _ = handle.Close() }()
-	content, err := io.ReadAll(io.LimitReader(handle, limit+1))
+	content, err = io.ReadAll(io.LimitReader(handle, limit+1))
 	if err != nil {
+		b.loose = true
 		return nil, scriptUnreadable
 	}
 	if int64(len(content)) > limit {
+		b.name(file, "", true, false)
 		if isBinary(content) {
 			return content, ""
 		}
+		b.loose = true // What it names is not known.
 		return nil, "is too large to read"
 	}
 	return content, ""

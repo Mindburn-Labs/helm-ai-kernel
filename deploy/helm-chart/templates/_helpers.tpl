@@ -341,6 +341,15 @@ this, so a missing value fails `helm template` whichever object renders first.
 {{- if and $g.activity.sourcesFile (not $g.github.existingSecret) -}}
 {{- fail "gateway.activity.sourcesFile requires gateway.github.existingSecret" -}}
 {{- end -}}
+{{- $wallet := $g.evmWallet -}}
+{{- if $wallet.enabled -}}
+{{- if not (and $wallet.chainId $wallet.tokens $wallet.maxFeeGwei (trim (default "" $wallet.existingSecret))) -}}
+{{- fail "gateway.evmWallet needs chainId, tokens, maxFeeGwei and existingSecret when enabled" -}}
+{{- end -}}
+{{- if not .Values.podSecurityContext.fsGroup -}}
+{{- fail "gateway.evmWallet requires podSecurityContext.fsGroup to read the projected Secret as a non-root user" -}}
+{{- end -}}
+{{- end -}}
 {{- $pages := $g.pages -}}
 {{- if and (or $pages.endpoint $pages.bucket $pages.recordsBucket $pages.domain $pages.publicKeys $pages.existingSecret) (not (and $pages.endpoint $pages.bucket $pages.recordsBucket $pages.domain $pages.publicKeys $pages.existingSecret)) -}}
 {{- fail "gateway.pages needs endpoint, bucket, recordsBucket, domain, publicKeys and existingSecret together or not at all: helm-gateway does not start with some of them" -}}

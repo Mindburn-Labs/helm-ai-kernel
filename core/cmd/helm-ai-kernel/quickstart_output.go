@@ -91,4 +91,5 @@ func writeQuickstartReady(stdout io.Writer, prepared quickstartPrepared, bindAdd
 	fmt.Fprintf(stdout, "HELM quickstart ready\n\n")
 	fmt.Fprintf(stdout, "Kernel:  %s\n", localKernelOrigin(bindAddr, port))
 	fmt.Fprintf(stdout, "Policy:  %s\n\n", prepared.PolicyPath)
+	fmt.Fprintf(stdout, "Agents and tools call that address. To see what your coding agents do, open another terminal:\n  %s console\n\n", kernelCLIName)
 }

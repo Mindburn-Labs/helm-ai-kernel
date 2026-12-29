@@ -47,6 +47,22 @@ func TestTimelineUsesCompactASCIIFallbackAndWraps(t *testing.T) {
 	}
 }
 
+// A path that is too long breaks after a folder: a person copies its last name.
+func TestTimelineBreaksAPathAfterAFolder(t *testing.T) {
+	got := NewRenderer(nil, Capabilities{Width: 40}).Timeline("HELM setup", []Step{{
+		Status: StatusPass,
+		Title:  "configure the hook in /Users/jo/Code/a-rather-long-name/shop/.claude/settings.json",
+	}})
+	if !strings.Contains(got, "settings.json\n") {
+		t.Errorf("the name of the file is broken:\n%s", got)
+	}
+	for line := range strings.Lines(got) {
+		if line = strings.TrimSuffix(line, "\n"); utf8.RuneCountInString(line) > 40 {
+			t.Errorf("%q is wider than the terminal", line)
+		}
+	}
+}
+
 func TestCompletionUsesWideASCIICardAndChromeOnly(t *testing.T) {
 	var data, chrome bytes.Buffer
 	renderer := NewRenderer(NewStreams(&data, &chrome).Chrome, Capabilities{Width: 80})

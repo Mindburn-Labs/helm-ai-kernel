@@ -1,2 +1,9 @@
 bnbagent==0.5.1
 pytest==9.2.0
+
+# Not used here directly. The SDK's ranges let a resolver take releases of these with known faults.
+aiohttp==3.14.5
+certifi==2026.11.20
+idna==3.22
+pycryptodome==3.24.1
+web3==7.16.0

@@ -17,7 +17,23 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
 )
 
+// checkEmbeddedSignatureTrust also names the build provenance it does not check,
+// whatever its result is.
 func checkEmbeddedSignatureTrust(run *checkRun) CheckResult {
+	result := judgeEmbeddedSignatures(run)
+	if run.signatures == nil || len(run.signatures.provenance) == 0 {
+		return result
+	}
+	run.report.UncheckedProvenance = ProvenanceNotChecked(run.signatures.provenance, "`verify`")
+	if result.Pass {
+		result.Detail += "; " + run.report.UncheckedProvenance
+	} else {
+		result.Reason += "; " + run.report.UncheckedProvenance
+	}
+	return result
+}
+
+func judgeEmbeddedSignatures(run *checkRun) CheckResult {
 	count, err := countEmbeddedSignatureTrust(run.bundlePath, run.opts)
 	if err != nil {
 		return failed("embedded_signature_trust", fmt.Sprintf("cannot list the receipts and attestations of the pack: %v", err))
@@ -25,14 +41,18 @@ func checkEmbeddedSignatureTrust(run *checkRun) CheckResult {
 	run.signatures = &count
 	valid, selfAttested, signatures := count.valid, count.selfAttested, count.signatures
 	var reasons []string
+	if count.envelopes > 0 {
+		reasons = append(reasons, fmt.Sprintf("%d/%d embedded signatures are on DSSE envelopes, which this check does not verify: "+
+			"check the record of a coding agent's calls with `helm-ai-kernel workstation verify-calls --journal <file>`", count.envelopes, signatures))
+	}
 	switch {
-	case valid == signatures:
+	case valid+count.envelopes == signatures:
 	case count.notChecked > 0:
 		reasons = append(reasons, fmt.Sprintf("%d/%d embedded receipt or witness signatures were not verified, %d of them not checked: no signature_version. "+
 			"--allow-legacy-v4-receipts checks a dev-local MCP proof receipt that has none against the legacy V4 preimage; pass it only for a pack known to predate receipt.v5",
-			signatures-valid, signatures, count.notChecked))
+			signatures-valid-count.envelopes, signatures, count.notChecked))
 	default:
-		reasons = append(reasons, fmt.Sprintf("%d/%d embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone", signatures-valid, signatures))
+		reasons = append(reasons, fmt.Sprintf("%d/%d embedded receipt or witness signatures require a configured verifier; none are trusted by presence alone", signatures-valid-count.envelopes, signatures))
 	}
 	if len(count.unverified) > 0 {
 		reasons = append(reasons, "not verified in "+nameSome(count.unverified))
@@ -46,6 +66,9 @@ func checkEmbeddedSignatureTrust(run *checkRun) CheckResult {
 	}
 	if len(reasons) > 0 {
 		return failed("embedded_signature_trust", strings.Join(reasons, "; "))
+	}
+	if signatures == 0 && len(count.provenance) > 0 {
+		return notRun("embedded_signature_trust", "no receipt in the pack declares a signature that this check verifies")
 	}
 	if signatures == 0 {
 		return notRun("embedded_signature_trust", "no receipt or attestation in the pack declares a signature, and no configured witness key matches a witness signature")
@@ -77,6 +100,9 @@ type embeddedSignatures struct {
 	valid        int
 	selfAttested int // of valid, only against a key carried in the pack
 	notChecked   int // for want of a signature_version (legacyReceiptNotChecked)
+	envelopes    int // DSSE envelopes, none of them verified (DeclaresEnvelope)
+	// Files for which IsUncheckedProvenance holds. Their signatures are in no count.
+	provenance []string
 	// Files, by name: with a signature that did not verify, refused for their
 	// depth, and not read for another reason, which is given.
 	unverified, tooDeep, unread []string
@@ -84,7 +110,9 @@ type embeddedSignatures struct {
 
 // countEmbeddedSignatureTrust checks the signature of every receipt in the
 // pack's receipt files (ReceiptFiles) and in the JSON files of its attestations
-// directory. A file it cannot read fails the check.
+// directory. A file it cannot read fails the check, and so does an attestation for
+// which AttestationHoldsEnvelope holds. One for which IsUncheckedProvenance holds
+// is only named.
 func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (embeddedSignatures, error) {
 	var count embeddedSignatures
 	pack := openPack(bundlePath)
@@ -93,14 +121,24 @@ func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (embedde
 	if err != nil || pack.fs == nil {
 		return count, err
 	}
-	attestations, _, err := filesUnder(pack.fs, attestationDirs, isJSONFile)
+	attestations, _, err := filesUnder(pack.fs, attestationDirs, func(string) bool { return true })
 	if err != nil {
 		return count, err
 	}
 	for _, name := range append(files, attestations...) {
+		if isOtherAttestation(name) {
+			if err := count.addOtherAttestation(pack, name); err != nil {
+				count.unread = append(count.unread, err.Error())
+			}
+			continue
+		}
 		data, err := pack.readFile(name)
 		if err != nil {
 			count.unread = append(count.unread, err.Error())
+			continue
+		}
+		if IsUncheckedProvenance(name, data) {
+			count.provenance = append(count.provenance, name)
 			continue
 		}
 		before := count.signatures - count.valid
@@ -123,9 +161,36 @@ func countEmbeddedSignatureTrust(bundlePath string, opts VerifyOptions) (embedde
 	return count, nil
 }
 
+// addOtherAttestation counts an attestation without a JSON extension as one
+// envelope, if one stands in it. It parses only intotoProvenance.
+func (count *embeddedSignatures) addOtherAttestation(pack *packFiles, name string) error {
+	found, err := attestationHoldsEnvelope(pack.fs, name)
+	if err != nil || !found {
+		return err
+	}
+	if isIntotoProvenance(name) {
+		data, err := pack.readFile(name)
+		if err != nil {
+			return err
+		}
+		if IsUncheckedProvenance(name, data) {
+			count.provenance = append(count.provenance, name)
+			return nil
+		}
+	}
+	count.signatures++
+	count.envelopes++
+	count.unverified = append(count.unverified, name)
+	return nil
+}
+
 // addDocument counts the signature of one signed object, and the witness
 // signatures it has a configured key for.
 func (count *embeddedSignatures) addDocument(document map[string]any, opts VerifyOptions) {
+	if DeclaresEnvelope(document) {
+		count.signatures++
+		count.envelopes++
+	}
 	signed := DeclaresOwnSignature(document)
 	if receiptverify.ValidateReceiptDocument(document) != nil {
 		// The witness signatures are not looked at: the document already counts

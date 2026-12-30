@@ -5,12 +5,16 @@ package verifier
 import (
 	"bytes"
 	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier/packfs"
@@ -56,6 +60,175 @@ func utf16LE(text []byte) []byte {
 	return out
 }
 
+// callRecords returns the frozen record of two calls of a coding agent, and its
+// first line with another tool in the signed payload.
+func callRecords(t *testing.T) (journal, genuine, forged []byte) {
+	t.Helper()
+	journal, err := os.ReadFile(filepath.Join("..", "workstation", "testdata", "call_records.v1.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	genuine, _, _ = bytes.Cut(journal, []byte("\n"))
+	var envelope struct{ Payload []byte }
+	if err := json.Unmarshal(genuine, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	said := base64.StdEncoding.EncodeToString(envelope.Payload)
+	says := base64.StdEncoding.EncodeToString(bytes.Replace(envelope.Payload, []byte(`"tool":"Bash"`), []byte(`"tool":"Read"`), 1))
+	if says == said || !bytes.Contains(genuine, []byte(said)) {
+		t.Fatal("the record names no tool to change; the cases prove nothing")
+	}
+	return journal, genuine, bytes.Replace(genuine, []byte(said), []byte(says), 1)
+}
+
+// TestCallRecordIsNeverTakenForVerified: `verify` checks no DSSE signature, so
+// a pack with the record of a coding agent's calls does not pass, forged or
+// genuine. The reason names the file and the command that does check it.
+func TestCallRecordIsNeverTakenForVerified(t *testing.T) {
+	fx := newReceiptFilesFixture(t)
+	journal, genuine, forged := callRecords(t)
+	in := func(line []byte, old, now string) []byte { return bytes.ReplaceAll(line, []byte(old), []byte(now)) }
+	for name, tc := range map[string]struct {
+		file string
+		data []byte
+	}{
+		"forged, attestation":                      {"07_ATTESTATIONS/calls.ndjson", forged},
+		"forged, attestation, second line":         {"07_ATTESTATIONS/calls.ndjson", append(append(bytes.Clone(fx.first), '\n'), forged...)},
+		"forged, attestation, .json":               {"07_ATTESTATIONS/calls.json", forged},
+		"forged, attestation, in an array":         {"07_ATTESTATIONS/calls.json", []byte("[" + string(forged) + "]")},
+		"forged, attestation, under a member":      {"07_ATTESTATIONS/calls.json", []byte(`{"calls":{"last":` + string(forged) + `}}`)},
+		"forged, attestation, other letter case":   {"07_ATTESTATIONS/calls.json", in(in(forged, "payloadType", "PayloadTYPE"), "signatures", "Signatures")},
+		"forged, attestation, only a payload type": {"07_ATTESTATIONS/calls.json", in(forged, `"signatures"`, `"sigs"`)},
+		"forged, attestation, only signatures":     {"07_ATTESTATIONS/calls.json", in(forged, `"payloadType"`, `"type"`)},
+		"forged, a receipt file":                   {"receipts/calls.ndjson", forged},
+		"forged, a receipt file of the other":      {"02_PROOFGRAPH/receipts/calls/k.ndjson", forged},
+		"forged, a receipt file, no extension":     {"receipts/calls", forged},
+		"forged, inside a genuine receipt":         {"receipts/r9.json", withMember(fx.first, `"call":`+string(forged))},
+		"forged, for the organization attestation": {"receipts/r9.json", withMember(fx.first, `"organization_runtime_decision_attestation":`+string(forged))},
+		"genuine, attestation":                     {"07_ATTESTATIONS/calls.ndjson", genuine},
+		"genuine, attestation, whole journal":      {"07_ATTESTATIONS/calls.ndjson", journal},
+		"genuine, a receipt file":                  {"receipts/calls.ndjson", genuine},
+		"genuine, no extension":                    {"07_ATTESTATIONS/calls", genuine},
+		"genuine, whole journal, no extension":     {"07_ATTESTATIONS/calls", journal},
+		"forged, .dsse":                            {"07_ATTESTATIONS/calls.dsse", forged},
+		"forged, .txt":                             {"07_ATTESTATIONS/calls.txt", forged},
+		"forged, .txt, in an array":                {"07_ATTESTATIONS/calls.txt", []byte("\n[" + string(forged) + "]")},
+		"forged, .txt, under a member":             {"07_ATTESTATIONS/sub/calls.txt", []byte(`{"calls":[` + string(forged) + `]}`)},
+		"forged, .txt, an escaped member":          {"07_ATTESTATIONS/calls.txt", in(forged, "payloadType", `payload\u0054ype`)},
+		"genuine, as provenance.dsse":              {"07_ATTESTATIONS/provenance.dsse", genuine},
+		"genuine, as provenance.json.bak":          {"07_ATTESTATIONS/provenance.json.bak", genuine},
+		"genuine, as provenance.json":              {"07_ATTESTATIONS/provenance.json", genuine},
+		"genuine, journal as provenance.jsonl":     {"07_ATTESTATIONS/provenance.jsonl", journal},
+		"genuine, journal as provenance.intoto":    {"07_ATTESTATIONS/provenance.intoto", journal},
+		"genuine, in a bundle as provenance.json":  {"07_ATTESTATIONS/provenance.json", []byte(`{"dsseEnvelope":` + string(genuine) + `}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := verifyTeamPackFiles(t, map[string][]byte{"receipts/r1.json": fx.first, tc.file: tc.data})
+			check := packCheck(t, report, "embedded_signature_trust")
+			if report.Verified || check.Status != CheckFailed || report.SignatureValidCount >= report.SignatureTotalCount {
+				t.Fatalf("the pack verified with the record of a call at %s: %s%s", tc.file, check.Detail, check.Reason)
+			}
+			if !strings.Contains(check.Reason, tc.file) || !strings.Contains(check.Reason, "workstation verify-calls") {
+				t.Errorf("the reason must name %s and workstation verify-calls, got %s", tc.file, check.Reason)
+			}
+		})
+	}
+}
+
+// TestBuildProvenanceIsNamedAndNotChecked: a build provenance under a name gate
+// G0 takes does not fail a pack for the signature that `verify` does not check,
+// and the report names it. An envelope in any other place, of any other type or
+// beside another signed object still fails the pack.
+func TestBuildProvenanceIsNamedAndNotChecked(t *testing.T) {
+	fx := newReceiptFilesFixture(t)
+	_, call, _ := callRecords(t)
+	const (
+		inToto = `{"payloadType":"application/vnd.in-toto+json","payload":"e30=","signatures":[{"keyid":"","sig":"AA=="}]}`
+		bundle = `{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","verificationMaterial":{"tlogEntries":[{"logIndex":"1"}]},"dsseEnvelope":` + inToto + `}`
+		file   = "07_ATTESTATIONS/provenance."
+	)
+	with := func(old, now string) string { return strings.Replace(inToto, old, now, 1) }
+	slsa := with("application/vnd.in-toto+json", "application/vnd.slsa.provenance+json")
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, []byte(inToto), "", "  "); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, tc := range map[string]struct{ file, data string }{
+		"in-toto":                      {file + "json", inToto},
+		"SLSA":                         {file + "json", slsa},
+		"Sigstore bundle":              {file + "json", bundle},
+		"JSON lines, one line":         {file + "jsonl", inToto + "\n"},
+		"JSON lines, both types":       {file + "jsonl", inToto + "\n\n" + slsa + "\n"},
+		"JSON lines, bundle and plain": {file + "jsonl", bundle + "\n" + inToto},
+		".intoto, one text":            {file + "intoto", indented.String()},
+		".intoto, lines":               {file + "intoto", bundle + "\n" + inToto + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := verifyTeamPackFiles(t, map[string][]byte{"receipts/r1.json": fx.first, tc.file: []byte(tc.data)})
+			check := packCheck(t, report, "embedded_signature_trust")
+			if !report.Verified || !check.Pass || report.SignatureValidCount != report.SignatureTotalCount {
+				t.Fatalf("the pack does not verify with its build provenance: %+v", report.Checks)
+			}
+			for _, said := range []string{check.Detail, report.UncheckedProvenance} {
+				if !strings.Contains(said, "signature is not checked by `verify`: "+tc.file) {
+					t.Errorf("the report must name %s as not checked, got %q", tc.file, said)
+				}
+			}
+		})
+	}
+
+	// Not as a pack: a file system that ignores case keeps the first spelling.
+	if IsUncheckedProvenance("07_attestations/provenance.json", []byte(inToto)) {
+		t.Error("a directory in another letter case is taken for the one gate G0 reads")
+	}
+
+	t.Run("the only signature", func(t *testing.T) {
+		check := packCheck(t, verifyTeamPackFiles(t, map[string][]byte{file + "json": []byte(inToto)}), "embedded_signature_trust")
+		if check.Status != CheckNotRun || !strings.Contains(check.Reason, "not checked by `verify`: "+file+"json") {
+			t.Errorf("got %+v, want a check that did not run and names the file", check)
+		}
+	})
+
+	for name, tc := range map[string]struct{ file, data string }{
+		"another name":                          {"07_ATTESTATIONS/build.json", inToto},
+		"a subdirectory":                        {"07_ATTESTATIONS/sub/provenance.json", inToto},
+		"among the receipts":                    {"02_PROOFGRAPH/receipts/provenance.json", inToto},
+		"name in another letter case":           {"07_ATTESTATIONS/Provenance.json", inToto},
+		"extension in another letter case":      {file + "INTOTO", inToto},
+		"another DSSE type":                     {file + "json", with("application/vnd.in-toto+json", "application/vnd.dsse.envelope.v1+json")},
+		"type in another letter case":           {file + "json", with("in-toto", "In-Toto")},
+		"member in another letter case":         {file + "json", with("payloadType", "PayloadType")},
+		"type that is not a string":             {file + "json", with(`"application/vnd.in-toto+json"`, `["application/vnd.in-toto+json"]`)},
+		"no type":                               {file + "json", with(`"payloadType":"application/vnd.in-toto+json",`, "")},
+		"type written twice":                    {file + "json", with("{", `{"payloadType":"application/vnd.in-toto+json",`)},
+		"a fourth member":                       {file + "json", with("{", `{"Payload":"e30=",`)},
+		"bundle with a signature of its own":    {file + "json", strings.Replace(bundle, "{", `{"signature":"00",`, 1)},
+		"after a line of text, no extension":    {"07_ATTESTATIONS/provenance", "a note\n" + inToto},
+		"written twice, no extension":           {"07_ATTESTATIONS/provenance", with("{", `{"payload":"e30=",`)},
+		"a member of its own beside the three":  {file + "json", with("{", `{"signature":"00",`)},
+		"cut off":                               {file + "json", inToto[:len(inToto)-1]},
+		"in an array":                           {file + "json", "[" + inToto + "]"},
+		"under another member":                  {file + "json", `{"attestation":` + inToto + `}`},
+		"lines, a HELM type on one":             {file + "jsonl", inToto + "\n" + string(call) + "\n"},
+		"lines, a HELM type on one of .intoto":  {file + "intoto", inToto + "\n" + string(call) + "\n"},
+		"lines, no envelope on one":             {file + "jsonl", inToto + "\n{}\n"},
+		"lines, a signed receipt on one":        {file + "jsonl", inToto + "\n" + string(fx.first) + "\n"},
+		"bundle, a HELM type":                   {file + "json", `{"dsseEnvelope":` + string(call) + `}`},
+		"bundle, a second envelope":             {file + "json", strings.Replace(bundle, "{", `{"other":`+string(call)+`,`, 1)},
+		"bundle, a forged receipt":              {file + "json", strings.Replace(bundle, "{", `{"receipt":`+string(fx.forged)+`,`, 1)},
+		"bundle, member in another letter case": {file + "json", strings.Replace(bundle, "dsseEnvelope", "DsseEnvelope", 1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := verifyTeamPackFiles(t, map[string][]byte{"receipts/r1.json": fx.first, tc.file: []byte(tc.data)})
+			check := packCheck(t, report, "embedded_signature_trust")
+			if report.Verified || check.Status != CheckFailed || !strings.Contains(check.Reason, tc.file) || report.UncheckedProvenance != "" {
+				t.Errorf("got %+v and %q, want a failed check that names %s", check, report.UncheckedProvenance, tc.file)
+			}
+		})
+	}
+}
+
 // TestForgedReceiptIsFoundWhereverThePackHoldsIt: a forged receipt fails its
 // pack in every place and shape a pack can hold one.
 func TestForgedReceiptIsFoundWhereverThePackHoldsIt(t *testing.T) {
@@ -64,10 +237,13 @@ func TestForgedReceiptIsFoundWhereverThePackHoldsIt(t *testing.T) {
 		t.Fatalf("the genuine pack does not verify; the cases prove nothing: %+v", report.Checks)
 	}
 	list := func(items ...[]byte) []byte { return []byte("[" + string(bytes.Join(items, []byte(","))) + "]") }
+	_, _, call := callRecords(t)
 	for name, tc := range map[string]struct {
 		file string
 		data []byte
 	}{
+		"a record of a call, as an attestation":                              {"07_ATTESTATIONS/calls.ndjson", call},
+		"a record of a call, among the receipts":                             {"02_PROOFGRAPH/receipts/calls.ndjson", call},
 		"beside the genuine receipt":                                         {"receipts/r9.json", fx.forged},
 		"in the other receipts directory":                                    {"02_PROOFGRAPH/receipts/r9.json", fx.forged},
 		"in a subdirectory":                                                  {"receipts/sub/r9.json", fx.forged},
@@ -227,9 +403,9 @@ func TestReceiptChecksReadEveryReceiptFile(t *testing.T) {
 	}
 }
 
-// TestSignatureCheckSkipsNoFileItCannotRead: a receipt or attestation file that
-// the signature check cannot list or read fails it, and the reason names the
-// file.
+// TestSignatureCheckSkipsNoFileItCannotRead: a receipt or attestation file, or
+// a directory of them, that the signature check cannot list or read fails it, and
+// the reason names it.
 func TestSignatureCheckSkipsNoFileItCannotRead(t *testing.T) {
 	fx := newReceiptFilesFixture(t)
 	for name, tc := range map[string]struct {
@@ -259,6 +435,18 @@ func TestSignatureCheckSkipsNoFileItCannotRead(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "07_ATTESTATIONS/more"},
+		"receipts directory that is a link": {func(t *testing.T, pack, _ string) {
+			writeRaw(t, pack, "elsewhere/r9.json", fx.forged)
+			if err := os.Symlink("elsewhere", filepath.Join(pack, "receipts")); err != nil {
+				t.Fatal(err)
+			}
+		}, "receipts is not read"},
+		"attestations directory that is a link": {func(t *testing.T, pack, _ string) {
+			writeRaw(t, pack, "elsewhere/r9.json", fx.forged)
+			if err := os.Symlink("elsewhere", filepath.Join(pack, "07_ATTESTATIONS")); err != nil {
+				t.Fatal(err)
+			}
+		}, "07_ATTESTATIONS is not read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pack, outside := outsideFixture(t)
@@ -268,6 +456,109 @@ func TestSignatureCheckSkipsNoFileItCannotRead(t *testing.T) {
 				t.Fatalf("status = %s (%s%s), want FAILED naming %s", result.Status, result.Detail, result.Reason, tc.named)
 			}
 		})
+	}
+}
+
+// TestLargeAttestationsWithoutAJSONExtensionPass: such a file is searched and not
+// parsed, so neither its size nor a path in it fails the pack. An envelope behind
+// 64 MiB of text is still found.
+func TestLargeAttestationsWithoutAJSONExtensionPass(t *testing.T) {
+	fx := newReceiptFilesFixture(t)
+	_, call, _ := callRecords(t)
+	const mib = 1 << 20
+	scan := make([]byte, 40*mib)
+	random := rand.New(rand.NewPCG(1, 2))
+	for i := 0; i < len(scan); i += 8 {
+		binary.LittleEndian.PutUint64(scan[i:], random.Uint64())
+	}
+	copy(scan, `%PDF-1.7 \u`)
+	text := func(size int) []byte {
+		return append([]byte("INFO C:\\users\\ci\n"), bytes.Repeat([]byte("INFO built one package\n"), size/23)...)
+	}
+	for name, tc := range map[string]struct {
+		file     string
+		data     []byte
+		verified bool
+	}{
+		"a scan of 40 MiB":            {"07_ATTESTATIONS/scan.pdf", scan, true},
+		"a log of 40 MiB":             {"07_ATTESTATIONS/build.log", text(40 * mib), true},
+		"a log over the read limit":   {"07_ATTESTATIONS/build.log", text(65 * mib), true},
+		"a call after the read limit": {"07_ATTESTATIONS/build.log", append(text(65*mib), call...), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			report := verifyTeamPackFiles(t, map[string][]byte{"receipts/r1.json": fx.first, tc.file: tc.data})
+			check := packCheck(t, report, "embedded_signature_trust")
+			if report.Verified != tc.verified || strings.Contains(check.Reason, tc.file) == tc.verified {
+				t.Errorf("verified = %v, want %v, and the reason %q", report.Verified, tc.verified, check.Reason)
+			}
+		})
+	}
+}
+
+// TestEnvelopeSearch: the search finds what encoding/json would bind to the two
+// members, wherever a read of the file ends.
+func TestEnvelopeSearch(t *testing.T) {
+	const payloadType = `"payloadType":`
+	for text, want := range map[string]bool{
+		`{"payloadType":"x","signatures":[]}`:                                                true,
+		`{"signatures":[],"payloadType":"x"}`:                                                true,
+		"\"PAYLOADTYPE\" \t\r\n: \"Signatures\"\n:":                                          true,
+		payloadType + `"\u0053\u0069\u0067natures":`:                                         true,
+		payloadType + `"signature\u017f":`:                                                   true,
+		payloadType + `"signature\u017F":`:                                                   true,
+		payloadType + "\"\u017fignature\u017f\":":                                            true,
+		`"\u0070\u0061\u0079\u006c\u006f\u0061\u0064\u0054\u0079\u0070\u0065":"signatures":`: true,
+		`"x"payloadType":"signatures":`:                                                      true,
+		`payloadType":"signatures":`:                                                         false,
+		`"payloadType","signatures":`:                                                        false,
+		`"payloadType"x:"signatures":`:                                                       false,
+		"\"payloadType\"\v:\"signatures\":":                                                  false,
+		`"payloadTypes":"signatures":`:                                                       false,
+		`"payloadTyp":"signatures":`:                                                         false,
+		payloadType + payloadType:                                                            false,
+		payloadType + `"signature\u01":`:                                                     false,
+		payloadType + `"signature\U0073":`:                                                   false,
+		payloadType + `\"signatures\":`:                                                      false,
+	} {
+		for cut := range len(text) {
+			search := newEnvelopeSearch()
+			for _, part := range []string{text[:cut], text[cut:]} {
+				if n, err := search.Write([]byte(part)); n != len(part) || err != nil {
+					t.Fatal(n, err)
+				}
+			}
+			if search.found() != want {
+				t.Errorf("%q, cut at %d: found = %v, want %v", text, cut, !want, want)
+			}
+		}
+	}
+}
+
+// TestEnvelopeSearchDoesNoMoreForQuotes: a file of quotes ends a name at each
+// byte. It costs about what white space after a name does, which the search reads
+// byte by byte too. The best of three runs of each is compared, so the speed and
+// the load of the computer count little.
+func TestEnvelopeSearchDoesNoMoreForQuotes(t *testing.T) {
+	const size = 8 << 20
+	best := func(text string) time.Duration {
+		data, least := []byte(text), time.Hour
+		for range 3 {
+			search, start := newEnvelopeSearch(), time.Now()
+			_, _ = search.Write(data)
+			least = min(least, time.Since(start))
+		}
+		return least
+	}
+	space := best(`"payloadType"` + strings.Repeat(" ", size))
+	for name, text := range map[string]string{
+		"quotes":                 strings.Repeat(`"`, size),
+		"quotes around a letter": strings.Repeat(`"s`, size/2),
+	} {
+		if got := best(text); got > 6*space {
+			t.Errorf("%s take %v, and white space of the same size %v", name, got, space)
+		} else {
+			t.Logf("%s take %v, white space %v", name, got, space)
+		}
 	}
 }
 
@@ -282,6 +573,9 @@ func TestSignedFilesPastTheLimitAreNotChecked(t *testing.T) {
 	}{
 		"one file at the limit": {map[string]string{"receipts/a.txt": values(MaxSignedFileValues - 1)}, ""},
 		"files elsewhere":       {map[string]string{"12_REPORTS/a.json": values(MaxSignedFileValues + 1), "07_ATTESTATIONS/a.txt": values(MaxSignedFileValues)}, ""},
+		"provenance.intoto past the limit": {map[string]string{intotoProvenance: `{"payloadType":"","signatures":[],"a":` + values(MaxSignedFileValues-4) + `}`},
+			"JSON values, and the limit is 1000000"},
+		"provenance.intoto without an envelope": {map[string]string{intotoProvenance: values(MaxSignedFileValues)}, ""},
 		"one file past the limit": {map[string]string{"receipts/a.txt": values(MaxSignedFileValues)},
 			"hold up to 1000001 JSON values, and the limit is 1000000"},
 		"two files past the limit together": {map[string]string{"receipts/a.json": values(MaxSignedFileValues / 2), "07_ATTESTATIONS/b.json": values(MaxSignedFileValues / 2)},

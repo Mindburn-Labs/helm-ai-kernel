@@ -35,7 +35,10 @@ in plain words, and an optional page on their own computer shows all of it live.
 An agent can pay from its owner's on-chain wallet, and only what the owner allowed.
 If you use HELM in Claude Code, Codex, Hermes or DeepSeek, run `setup status` in
 each project folder after the upgrade, and the `setup repair` command it prints.
-To go back to 0.15.0, first run `setup remove` with 0.16.0.
+To go back to 0.15.0, first run `setup remove` with 0.16.0. 0.15.0 cannot check
+the records of calls that 0.16.0 wrote. If you run the gateway, take a database
+backup before you upgrade: the database migrates, and going back means restoring
+that backup.
 
 ### Security
 
@@ -43,13 +46,11 @@ To go back to 0.15.0, first run `setup remove` with 0.16.0.
   editor, `core.fsmonitor`, a filter, a diff or merge tool given with `git -c`,
   `git config` or a variable such as `GIT_PAGER`, and `tar` with
   `--checkpoint-action`, `--to-command`, `-I` or `-F`, name a command. The hook now
-  reads that command as if it were typed, with the script file it runs. Before, it
-  found `rm -rf` written there and not one behind a script, a decoder or a
-  substitution. A setting that git does not list as one without a program is
-  judged as a command too, and a file or folder of git settings named on the line
-  is refused. An upgrade does not rewrite the hook that is installed: in each
-  project folder run `helm-ai-kernel setup status`, then
-  `helm-ai-kernel setup repair <client> --yes`.
+  reads that command as if it were typed, with the script file it runs. A setting
+  that git does not list as one without a program is judged as a command too, and
+  a file or folder of git settings named on the line is refused. An upgrade does
+  not rewrite the hook that is installed: in each project folder run
+  `helm-ai-kernel setup status`, then `helm-ai-kernel setup repair <client> --yes`.
 
 ### Added
 
@@ -81,9 +82,11 @@ To go back to 0.15.0, first run `setup remove` with 0.16.0.
 - The hook for Claude Code, Codex, Hermes and DeepSeek records every call it is
   asked about, also one that no rule applies to. Before, such a call left
   nothing: in a replay of 80 recorded calls, 51 left no receipt; now all 80 are
-  on record. Each record is a signed `receipt.v5` receipt linked to the one
-  before it, in `<data-dir>/receipts/calls/<key>.ndjson`. It names the call by
-  the SHA-256 of its input and does not hold the input.
+  on record. Each record is a DSSE envelope over the exact bytes of a
+  [`helm.workstation.call-binding.v1`](protocols/json-schemas/workstation/call_binding.v1.schema.json)
+  document, linked to the record before it, in
+  `<data-dir>/receipts/calls/<key>.ndjson`. It names the call by the SHA-256 of
+  its input and does not hold the input.
 - `helm-ai-kernel workstation verify-calls` checks that record: signatures,
   links and missing records. It says that the end of a record is not proven.
 - A person can write rules for their coding agents, and the hook obeys them:
@@ -113,7 +116,10 @@ To go back to 0.15.0, first run `setup remove` with 0.16.0.
   [`helm.workstation.rule-set.v1`](protocols/json-schemas/workstation/rule_set.v1.schema.json),
   and each record of a call names the one in force. When that file is missing,
   changed or older than the last one on record, the hook refuses every call and
-  says what a person has to do.
+  says what a person has to do. The DSSE payload types of the rule set, a
+  question, an answer and the record of a call are
+  `application/vnd.helm.workstation.<name>.v1+json`, with the names `rule-set`,
+  `call-question`, `call-approval` and `call-binding`.
 - **An agent pays from its owner's on-chain wallet.** The money is in a contract
   that belongs to the owner. The owner sets who may be paid, how much in all,
   until when, and from which sum they approve a payment themselves. The gateway
@@ -125,7 +131,10 @@ To go back to 0.15.0, first run `setup remove` with 0.16.0.
   the finalized chain. It runs on BNB Smart Chain Testnet and on a local chain,
   and is off until you set it up: see
   [On-chain agent wallet](docs/architecture/gateway-effect-api.md#on-chain-agent-wallet).
-  The gateway's database gets migration 034.
+  The gateway's database gets migration 034 with `helm-gateway migrate`. It cannot
+  be taken back, and a 0.15.0 gateway does not become ready on the new schema:
+  scale the gateway to 0 and take a database backup first, because going back
+  means restoring it.
 - `examples/agent-wallet` lets you rob such a wallet: talk to the agent or take
   its keys, and watch the balances on the chain. `examples/bnb-agent-sdk` lets
   BNB Chain's agent SDK pay through the gateway.
@@ -153,6 +162,18 @@ To go back to 0.15.0, first run `setup remove` with 0.16.0.
 - The hook refuses an agent's call that reads or changes the rules or the
   answers in the HELM data directory. The record of calls can be read and not
   changed.
+- `helm-ai-kernel verify` and `POST /api/v1/evidence/verify` do not verify the
+  signature of a DSSE envelope, such as one line of the record of a coding agent's
+  calls. A pack with one among its receipts, or in a file of any name in
+  `07_ATTESTATIONS/`, now fails, and both name the file. `helm-ai-kernel
+  workstation verify-calls --journal <file>` checks the record of calls. A build
+  provenance (in-toto or SLSA, plain or in a Sigstore bundle) in
+  `07_ATTESTATIONS/provenance.json`, `.jsonl` or `.intoto` does not fail the pack:
+  both name it as present and its signature as not checked. A file there without a
+  JSON extension is searched for the member names `"payloadType"` and
+  `"signatures"`, so a text that quotes both, each before a colon, fails the pack
+  too. Other directories are not searched:
+  [what is checked](docs/VERIFICATION.md#signatures-that-no-check-judges).
 
 ### Fixed
 

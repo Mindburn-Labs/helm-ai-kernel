@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.helm.mindburn.run/workstation/call_approval.v1.schema.json",
   "title": "HELM Workstation Call Approval v1",
-  "description": "helm.workstation.call-approval.v1: a person's answer to one tool call that an ask rule holds back. It is the payload of a DSSE envelope whose payloadType is this name, signed over the exact RFC 8785 bytes with the workstation key. A yes lets exactly the call it names run once; the record of that call carries the approval_id. It answers the ask rules only. Every member is present.",
+  "description": "helm.workstation.call-approval.v1: a person's answer to one tool call that an ask rule holds back. It is the payload of a DSSE envelope whose payloadType is application/vnd.helm.workstation.call-approval.v1+json, signed over the exact RFC 8785 bytes with the workstation key. A yes lets exactly the call it names run once; the record of that call carries the approval_id. It answers the ask rules only. Every member is present.",
   "type": "object",
   "additionalProperties": false,
   "required": ["approval_version", "approval_id", "answer", "call_ids", "request", "answered_at", "expires_at"],

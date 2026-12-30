@@ -74,20 +74,23 @@ The hook and `workstation enforce` refuse a call that reaches:
   and any file in it;
 - a seed passed with `--signing-seed-file`;
 - the policy profile passed with `--policy-profile`;
-- the `rules`, `approvals` and `receipts/calls` directories of a data directory:
-  a person's rules, their answers and the record of every call;
-- the data directory, or its `receipts` directory, named as a whole, as a
-  recursive copy or archive would. Other content, such as the receipts in
-  `receipts/hooks/`, stays readable.
+- the `rules` and `approvals` directories of a data directory: a person's rules
+  and their answers;
+- the data directory named as a whole, as a recursive copy or archive would.
+
+The `receipts` directory, with the record of every call in `receipts/calls/`, is
+not in this list: an agent may read it, also as a whole, and may not change it
+(see below).
 
 It also refuses a command that runs this program to sign, to change the
 installed hook, to turn a rule on or off, to answer a call that waits, or to
 start the console.
 
-The refusal is `TRUST_MATERIAL_ACCESS_DENIED`. No policy profile allows it, and
-it does not depend on the tool: a shell read, an encoder, a pager, a copy, an
-archive, an input redirect, a write or delete, `Read`, `Grep`, `Glob`, `Write`,
-`Edit`, an MCP tool and a tool the hook does not classify are refused alike.
+The refusal is `TRUST_MATERIAL_ACCESS_DENIED`, and no policy profile allows it.
+For what the list above names it does not depend on the tool: a shell read, an
+encoder, a pager, a copy, an archive, an input redirect, a write or delete,
+`Read`, `Grep`, `Glob`, `Write`, `Edit`, an MCP tool and a tool the hook does not
+classify are refused alike.
 A path is compared after `~` and `$HOME` expansion, resolution against the
 working directory and any `cd` inside the command, and resolution of symbolic
 links before their following `..` segments. Comparisons ignore case. This also

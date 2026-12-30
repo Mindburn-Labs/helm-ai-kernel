@@ -53,8 +53,9 @@ type Proof struct {
 	// Computed says that HELM cannot tell whether these rules are about the call,
 	// for a part of it is computed when it runs.
 	Computed bool            `json:"computed,omitzero"`
-	Record   json.RawMessage `json:"record,omitzero"`
-	Raw      string          `json:"raw,omitzero"` // a line that is no record, as it stands
+	Record   json.RawMessage `json:"record,omitzero"` // the line of the journal, a DSSE envelope
+	Says     json.RawMessage `json:"says,omitzero"`   // its payload: what the signature is over
+	Raw      string          `json:"raw,omitzero"`    // a line that is no record, as it stands
 	Journal  string          `json:"journal"`
 }
 
@@ -97,7 +98,7 @@ func (f *feed) prove(epoch int64, id int) (Proof, bool) {
 		proof.Checks = append(proof.Checks, Check{"signature", checkFails, err.Error()})
 		return proof, true
 	}
-	proof.Record = bytes.TrimSpace(line)
+	proof.Record, proof.Says = bytes.TrimSpace(line), record.Payload()
 	signed := verdictOf("signature", record.VerifySignature(key))
 	proof.Checks = append(proof.Checks, signed, f.linkCheck(path, record, before))
 	words := Check{"words", checkUnknown, ""}
@@ -160,9 +161,7 @@ func (f *feed) linkCheck(path string, record *workstation.CallRecord, before *en
 		if err != nil {
 			return verdictOf("link", err)
 		}
-		if head, err = previous.Head(); err != nil {
-			return verdictOf("link", err)
-		}
+		head = previous.Head()
 	}
 	return verdictOf("link", record.Follows(head))
 }

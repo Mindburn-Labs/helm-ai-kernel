@@ -27,7 +27,7 @@ class Node {
   constructor(tag) { Object.assign(this, { tag, kids: [], attrs: {}, on: {}, dataset: {}, style: {}, parent: null, own: '', disabled: false, offsetWidth: 90, childElementCount: 0 }); }
   get classList() {
     const all = () => (this.attrs.class || '').split(/\s+/).filter(Boolean), set = (list) => { this.attrs.class = list.join(' '); };
-    return { add: (...names) => set([...new Set([...all(), ...names])]), remove: (...names) => set(all().filter((name) => !names.includes(name))), contains: (name) => all().includes(name) };
+    return { add: (...names) => set([...new Set([...all(), ...names])]), remove: (...names) => set(all().filter((name) => !names.includes(name))), contains: (name) => all().includes(name), toggle: (name, on) => set(on ? [...new Set([...all(), name])] : all().filter((one) => one !== name)) };
   }
   setAttribute(name, value) { this.attrs[name] = String(value); if (name.startsWith('data-')) this.dataset[name.slice(5)] = String(value); }
   getAttribute(name) { return this.attrs[name] ?? null; }
@@ -72,7 +72,8 @@ const body = new Node('body');
 globalThis.document = { body, activeElement: body, hidden: false, createElement: (tag) => (tag === 'button' ? new Button(tag) : new Node(tag)), createElementNS: (_, tag) => new Node(tag), getElementById: () => new Node('div'), querySelector: (selector) => body.querySelector(selector) };
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
 globalThis.ResizeObserver = class { observe() {} };
-globalThis.addEventListener = () => {};
+const heard = {}; // what the page listens for on its window
+globalThis.addEventListener = (name, fn) => { (heard[name] ||= []).push(fn); };
 globalThis.scrollY = 0;
 globalThis.sessionStorage = { getItem: () => 'key' };
 Object.defineProperty(globalThis, 'navigator', { value: { clipboard: { writeText: async () => {} } } });
@@ -313,6 +314,33 @@ const checks = {
       assert.equal(textContent, `You said yes${went} went through once, and the agent goes on.`);
     }
   },
+  // The hook asks a second time in the name of the same call when its script has
+  // changed since the person saw it. That question is a new card with buttons.
+  async 'a second question about the same call can be answered'() {
+    for (const seen of [1500, 5000]) { // while the first yes is still followed, and after "try again"
+      const list = new Waits({ onOpen() {}, onStop() {}, onDone() {} });
+      body.replaceChildren(list.node);
+      acts(1); body.replaceChildren(list.node);
+      store.acts[0] = { ...store.acts[0], question: 'q1', held: now + 60_000 }; list.set([...store.acts]);
+      await twice(button(list.node, 'Yes')); assert.equal(store.acts[0].wait, 'yes');
+      list.set([]); await pass(seen);
+      store.acts[0] = { ...store.acts[0], wait: 'open', question: 'q2', held: now + 60_000 }; list.set([...store.acts]); await settle();
+      assert.doesNotMatch(list.node.textContent, /You said yes|try again/, 'the answer to the first question still stands there');
+      sent.length = 0;
+      await pass(1000);
+      await twice(button(list.node, 'Yes'));
+      assert.deepEqual(sent, [[1, true]]);
+      store.acts[0] = { ...store.acts[0], wait: 'used' }; list.set([]); await pass(4000);
+      assert.match(list.node.textContent, /It went through once/);
+    }
+  },
+  async 'the panel of an open question shows no answer to an earlier one'() {
+    const sheet = new Sheet({ onClose() {}, onStep() {}, onRule() {}, onRules() {}, onStop() {} });
+    await sheet.show(acts(1, 'yes')[0]); await settle();
+    assert.match(sheet.node.textContent, /You said/);
+    await sheet.show(acts(1)[0]); await settle();
+    assert.doesNotMatch(sheet.node.textContent, /You said/);
+  },
   async 'what went through says who decided'() {
     const said = (act) => { const { word, says } = outcomeOf({ outcome: 'ALLOWED', ...act }); return `${word}. ${says}`; };
     assert.equal(said({ rules: ['r'], yes: true }), 'You said yes. It went through, once.');
@@ -334,6 +362,50 @@ const checks = {
     assert.equal(one.textContent, 'Copied');
     await pass(3000);
     assert.equal(one.textContent, 'Copy');
+  },
+  // The address is anybody's text, and every object has names of its own such
+  // as "constructor". None of those is a filter. This one opens the whole page,
+  // so it stands last.
+  async 'a filter in the address that the list does not have shows everything'() {
+    const inherited = ['__proto__', 'constructor', 'toString', 'valueOf', 'hasOwnProperty'];
+    const { matching } = await from('list.js');
+    const [act] = acts(1);
+    for (const show of inherited) assert.equal(Boolean(matching(show, '')(act)), true, `?show=${show}`);
+
+    Object.assign(Node.prototype, {
+      getContext: () => ({}),
+      removeAttribute(name) { delete this.attrs[name]; },
+      prepend(...kids) { const rest = [...this.kids]; this.replaceChildren(...kids, ...rest); },
+    });
+    Object.defineProperty(Node.prototype, 'children', { get() { return this.kids; }, configurable: true });
+    Object.assign(document, { documentElement: new Node('html'), querySelector: (selector) => body.querySelector(selector) || new Node('a') });
+    Object.assign(globalThis, { window: {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, devicePixelRatio: 1, innerHeight: 768, scrollTo() {}, scrollBy() {}, getComputedStyle: () => ({ getPropertyValue: () => '' }), history: { pushState() {}, replaceState() {} }, location: { pathname: '/', search: '', hash: '' } });
+    const { know } = await from('store.js');
+    const app = new Node('div');
+    document.getElementById = () => app;
+    sessionStorage.getItem = () => null; // no key, so the page asks the console for nothing
+    body.replaceChildren(app);
+    let opened = 0;
+    const pressed = () => app.querySelectorAll('.shows').flatMap((group) => (group.getAttribute('aria-label') === 'Which actions' ? buttons(group) : []))
+      .filter((tab) => tab.getAttribute('aria-pressed') === 'true').map((tab) => tab.textContent.replace(/\d+$/, ''));
+    async function open(search) {
+      delete heard.popstate;
+      location.search = search;
+      await from(`app.js?${++opened}`);
+      Object.assign(store, { link: 'live', loaded: true, state: { opened: 0 }, line: store.acts });
+      know({ opened });
+    }
+    for (const show of inherited) {
+      await open(`?show=${show}`);
+      assert.deepEqual(pressed(), ['All'], `opened with ?show=${show}`);
+    }
+    await open('?show=waiting');
+    assert.deepEqual(pressed(), ['Waiting']);
+    for (const show of inherited) {
+      location.search = `?show=${show}`;
+      for (const back of heard.popstate) back();
+      assert.deepEqual(pressed(), ['All'], `back to ?show=${show}`);
+    }
   },
 };
 

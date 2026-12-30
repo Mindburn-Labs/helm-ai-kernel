@@ -39,7 +39,7 @@ func decideHookCall(opts hookOptions, payload preToolPayload, judged judgement, 
 	if err != nil {
 		return failHookDecision(opts, payload, classifications[0], store, err, stdout, stderr)
 	}
-	store.bind(call, decider.profileDigest)
+	call = store.bind(call, decider.profileDigest)
 	// The verdict of each effect is settled first (callJudge.decide); the
 	// receipts that are kept are then signed with the outcome of the whole call
 	// in them.

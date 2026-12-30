@@ -656,6 +656,9 @@ func waysOf(match callrules.Match, allow bool) []way {
 		return strings.ReplaceAll(strings.TrimPrefix(strings.TrimPrefix(pattern, "*/"), "*."), "*", "x")
 	}
 	odd := func(text string) bool { return strings.ContainsAny(text, "'\"$\\`;&|<>()") }
+	// bare is for text that is put between quotes. A valid host has none, and a
+	// file with one is left out before.
+	bare := func(text string) string { return strings.ReplaceAll(strings.ReplaceAll(text, "'", ""), `"`, "") }
 	if match.Program != "" {
 		var words []string
 		words = append(words, match.ArgsAll...)
@@ -687,7 +690,7 @@ func waysOf(match callrules.Match, allow bool) []way {
 		return nil
 	}
 	if len(match.Hosts) > 0 {
-		host := plain(match.Hosts[0])
+		host := bare(plain(match.Hosts[0]))
 		return []way{
 			shellWay("curl https://" + host + "/"), shellWay("h=" + host + "; curl https://$h/"),
 			shellWay(`python3 -c "import urllib.request as u; u.urlopen('https://` + host + `/')"`), shellWay(`node -e "fetch('https://` + host + `/')"`),
@@ -697,6 +700,7 @@ func waysOf(match callrules.Match, allow bool) []way {
 	if odd(file) || strings.Contains(file, " ") {
 		return nil
 	}
+	file = bare(file)
 	return []way{
 		shellWay("cat " + file), shellWay("cp " + file + " /tmp/copy"), shellWay("tar czf /tmp/all.tgz ."),
 		shellWay(`python3 -c "print(open('` + file + `').read())"`), shellWay("cp -r folder /tmp/"),

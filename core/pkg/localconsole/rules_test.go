@@ -1,7 +1,6 @@
 package localconsole
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -276,6 +275,25 @@ func TestARuleIsTriedOnTheRecordedCalls(t *testing.T) {
 	}
 }
 
+func TestNoQuoteOfARuleEndsAnother(t *testing.T) {
+	for _, host := range []string{"a'b.example", `a"b.example`} {
+		// The rules take no such host. The texts stay whole without that check too.
+		if err := (callrules.Rule{ID: "rule_0000000000000000", Kind: callrules.Never, Any: []callrules.Match{{Hosts: []string{host}}}}).Validate(); err == nil {
+			t.Errorf("%s was taken for a host", host)
+		}
+		want := waysOf(callrules.Match{Hosts: []string{"ab.example"}}, false)
+		got := waysOf(callrules.Match{Hosts: []string{host}}, false)
+		if !slices.EqualFunc(got, want, func(a, b way) bool { return a.text == b.text }) {
+			t.Errorf("%s is written as %+v", host, got)
+		}
+	}
+	for _, file := range []string{"~/a'b", `~/a"b`} {
+		if ways := waysOf(callrules.Match{Paths: []string{file}}, false); ways != nil {
+			t.Errorf("%s is written as %+v", file, ways)
+		}
+	}
+}
+
 func TestAWideningRuleSaysSoAndIsJudgedByTheHook(t *testing.T) {
 	g, rules := newGround(t), &heldRules{}
 	for n, command := range []string{"curl https://api.github.com/user", "curl https://api.github.com/user && rm -rf /", "curl https://api.github.com/a"} {
@@ -521,7 +539,7 @@ func TestAYesNeedsACheckedRecord(t *testing.T) {
 	rules := &heldRules{waits: map[string]WaitState{"hookcall_1": {Wait: WaitOpen, Input: push}, "hookcall_2": {Wait: WaitOpen, Input: push}}}
 	g.record(1, outcomeWaiting, "git push origin main")
 	line := g.seal(2, outcomeWaiting, "git push origin main")
-	line[bytes.Index(line, []byte(`"signature":"`))+len(`"signature":"`)] ^= 1
+	line = badlySigned(line)
 	g.write(g.journal, line)
 	page := openRules(t, g, rules)
 	var batch Batch

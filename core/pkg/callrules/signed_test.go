@@ -10,7 +10,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -59,12 +62,18 @@ func payloadOf(t *testing.T, envelope []byte) []byte {
 	return payload
 }
 
-// signedAs signs any payload bytes, as a program that holds the seed could.
-func signedAs(t *testing.T, seed []byte, payloadType string, payload []byte) []byte {
+// signedAs signs any payload bytes as a document of this version, as a program
+// that holds the seed could.
+func signedAs(t *testing.T, seed []byte, version string, payload []byte) []byte {
+	t.Helper()
+	return signedUnder(t, seed, "application/vnd."+version+"+json", payload)
+}
+
+func signedUnder(t *testing.T, seed []byte, payloadType string, payload []byte) []byte {
 	t.Helper()
 	key := ed25519.NewKeyFromSeed(seed)
 	envelope, err := json.Marshal(dsse.Envelope{PayloadType: payloadType, Payload: base64.StdEncoding.EncodeToString(payload), Signatures: []dsse.Signature{{
-		KeyID: keyID(key.Public().(ed25519.PublicKey)), Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(key, dsse.PAE(payloadType, payload))),
+		KeyID: "ed25519:" + hex.EncodeToString(key.Public().(ed25519.PublicKey)), Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(key, dsse.PAE(payloadType, payload))),
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -211,6 +220,105 @@ func TestOpenRefuses(t *testing.T) {
 		}
 		if _, _, err := OpenRuleSet(testKey, raw); err == nil {
 			t.Errorf("%s opens", name)
+		}
+	}
+}
+
+// Each kind is read under its one payload type, whatever the payload says and
+// whoever signed it. The names stand here in full: after a release they are fixed.
+func TestEachKindHasOnePayloadType(t *testing.T) {
+	set, _, setErr := SealRuleSet(testSeed, testSet())
+	question, questionErr := SealQuestion(testSeed, testQuestion())
+	approval, approvalErr := SealApproval(testSeed, testApproval())
+	if err := errors.Join(setErr, questionErr, approvalErr); err != nil {
+		t.Fatal(err)
+	}
+	kinds := []struct {
+		payloadType string
+		sealed      []byte
+		open        func(raw []byte) error
+	}{
+		{"application/vnd.helm.workstation.rule-set.v1+json", set, func(raw []byte) error { _, _, err := OpenRuleSet(testKey, raw); return err }},
+		{"application/vnd.helm.workstation.call-question.v1+json", question, func(raw []byte) error { _, err := OpenQuestion(testKey, raw); return err }},
+		{"application/vnd.helm.workstation.call-approval.v1+json", approval, func(raw []byte) error { _, err := OpenApproval(testKey, raw); return err }},
+	}
+	for _, kind := range kinds {
+		payload := payloadOf(t, kind.sealed)
+		if again := signedUnder(t, testSeed, kind.payloadType, payload); !bytes.Equal(again, kind.sealed) {
+			t.Errorf("%s is sealed as\n%s\nwant\n%s", kind.payloadType, kind.sealed, again)
+		}
+		if err := kind.open(kind.sealed); err != nil {
+			t.Errorf("%s: %v", kind.payloadType, err)
+		}
+		bare := strings.TrimSuffix(strings.TrimPrefix(kind.payloadType, "application/vnd."), "+json")
+		others := []string{
+			"", "application/json", bare, "application/vnd." + bare, bare + "+json", strings.ToUpper(kind.payloadType), kind.payloadType + ";charset=utf-8",
+			strings.Replace(kind.payloadType, ".v1", ".v2", 1), "application/vnd.helm.workstation.call-binding.v1+json",
+		}
+		for _, other := range kinds {
+			if other.payloadType != kind.payloadType {
+				others = append(others, other.payloadType)
+			}
+		}
+		for _, name := range others {
+			if kind.open(signedUnder(t, testSeed, name, payload)) == nil {
+				t.Errorf("%s opens under the type %q", kind.payloadType, name)
+			}
+		}
+	}
+}
+
+// The files in testdata were signed without the code of this package. What a
+// release has written stays readable, and the same document is written in the
+// same bytes: the next rule set and every record of a call name these by digest.
+func TestFrozenDocumentsStayReadable(t *testing.T) {
+	set := testSet()
+	set.Rules[0].Words = "never push to “main”, даже ночью"
+	question := testQuestion()
+	question.HeldUntil = "2030-01-02T03:05:05.5Z"
+	for _, tc := range []struct {
+		file, digest string
+		seal         func() ([]byte, error)
+		open         func(raw []byte) (document any, err error)
+		want         any
+	}{
+		{"rule_set.v1.json", "c709069b56adf8858e04d875812d0e87d7abd5bc5b148f02c910fbb925fe7ca3",
+			func() ([]byte, error) { raw, _, err := SealRuleSet(testSeed, set); return raw, err },
+			func(raw []byte) (any, error) { got, _, err := OpenRuleSet(testKey, raw); return got, err },
+			func() RuleSet {
+				whole := set
+				whole.RuleSetVersion, whole.Rules = "helm.workstation.rule-set.v1", completed(set.Rules)
+				return whole
+			}()},
+		{"call_question.v1.json", "526ce42c18bce51a3ac639563fb844fcf4bee6ff52b0447121f27064ed487dc9",
+			func() ([]byte, error) { return SealQuestion(testSeed, question) },
+			func(raw []byte) (any, error) { return OpenQuestion(testKey, raw) },
+			func() Question {
+				whole := question
+				whole.QuestionVersion = "helm.workstation.call-question.v1"
+				return whole
+			}()},
+		{"call_approval.v1.json", "f142b30cd811300c734a21d2042e1a085d8b035c10d378f5d529587e0b13aed3",
+			func() ([]byte, error) { return SealApproval(testSeed, testApproval()) },
+			func(raw []byte) (any, error) { return OpenApproval(testKey, raw) },
+			func() Approval {
+				whole := testApproval()
+				whole.ApprovalVersion = "helm.workstation.call-approval.v1"
+				return whole
+			}()},
+	} {
+		frozen, err := os.ReadFile(filepath.Join("testdata", tc.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := tc.open(frozen); err != nil || !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s reads as\n%+v, %v\nwant\n%+v", tc.file, got, err, tc.want)
+		}
+		if again, err := tc.seal(); err != nil || !bytes.Equal(again, frozen) {
+			t.Errorf("%s is written in another way now, %v:\n%s", tc.file, err, again)
+		}
+		if sum := sha256.Sum256(payloadOf(t, frozen)); hex.EncodeToString(sum[:]) != tc.digest {
+			t.Errorf("the payload of %s has the digest %x, want %s", tc.file, sum, tc.digest)
 		}
 	}
 }

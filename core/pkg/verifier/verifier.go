@@ -61,6 +61,10 @@ type VerifyReport struct {
 	StorageStatus       string                                    `json:"storage_status,omitempty"`
 	SealSubjectRoot     string                                    `json:"seal_subject_root,omitempty"`
 	SealID              string                                    `json:"seal_id,omitempty"`
+	// UncheckedProvenance names the build provenance whose signature is not
+	// checked (ProvenanceNotChecked). In JSON the embedded_signature_trust check
+	// says it.
+	UncheckedProvenance string `json:"-"`
 }
 
 // VerifyRoots contains deterministic roots derived from 00_INDEX.json.

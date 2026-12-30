@@ -581,7 +581,7 @@ func refuseByRules(opts hookOptions, payload preToolPayload, out judgement, fail
 func waitForPerson(opts hookOptions, payload preToolPayload, out judgement, store *hookReceipts, stdout, stderr io.Writer) int {
 	binding, err := newHookCallBinding(payload, nil)
 	if err == nil {
-		store.bind(binding, "")
+		binding = store.bind(binding, "")
 		if err := store.record(workstation.CallWaiting, actioninbox.ReasonRuleAsk, nil); errors.Is(err, errHookRefused) {
 			return 2
 		} else if err != nil {

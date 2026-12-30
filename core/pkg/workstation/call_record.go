@@ -1,41 +1,38 @@
-// quantum_posture: call records are signed with classical Ed25519 under the
-// receipt.v5 preimage and chained with SHA-256 (contracts.ReceiptChainHash);
-// no hybrid or post-quantum protection is provided or claimed.
+// quantum_posture: call records are signed with classical Ed25519 over DSSE's
+// pre-authentication encoding and chained with SHA-256; no hybrid or
+// post-quantum protection is provided or claimed.
 
 package workstation
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
-	"strings"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
-	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/crypto"
-	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/signeddoc"
 )
 
 // A call record says that the pre-tool hook was asked about one call and what
 // it answered. Decision receipts exist only for a call with an effect the hook
 // decides on; a call record exists for every call.
 //
-// It is a contracts.Receipt under receipt.v5, linked to the record before it
-// by prev_hash and lamport_clock, as the gateway's receipts are. What the
-// shared receipt has no signed member for stands in a closed binding document
-// whose SHA-256 the receipt signs as output_hash.
+// It is one line of a journal: a DSSE envelope over the exact bytes of a closed
+// document. All that a record says stands in that document, also its number and
+// the digest of the line before it. Beside the payload the line holds only the
+// payload type, the key ID and the signature.
 
-// CallBindingVersion names the closed document a call record signs. Its schema
-// is protocols/json-schemas/workstation/call_binding.v1.schema.json. A new
-// member is a new version.
+// CallBindingVersion names that document. It stands in the payload, and
+// signeddoc.PayloadType makes the DSSE payload type of it. The schema is
+// protocols/json-schemas/workstation/call_binding.v1.schema.json. A new member
+// is a new version, and records of this one stay readable.
 const CallBindingVersion = "helm.workstation.call-binding.v1"
 
 // The outcomes of a call record.
@@ -59,9 +56,12 @@ const (
 // CallBinding is helm.workstation.call-binding.v1. Every member is always
 // present: an empty string is a signed value.
 type CallBinding struct {
-	BindingVersion      string `json:"binding_version"`
-	ChainID             string `json:"chain_id"`
-	Seq                 uint64 `json:"seq"`
+	BindingVersion string `json:"binding_version"`
+	ChainID        string `json:"chain_id"`
+	Seq            uint64 `json:"seq"`
+	// PreviousSHA256 is the digest of the line before, without its newline. It is
+	// empty for the first record.
+	PreviousSHA256      string `json:"previous_sha256"`
 	CallID              string `json:"call_id"`
 	Client              string `json:"client"`
 	ClientCallID        string `json:"client_call_id"`
@@ -104,18 +104,16 @@ type CallHead struct {
 	RuleSetSHA256 string
 }
 
-// CallRecord is one parsed line of a call journal. Binding is what the exact
-// bytes RawBinding say.
+// CallRecord is one parsed line of a call journal.
 type CallRecord struct {
-	Receipt    *contracts.Receipt
-	Binding    CallBinding
-	RawBinding []byte
+	// Binding is what the signed bytes say.
+	Binding  CallBinding
+	envelope signeddoc.Envelope
+	digest   string // of the line
 }
 
-type callRecordLine struct {
-	Receipt json.RawMessage `json:"receipt"`
-	Binding json.RawMessage `json:"binding"`
-}
+// Payload holds the exact bytes that the signature is over.
+func (r *CallRecord) Payload() []byte { return r.envelope.Payload }
 
 // CallChainID names the one chain that a workstation signing key writes.
 func CallChainID(key ed25519.PublicKey) string {
@@ -162,12 +160,9 @@ func SealCallRecord(seed []byte, head CallHead, binding CallBinding, now time.Ti
 	if err != nil {
 		return nil, err
 	}
-	private := ed25519.NewKeyFromSeed(seed)
-	public := private.Public().(ed25519.PublicKey)
-
 	binding.BindingVersion = CallBindingVersion
-	binding.ChainID = CallChainID(public)
-	binding.Seq = head.Seq + 1
+	binding.ChainID = CallChainID(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	binding.Seq, binding.PreviousSHA256 = head.Seq+1, head.Digest
 	binding.Verdict = verdict
 	binding.RecordedAt = now.UTC().Format(time.RFC3339Nano)
 	if binding.Decisions == nil {
@@ -176,155 +171,71 @@ func SealCallRecord(seed []byte, head CallHead, binding CallBinding, now time.Ti
 	if binding.Rules == nil {
 		binding.Rules = []string{}
 	}
-	if binding.RuleSetSHA256 == "" {
-		binding.RuleSetSHA256 = head.RuleSetSHA256
-	}
+	binding.RuleSetSHA256 = cmp.Or(binding.RuleSetSHA256, head.RuleSetSHA256)
 	for _, text := range []*string{&binding.Client, &binding.ClientCallID, &binding.SessionID, &binding.Workspace, &binding.Tool} {
 		*text = BoundedCallText(*text)
 	}
-	rawBinding, err := canonicalize.InteroperableJCS(binding)
-	if err != nil {
-		return nil, fmt.Errorf("call binding: %w", err)
-	}
-	id, err := uuid.NewV7()
-	if err != nil {
+	if err := binding.validate(); err != nil {
 		return nil, err
 	}
-	receipt := callReceipt(id.String(), head.Digest, now.UTC(), binding, rawBinding)
-	if err := crypto.NewEd25519SignerFromKey(private, ed25519SignerKeyID(public)).SignReceipt(receipt); err != nil {
+	line, _, err := signeddoc.Seal(seed, CallBindingVersion, binding)
+	if err != nil {
 		return nil, fmt.Errorf("sign call record: %w", err)
 	}
-	line, err := callLine(receipt, rawBinding)
-	return append(line, '\n'), err
+	return append(line, '\n'), nil
 }
 
-// callReceipt is the receipt of a call record before it is signed. All it says
-// comes from the binding, or is signed beside it.
-func callReceipt(id, previous string, at time.Time, binding CallBinding, rawBinding []byte) *contracts.Receipt {
-	return &contracts.Receipt{
-		ReceiptID:    id,
-		DecisionID:   binding.CallID,
-		EffectID:     binding.CallID,
-		Status:       binding.Outcome,
-		OutputHash:   hexSHA256(rawBinding),
-		Timestamp:    at,
-		PrevHash:     previous,
-		LamportClock: binding.Seq,
-		ArgsHash:     binding.InputSHA256,
-		Verdict:      binding.Verdict,
-		ReasonCode:   binding.ReasonCode,
-		PolicyHash:   binding.PolicyProfileSHA256,
-		SessionID:    binding.ChainID,
-	}
-}
-
-// callLine writes a record without its newline. The binding goes in byte for
-// byte: its digest is what is signed.
-func callLine(receipt *contracts.Receipt, rawBinding []byte) ([]byte, error) {
-	rawReceipt, err := json.Marshal(receipt)
-	if err != nil {
-		return nil, err
-	}
-	return slices.Concat([]byte(`{"receipt":`), rawReceipt, []byte(`,"binding":`), rawBinding, []byte("}")), nil
-}
-
-// saysNothingElse checks that the line is the one its signer wrote. Anything
-// beside that, such as a second receipt or a member that the signature does not
-// cover, would be read as if it were signed.
-func saysNothingElse(line []byte, r *contracts.Receipt, binding CallBinding, rawBinding []byte) error {
-	want := callReceipt(r.ReceiptID, r.PrevHash, r.Timestamp, binding, rawBinding)
-	want.SignatureVersion, want.Signature, want.KeyID = contracts.ReceiptSignatureV5, r.Signature, r.KeyID
-	want.SignatureProfile, want.SignatureAlgorithm = crypto.ReceiptProfileClassical, crypto.SigPrefixEd25519
-	want.PublicKeySet = map[string]string{crypto.SigPrefixEd25519: strings.TrimPrefix(r.KeyID, "ed25519:")}
-	written, err := callLine(want, rawBinding)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(written, bytes.TrimSuffix(line, []byte("\n"))) {
-		return errors.New("the line says more than its signature covers, or says it in another form")
-	}
-	return nil
-}
-
-// ParseCallRecord reads one journal line. It checks the form of the record and
-// that its two halves belong together. VerifySignature and Follows check who
-// signed it and its place in the chain.
-func ParseCallRecord(line []byte) (*CallRecord, error) {
-	var parts callRecordLine
-	decoder := json.NewDecoder(bytes.NewReader(line))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&parts); err != nil {
-		return nil, fmt.Errorf("not a call record: %w", err)
-	}
-	if len(parts.Receipt) == 0 || len(parts.Binding) == 0 {
-		return nil, errors.New("not a call record: receipt or binding is missing")
-	}
-	receipt, err := receiptverify.ParseReceipt(parts.Receipt)
-	if err != nil {
-		return nil, fmt.Errorf("call record: %w", err)
-	}
-	var binding CallBinding
-	decoder = json.NewDecoder(bytes.NewReader(parts.Binding))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&binding); err != nil {
-		return nil, fmt.Errorf("call binding: %w", err)
-	}
-	// Signed are the canonical bytes, so another spelling of the same values, a
-	// missing member or a repeated one is another document.
-	canonical, err := canonicalize.InteroperableJCS(binding)
-	if err != nil {
-		return nil, fmt.Errorf("call binding: %w", err)
-	}
-	if binding.BindingVersion != CallBindingVersion || binding.Decisions == nil || binding.Rules == nil || !bytes.Equal(canonical, parts.Binding) {
-		return nil, fmt.Errorf("the binding is not a complete canonical %s document", CallBindingVersion)
-	}
-	if err := bindingMatchesReceipt(receipt, binding, parts.Binding); err != nil {
-		return nil, err
-	}
-	if receipt.Signature != strings.ToLower(receipt.Signature) {
-		return nil, errors.New("call record: the signature is not written as the signer writes it")
-	}
-	if err := saysNothingElse(line, receipt, binding, parts.Binding); err != nil {
-		return nil, err
-	}
-	return &CallRecord{Receipt: receipt, Binding: binding, RawBinding: parts.Binding}, nil
-}
-
-// bindingMatchesReceipt compares every member that both halves state, so a
-// reader may take a value from either.
-func bindingMatchesReceipt(r *contracts.Receipt, b CallBinding, raw []byte) error {
+// validate checks what the members say of each other.
+func (b CallBinding) validate() error {
 	verdict, err := callVerdict(b.Outcome)
 	if err != nil {
 		return err
 	}
-	for _, row := range []struct{ member, receipt, binding string }{
-		{"output_hash", r.OutputHash, hexSHA256(raw)},
-		{"session_id", r.SessionID, b.ChainID},
-		{"lamport_clock", fmt.Sprint(r.LamportClock), fmt.Sprint(b.Seq)},
-		{"decision_id", r.DecisionID, b.CallID},
-		{"effect_id", r.EffectID, b.CallID},
-		{"status", r.Status, b.Outcome},
-		{"verdict", r.Verdict, b.Verdict},
-		{"verdict of the outcome", verdict, b.Verdict},
-		{"reason_code", r.ReasonCode, b.ReasonCode},
-		{"args_hash", r.ArgsHash, b.InputSHA256},
-		{"policy_hash", r.PolicyHash, b.PolicyProfileSHA256},
-		{"timestamp", r.Timestamp.UTC().Format(time.RFC3339Nano), b.RecordedAt},
-	} {
-		if row.receipt != row.binding {
-			return fmt.Errorf("the binding is not the one this receipt signs: %s differs", row.member)
-		}
+	if b.Verdict != verdict {
+		return fmt.Errorf("%q is not the verdict of a call that is %s", b.Verdict, b.Outcome)
+	}
+	if b.BindingVersion != CallBindingVersion || b.CallID == "" || b.Seq == 0 || (b.Seq == 1) != (b.PreviousSHA256 == "") {
+		return fmt.Errorf("not a complete %s document", CallBindingVersion)
+	}
+	if at, err := time.Parse(time.RFC3339Nano, b.RecordedAt); err != nil || at.UTC().Format(time.RFC3339Nano) != b.RecordedAt {
+		return fmt.Errorf("recorded_at: %q is not a time in UTC", b.RecordedAt)
 	}
 	return nil
 }
 
-// Head is the chain position the next record has to link to.
-func (r *CallRecord) Head() (CallHead, error) {
-	digest, err := contracts.ReceiptChainHash(r.Receipt)
+// ParseCallRecord reads one journal line, which must be the one its signer
+// wrote, byte for byte. VerifySignature and Follows check who signed it and its
+// place in the chain.
+func ParseCallRecord(line []byte) (*CallRecord, error) {
+	line = bytes.TrimSuffix(line, []byte("\n"))
+	envelope, err := signeddoc.ReadExact(CallBindingVersion, line)
 	if err != nil {
-		return CallHead{}, err
+		return nil, fmt.Errorf("not a call record: %w", err)
 	}
-	return CallHead{Seq: r.Receipt.LamportClock, Digest: digest, RuleSetSHA256: r.Binding.RuleSetSHA256}, nil
+	record := &CallRecord{envelope: envelope, digest: canonicalize.ComputeArtifactHash(line)}
+	if err := envelope.Document(&record.Binding); err != nil {
+		return nil, fmt.Errorf("call record: %w", err)
+	}
+	if err := record.Binding.validate(); err != nil {
+		return nil, fmt.Errorf("call record: %w", err)
+	}
+	return record, nil
+}
+
+// GlanceCallRecord reads the words of a record and checks nothing, neither its
+// form nor its signature. It serves to find a line or to show it early; whoever
+// acts on a record parses and verifies it.
+func GlanceCallRecord(line []byte) (binding CallBinding, ok bool) {
+	envelope, err := signeddoc.Read(CallBindingVersion, line)
+	if err != nil || json.Unmarshal(envelope.Payload, &binding) != nil {
+		return CallBinding{}, false
+	}
+	return binding, binding.BindingVersion == CallBindingVersion
+}
+
+// Head is the chain position the next record has to link to.
+func (r *CallRecord) Head() CallHead {
+	return CallHead{Seq: r.Binding.Seq, Digest: r.digest, RuleSetSHA256: r.Binding.RuleSetSHA256}
 }
 
 // VerifySignature checks the record against the caller's trusted key.
@@ -332,12 +243,10 @@ func (r *CallRecord) VerifySignature(trusted ed25519.PublicKey) error {
 	if len(trusted) != ed25519.PublicKeySize {
 		return fmt.Errorf("trusted signer key must be %d bytes", ed25519.PublicKeySize)
 	}
-	keyID := ed25519SignerKeyID(trusted)
-	if r.Receipt.KeyID != keyID || r.Binding.ChainID != CallChainID(trusted) {
+	if r.Binding.ChainID != CallChainID(trusted) {
 		return errors.New("the record is not signed by the trusted key")
 	}
-	result := receiptverify.Verify([]*contracts.Receipt{r.Receipt}, receiptverify.TrustRoot{Keys: map[string]string{keyID: strings.TrimPrefix(keyID, "ed25519:")}})
-	if !result.Valid {
+	if r.envelope.SignedBy(trusted) != nil {
 		return errors.New("the signature does not match the record")
 	}
 	return nil
@@ -347,21 +256,16 @@ func (r *CallRecord) VerifySignature(trusted ed25519.PublicKey) error {
 // missing and the record before is unchanged. It cannot show that nothing was
 // cut off after the last record of a chain.
 func (r *CallRecord) Follows(head CallHead) error {
-	if r.Receipt.LamportClock != head.Seq+1 {
-		return fmt.Errorf("record %d follows record %d", r.Receipt.LamportClock, head.Seq)
+	if r.Binding.Seq != head.Seq+1 {
+		return fmt.Errorf("record %d follows record %d", r.Binding.Seq, head.Seq)
 	}
-	if r.Receipt.PrevHash != head.Digest {
-		return fmt.Errorf("record %d does not link to the record before it", r.Receipt.LamportClock)
+	if r.Binding.PreviousSHA256 != head.Digest {
+		return fmt.Errorf("record %d does not link to the record before it", r.Binding.Seq)
 	}
 	// Turning every rule off makes a set of its own, so a chain that has named
 	// one never stops naming one.
 	if head.RuleSetSHA256 != "" && r.Binding.RuleSetSHA256 == "" {
-		return fmt.Errorf("record %d names no rule set and the record before it does", r.Receipt.LamportClock)
+		return fmt.Errorf("record %d names no rule set and the record before it does", r.Binding.Seq)
 	}
 	return nil
-}
-
-func hexSHA256(data []byte) string {
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
 }

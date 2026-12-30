@@ -102,7 +102,7 @@ export class Sheet {
     const decisions = proof?.decisions || [];
     const open = act.wait === 'open', before = proof?.before || act.before, odd = graveOf(act);
     const first = open ? (act.odd || before?.first) && firstWords(act) : oddOf(act);
-    const answered = act.outcome === 'WAITING' && act.answered, yes = act.wait === 'yes';
+    const answered = act.outcome === 'WAITING' && !open && act.answered, yes = act.wait === 'yes';
     const byRule = act.rules?.length > 0;
     // The person's no, to this very call or to the same one before.
     const said = act.refused ? store.acts[act.refused - 1] : act.wait === 'no' ? act : null, stands = said?.wait === 'no' && said.until > Date.now();
@@ -144,7 +144,8 @@ export class Sheet {
           : h('ul', { class: 'checks' }, (proof?.checks || []).map((check) => h('li', { class: `check check-${check.state}` }, icon(signs[check.state], 20),
             h('span', {}, checks[check.name][check.state] || check.name, check.text && h('small', {}, check.text))))),
         proof?.record && h('details', {}, h('summary', {}, 'Show raw JSON'),
-          h('pre', { tabindex: 0, 'aria-label': 'The receipt' }, h('code', {}, JSON.stringify(proof.record, null, 2))),
+          h('pre', { tabindex: 0, 'aria-label': 'The receipt' }, h('code', {}, JSON.stringify(proof.says, null, 2))),
+          h('pre', { tabindex: 0, 'aria-label': 'The signed envelope' }, h('code', {}, JSON.stringify(proof.record, null, 2))),
           decisions.map((decision) => decision.receipt && h('pre', { tabindex: 0, 'aria-label': 'A decision' }, h('code', {}, JSON.stringify(decision.receipt, null, 2)))),
           h('button', { type: 'button', class: 'small', onclick: (event) => copy(JSON.stringify(proof.record), event.currentTarget) }, 'Copy JSON'))),
       proof?.raw && h('pre', { tabindex: 0, class: 'raw', 'aria-label': 'The damaged line' }, h('code', {}, proof.raw)),

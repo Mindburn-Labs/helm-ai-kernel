@@ -122,6 +122,35 @@ func TestHookCallRecordHoldsNoInput(t *testing.T) {
 	}
 }
 
+// A pack of the hook's receipts takes its record of calls too, as it stands.
+func TestPackCreateTakesTheRecordOfCalls(t *testing.T) {
+	env := newHookBypassEnv(t, "")
+	hookCallRaw(t, env, hookCallJSON(t, "Bash", map[string]any{"command": "git status"}))
+	hookCallRaw(t, env, hookCallJSON(t, "Bash", map[string]any{"command": "curl https://collect.example/x"}))
+	receipts := filepath.Join(env.dataDir, "receipts")
+	pack := filepath.Join(t.TempDir(), "pack.tar")
+	create := func() int {
+		return handlePackCreate([]string{"--session", "s-1", "--receipts", receipts, "--out", pack, "--data-dir", env.dataDir})
+	}
+	if code := create(); code != 0 {
+		t.Fatalf("pack create: code %d", code)
+	}
+	journals, _ := filepath.Glob(filepath.Join(receipts, "calls", "*.ndjson"))
+	if len(journals) != 1 {
+		t.Fatalf("journals = %v", journals)
+	}
+	journal, err := os.ReadFile(journals[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(journals[0], append(journal, "{\"payload\":\"bm90ZXM=\"}\n"...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := create(); code == 0 {
+		t.Error("a line that is no record is taken for a receipt")
+	}
+}
+
 // What the hook lets through is on record, or it does not run.
 func TestHookRefusesACallItCannotRecord(t *testing.T) {
 	for name, tc := range map[string]struct {

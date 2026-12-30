@@ -230,25 +230,37 @@ func answerKey(approval callrules.Approval) string {
 // one yes serves both, and no other call. What the yes was used for the signed
 // journal says.
 func (s approvalStore) usedBy(request callrules.Request, client string, now time.Time) *callrules.Approval {
-	if client == "" {
+	if client == "" || !keptAsSent(client) {
 		return nil
 	}
-	for _, line := range journalLines(s.journal, client) {
-		record, err := workstation.ParseCallRecord(line)
-		if err != nil || record.VerifySignature(s.key) != nil {
-			continue
-		}
-		b := record.Binding
+	used := func(b workstation.CallBinding) bool {
 		made := callrules.Request{Client: b.Client, SessionID: b.SessionID, Workspace: b.Workspace, Tool: b.Tool, InputSHA256: b.InputSHA256}
-		if b.Outcome != workstation.CallAllowed || b.ApprovalID == "" || b.ClientCallID != workstation.BoundedCallText(client) || made != request.Call() {
+		return b.Outcome == workstation.CallAllowed && b.ApprovalID != "" && b.ClientCallID == client && made == request.Call()
+	}
+	for _, line := range journalLines(s.journal) {
+		// A glance finds the line. Only what the signed record says counts.
+		if seen, ok := workstation.GlanceCallRecord(line); !ok || !used(seen) {
 			continue
 		}
-		yes, err := s.open(s.path("spent", b.ApprovalID))
-		if err == nil && yes.ApprovalID == b.ApprovalID && yes.Answer == callrules.AnswerYes && yes.Answers(request, now) {
+		record, err := workstation.ParseCallRecord(line)
+		if err != nil || record.VerifySignature(s.key) != nil || !used(record.Binding) {
+			continue
+		}
+		approval := record.Binding.ApprovalID
+		yes, err := s.open(s.path("spent", approval))
+		if err == nil && yes.ApprovalID == approval && yes.Answer == callrules.AnswerYes && yes.Answers(request, now) {
 			return &yes
 		}
 	}
 	return nil
+}
+
+// keptAsSent says that a record holds the client's name for a call letter by
+// letter. One with a quote, a backslash or a control character, or one so long
+// that only its digest is kept, serves no second hook: that one asks again.
+func keptAsSent(client string) bool {
+	written, err := canonicalize.JCS(client)
+	return err == nil && string(written) == `"`+client+`"` && workstation.BoundedCallText(client) == client
 }
 
 // spend uses a yes for the one call it is for. write puts the call on record;
@@ -518,16 +530,28 @@ func (s approvalStore) states(now time.Time, ruleSet string, ended map[string]en
 	if err != nil {
 		return nil, err
 	}
+	asks := map[string]callrules.Request{}
 	for _, call := range waiting {
 		for _, id := range call.CallIDs {
+			asks[id] = call.Request
 			states[id] = WaitState{Wait: WaitOpen, Held: call.HeldUntil, Question: call.QuestionID, Rules: call.Rules, FilesOpen: call.FilesOpen}
 		}
 	}
+	// Of two answers that still hold the later one is shown.
+	slices.SortStableFunc(held, func(a, b callrules.Approval) int {
+		return strings.Compare(sortable(a.AnsweredAt), sortable(b.AnsweredAt))
+	})
 	for _, approval := range held {
 		until, _ := time.Parse(time.RFC3339Nano, approval.ExpiresAt)
 		at, _ := time.Parse(time.RFC3339Nano, approval.AnsweredAt)
 		for _, id := range approval.CallIDs {
 			state := states[id]
+			// The hook asks a second time in the name of the same call when its
+			// files have changed since the person saw it. A yes to the first
+			// question says nothing about the second, nor about how that ended.
+			if approval.Answer == callrules.AnswerYes && (state.Wait == WaitUsed || state.Wait == WaitOpen && asks[id] != approval.Request) {
+				continue
+			}
 			state.Wait, state.Until, state.At, state.Held = approval.Answer, until, at, time.Time{}
 			states[id] = state
 		}

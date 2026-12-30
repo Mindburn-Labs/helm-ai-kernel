@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"reflect"
@@ -63,14 +62,11 @@ func (f *feed) firstLook(ctx context.Context, total int64) {
 
 // glance reads the words of a record and checks nothing.
 func glance(line []byte) workstation.CallLine {
-	var parts struct {
-		Receipt json.RawMessage         `json:"receipt"`
-		Binding workstation.CallBinding `json:"binding"`
-	}
-	if err := json.Unmarshal(line, &parts); err != nil || len(parts.Receipt) == 0 || parts.Binding.BindingVersion != workstation.CallBindingVersion {
+	binding, ok := workstation.GlanceCallRecord(line)
+	if !ok {
 		return workstation.CallLine{Problem: "not checked yet"}
 	}
-	return workstation.CallLine{Record: &workstation.CallRecord{Binding: parts.Binding}}
+	return workstation.CallLine{Record: &workstation.CallRecord{Binding: binding}}
 }
 
 // confirm puts what the check found in the acts that the page has. It is false

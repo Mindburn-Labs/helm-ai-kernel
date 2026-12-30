@@ -112,7 +112,7 @@
 | -------------------------------------------------- | ----------- | --------- | -------------------------------------------------- |
 | `agent_run_receipt.v1.schema.json`                 | L2          | preview   | Manifest-first workstation agent run receipt       |
 | `workstation_policy_decision_receipt.v1.schema.json` | L2        | preview   | Selected-effect workstation policy decision receipt |
-| `call_binding.v1.schema.json`                      | L2          | preview   | What the record of one pre-tool hook call signs    |
+| `call_binding.v1.schema.json`                      | L2          | preview   | The record of one pre-tool hook call (DSSE payload) |
 | `rule_set.v1.schema.json`                          | L2          | preview   | A person's own rules for their coding agents (DSSE payload) |
 | `call_question.v1.schema.json`                     | L2          | preview   | A tool call that waits for a person (DSSE payload) |
 | `call_approval.v1.schema.json`                     | L2          | preview   | A person's yes or no to one tool call (DSSE payload) |

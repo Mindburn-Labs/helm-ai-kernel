@@ -50,8 +50,8 @@ func (c *CallChainCheck) Line(line []byte) CallLine {
 	}
 	switch err := record.Follows(c.head); {
 	case err == nil:
-	case record.Receipt.LamportClock > c.head.Seq+1:
-		found.Missing = record.Receipt.LamportClock - c.head.Seq - 1
+	case record.Binding.Seq > c.head.Seq+1:
+		found.Missing = record.Binding.Seq - c.head.Seq - 1
 	case found.Problem == "":
 		found.Problem = err.Error()
 	}
@@ -67,11 +67,7 @@ func (c *CallChainCheck) Line(line []byte) CallLine {
 	// A hook that ended while it wrote leaves half a line that the chain does
 	// not count. A record that was changed beyond reading does count, so the
 	// next one shows it as missing.
-	if head, err := record.Head(); err != nil {
-		found.Problem = err.Error()
-	} else {
-		c.head = head
-	}
+	c.head = record.Head()
 	return found
 }
 

@@ -11,7 +11,7 @@ import { tile } from './tile.js';
 const app = document.getElementById('app');
 const wide = matchMedia('(min-width: 1100px)');
 const query = new URLSearchParams(location.search);
-const view = { page: query.get('page') === 'rules' ? 'rules' : 'acts', show: query.get('show') in shows ? query.get('show') : 'all', find: query.get('find') || '', act: Number(query.get('act')) || 0 };
+const view = { page: query.get('page') === 'rules' ? 'rules' : 'acts', show: Object.hasOwn(shows, query.get('show')) ? query.get('show') : 'all', find: query.get('find') || '', act: Number(query.get('act')) || 0 };
 
 // ——— the address keeps what the page shows
 function remember(push) {
@@ -25,7 +25,7 @@ function remember(push) {
 }
 addEventListener('popstate', () => {
   const past = new URLSearchParams(location.search);
-  view.show = past.get('show') in shows ? past.get('show') : 'all'; view.find = past.get('find') || '';
+  view.show = Object.hasOwn(shows, past.get('show')) ? past.get('show') : 'all'; view.find = past.get('find') || '';
   const act = Number(past.get('act')) || 0; // closeAct has to know which one is open.
   field.value = view.find;
   const page = past.get('page') === 'rules' ? 'rules' : 'acts';

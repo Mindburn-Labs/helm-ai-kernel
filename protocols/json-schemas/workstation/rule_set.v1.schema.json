@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.helm.mindburn.run/workstation/rule_set.v1.schema.json",
   "title": "HELM Workstation Rule Set v1",
-  "description": "helm.workstation.rule-set.v1: every rule that a person has turned on for their coding agents. It is the payload of a DSSE envelope whose payloadType is this name, signed over the exact RFC 8785 bytes with the workstation key. A change makes a new set that names the one before it; an empty set says that everything was turned off. Every member is present.",
+  "description": "helm.workstation.rule-set.v1: every rule that a person has turned on for their coding agents. It is the payload of a DSSE envelope whose payloadType is application/vnd.helm.workstation.rule-set.v1+json, signed over the exact RFC 8785 bytes with the workstation key. A change makes a new set that names the one before it; an empty set says that everything was turned off. Every member is present.",
   "type": "object",
   "additionalProperties": false,
   "required": ["rule_set_version", "seq", "previous_sha256", "changed_at", "rules"],

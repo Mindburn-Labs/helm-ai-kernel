@@ -5,28 +5,23 @@
 package callrules
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/ed25519"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"reflect"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/secure-systems-lab/go-securesystemslib/dsse"
-
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/signeddoc"
 )
 
-// The signed documents of this package. Each name is the DSSE payload type and
-// stands in the payload too. Their schemas are rule_set.v1.schema.json,
+// The signed documents of this package. The name stands in the payload, and
+// signeddoc.PayloadType makes the DSSE payload type of it. Their schemas are rule_set.v1.schema.json,
 // call_question.v1.schema.json and call_approval.v1.schema.json in
 // protocols/json-schemas/workstation. A new member is a new version.
 const (
@@ -35,9 +30,8 @@ const (
 	ApprovalVersion = "helm.workstation.call-approval.v1"
 )
 
-// MaxSignedBytes bounds a signed document, so that the hook reads it in no
-// time.
-const MaxSignedBytes = 1 << 20
+// MaxSignedBytes bounds a signed document.
+const MaxSignedBytes = signeddoc.MaxBytes
 
 // RuleSet is every rule that is on. A change makes a new set that names the one
 // before it. An empty set says that a person turned everything off.
@@ -160,12 +154,12 @@ func SealRuleSet(seed []byte, set RuleSet) (envelope []byte, digest string, err 
 	if _, err := Compile(set.Rules); err != nil {
 		return nil, "", err
 	}
-	return seal(seed, RuleSetVersion, set)
+	return signeddoc.Seal(seed, RuleSetVersion, set)
 }
 
 // OpenRuleSet reads a rule set that trusted signed.
 func OpenRuleSet(trusted ed25519.PublicKey, envelope []byte) (set RuleSet, digest string, err error) {
-	if digest, err = open(trusted, RuleSetVersion, envelope, &set); err != nil {
+	if digest, err = signeddoc.Open(trusted, RuleSetVersion, envelope, &set); err != nil {
 		return RuleSet{}, "", err
 	}
 	return set, digest, set.validate()
@@ -191,13 +185,13 @@ func SealQuestion(seed []byte, question Question) ([]byte, error) {
 	if err := question.validate(); err != nil {
 		return nil, err
 	}
-	envelope, _, err := seal(seed, QuestionVersion, question)
+	envelope, _, err := signeddoc.Seal(seed, QuestionVersion, question)
 	return envelope, err
 }
 
 // OpenQuestion reads a call that waits and that trusted signed.
 func OpenQuestion(trusted ed25519.PublicKey, envelope []byte) (question Question, err error) {
-	if _, err := open(trusted, QuestionVersion, envelope, &question); err != nil {
+	if _, err := signeddoc.Open(trusted, QuestionVersion, envelope, &question); err != nil {
 		return Question{}, err
 	}
 	return question, question.validate()
@@ -222,13 +216,13 @@ func SealApproval(seed []byte, approval Approval) ([]byte, error) {
 	if err := approval.validate(); err != nil {
 		return nil, err
 	}
-	envelope, _, err := seal(seed, ApprovalVersion, approval)
+	envelope, _, err := signeddoc.Seal(seed, ApprovalVersion, approval)
 	return envelope, err
 }
 
 // OpenApproval reads an answer that trusted signed.
 func OpenApproval(trusted ed25519.PublicKey, envelope []byte) (approval Approval, err error) {
-	if _, err := open(trusted, ApprovalVersion, envelope, &approval); err != nil {
+	if _, err := signeddoc.Open(trusted, ApprovalVersion, envelope, &approval); err != nil {
 		return Approval{}, err
 	}
 	return approval, approval.validate()
@@ -291,76 +285,6 @@ func (a Approval) Ended(now time.Time) bool {
 	return err != nil || !now.Before(expires)
 }
 
-func seal(seed []byte, payloadType string, document any) (envelope []byte, digest string, err error) {
-	if len(seed) != ed25519.SeedSize {
-		return nil, "", fmt.Errorf("signing seed must be %d bytes", ed25519.SeedSize)
-	}
-	payload, err := canonicalize.InteroperableJCS(document)
-	if err != nil {
-		return nil, "", err
-	}
-	key := ed25519.NewKeyFromSeed(seed)
-	envelope, err = json.Marshal(dsse.Envelope{
-		PayloadType: payloadType,
-		Payload:     base64.StdEncoding.EncodeToString(payload),
-		Signatures: []dsse.Signature{{
-			KeyID: keyID(key.Public().(ed25519.PublicKey)),
-			Sig:   base64.StdEncoding.EncodeToString(ed25519.Sign(key, dsse.PAE(payloadType, payload))),
-		}},
-	})
-	if err == nil && len(envelope) > MaxSignedBytes {
-		err = fmt.Errorf("the document takes %d bytes signed, at most %d", len(envelope), MaxSignedBytes)
-	}
-	return envelope, canonicalize.ComputeArtifactHash(payload), err
-}
-
-// open checks who signed the envelope before it reads the payload. The payload
-// must be the canonical bytes of a document with these members and no other.
-func open(trusted ed25519.PublicKey, payloadType string, raw []byte, document any) (digest string, err error) {
-	if len(raw) > MaxSignedBytes {
-		return "", fmt.Errorf("the file is larger than %d bytes", MaxSignedBytes)
-	}
-	var envelope dsse.Envelope
-	if err := decodeClosed(raw, &envelope); err != nil {
-		return "", fmt.Errorf("not a signed document: %w", err)
-	}
-	if envelope.PayloadType != payloadType {
-		return "", fmt.Errorf("the payload type is %q, not %s", envelope.PayloadType, payloadType)
-	}
-	payload, err := base64.StdEncoding.DecodeString(envelope.Payload)
-	if err != nil {
-		return "", fmt.Errorf("payload: %w", err)
-	}
-	if len(trusted) != ed25519.PublicKeySize || !slices.ContainsFunc(envelope.Signatures, func(s dsse.Signature) bool {
-		signature, err := base64.StdEncoding.DecodeString(s.Sig)
-		return err == nil && s.KeyID == keyID(trusted) && ed25519.Verify(trusted, dsse.PAE(payloadType, payload), signature)
-	}) {
-		return "", errors.New("it is not signed with this workstation's key")
-	}
-	if err := decodeClosed(payload, document); err != nil {
-		return "", fmt.Errorf("payload: %w", err)
-	}
-	canonical, err := canonicalize.InteroperableJCS(document)
-	if err != nil || !bytes.Equal(canonical, payload) {
-		return "", fmt.Errorf("the payload is not a complete canonical %s document", payloadType)
-	}
-	return canonicalize.ComputeArtifactHash(payload), nil
-}
-
-func decodeClosed(raw []byte, into any) error {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(into); err != nil {
-		return err
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("something follows the document")
-	}
-	return nil
-}
-
-func keyID(key ed25519.PublicKey) string { return "ed25519:" + hex.EncodeToString(key) }
-
 func isDigest(text string) bool {
 	digits, ok := strings.CutPrefix(text, "sha256:")
 	return ok && isHex(digits, 64)
@@ -375,7 +299,7 @@ func isHex(text string, digits int) bool {
 // not do. A rule without an id gets one from what it says.
 func ParseRule(raw []byte) (Rule, error) {
 	var rule Rule
-	if err := decodeClosed(raw, &rule); err != nil {
+	if err := signeddoc.DecodeClosed(raw, &rule); err != nil {
 		return Rule{}, fmt.Errorf("not a rule: %w", err)
 	}
 	rule = rule.complete()

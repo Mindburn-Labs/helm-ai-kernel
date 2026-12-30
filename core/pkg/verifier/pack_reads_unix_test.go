@@ -25,6 +25,9 @@ func TestChecksRefuseFilesThatAreNotRegularFiles(t *testing.T) {
 		{"host evidence chain", "11_HOST_EVIDENCE/x/chain.jsonl", func(dir string) []CheckResult { return checkHostEvidence(dir, VerifyOptions{}) }},
 		{"connector evidence", "connector_evidence.json", func(dir string) []CheckResult { return []CheckResult{checkConnectorEvidence(dir)} }},
 		{"determinism manifest", "02_PROOFGRAPH/determinism_manifest.json", func(dir string) []CheckResult { return []CheckResult{checkReplayDeterminism(dir)} }},
+		{"envelope search", "07_ATTESTATIONS/calls.txt", func(dir string) []CheckResult {
+			return []CheckResult{checkEmbeddedSignatureTrust(&checkRun{bundlePath: dir})}
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()

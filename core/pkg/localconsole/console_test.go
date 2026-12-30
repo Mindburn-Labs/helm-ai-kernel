@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -103,10 +104,37 @@ func (g *ground) sealWith(n int, outcome, command string, more func(*workstation
 	if err != nil {
 		g.t.Fatal(err)
 	}
-	if g.head, err = record.Head(); err != nil {
+	g.head = record.Head()
+	return line
+}
+
+// badlySigned is a record whose signature does not hold.
+func badlySigned(line []byte) []byte {
+	at := bytes.Index(line, []byte(`"sig":"`)) + len(`"sig":"`)
+	changed := byte('A')
+	if line[at] == changed {
+		changed = 'B'
+	}
+	return slices.Concat(line[:at], []byte{changed}, line[at+1:])
+}
+
+// rewrite changes a word in the first record of a journal and leaves the
+// signature as it was.
+func (g *ground) rewrite(journal []byte, old, now string) []byte {
+	g.t.Helper()
+	var envelope struct {
+		Payload []byte `json:"payload"`
+	}
+	line, _, _ := bytes.Cut(journal, []byte("\n"))
+	if err := json.Unmarshal(line, &envelope); err != nil {
 		g.t.Fatal(err)
 	}
-	return line
+	changed := bytes.Replace(envelope.Payload, []byte(old), []byte(now), 1)
+	if bytes.Equal(changed, envelope.Payload) {
+		g.t.Fatalf("the record does not say %s: %s", old, envelope.Payload)
+	}
+	encode := base64.StdEncoding.EncodeToString
+	return bytes.Replace(journal, []byte(encode(envelope.Payload)), []byte(encode(changed)), 1)
 }
 
 // ask writes a call to the agent's own history.
@@ -218,7 +246,7 @@ func TestActsAreShownBeforeTheyAreChecked(t *testing.T) {
 		g.write(g.journal, g.seal(i+1, workstation.CallNoRule, "npm test"))
 	}
 	line := g.seal(4, workstation.CallNoRule, "npm publish")
-	line[bytes.Index(line, []byte(`"signature":"`))+len(`"signature":"`)] ^= 1
+	line = badlySigned(line)
 	g.write(g.journal, line)
 	feed := g.feed()
 	if !feed.look() {
@@ -253,7 +281,7 @@ func TestActsAreShownBeforeTheyAreChecked(t *testing.T) {
 func TestTheCheckOverrulesTheFirstLook(t *testing.T) {
 	g := newGround(t)
 	g.write(g.journal, g.seal(1, workstation.CallNoRule, "npm test"))
-	g.write(g.journal, bytes.Replace(g.seal(2, workstation.CallDenied, "npm publish"), []byte(`"binding":{`), []byte(`"binding":{ `), 1))
+	g.write(g.journal, append([]byte(" "), g.seal(2, workstation.CallDenied, "npm publish")...))
 	g.write(g.journal, g.seal(3, workstation.CallNoRule, "ls"))
 	feed := g.feed()
 	feed.step(t.Context())
@@ -314,7 +342,7 @@ func TestTheRecordIsWholeOnlyWhenAllOfItWasChecked(t *testing.T) {
 		if batch, _ := feed.since(0, 0); !batch.Journal.Checked || batch.Journal.Unsound != 0 {
 			t.Fatalf("a whole record: %+v", batch.Journal)
 		}
-		change(g, append(before, bytes.Replace(line, []byte(`"outcome":"NO_RULE"`), []byte(`"outcome":"ALLOWED"`), 1)...))
+		change(g, append(before, g.rewrite(line, `"outcome":"NO_RULE"`, `"outcome":"ALLOWED"`)...))
 		feed.step(t.Context()) // It shows what the first look finds, and the check finds the change:
 		feed.step(t.Context()) // then all is read the checked way.
 		if batch, _ := feed.since(0, 0); batch.Journal.Unsound+batch.Journal.Unreadable == 0 {
@@ -530,6 +558,14 @@ func TestAProofIsMadeFromTheFilesAsTheyAreNow(t *testing.T) {
 	if proof.Input["command"] != "npm publish" {
 		t.Errorf("input = %v", proof.Input)
 	}
+	// The page shows what the signature is over, and the line itself to copy.
+	var says workstation.CallBinding
+	if err := json.Unmarshal(proof.Says, &says); err != nil || says.Outcome != workstation.CallNoRule || says.Seq != 2 {
+		t.Errorf("the record says %s, %v", proof.Says, err)
+	}
+	if record, err := workstation.ParseCallRecord(proof.Record); err != nil || record.VerifySignature(g.key()) != nil {
+		t.Errorf("the page has another line than the journal: %s, %v", proof.Record, err)
+	}
 	if _, ok := feed.prove(batch.Epoch+1, 2); ok {
 		t.Error("an act of another journal was answered")
 	}
@@ -539,7 +575,7 @@ func TestAProofIsMadeFromTheFilesAsTheyAreNow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The outcome in the first record is changed after it was read.
-	if err := os.WriteFile(g.journal, bytes.Replace(journal, []byte("NO_RULE"), []byte("ALLOWED"), 1), 0o600); err != nil {
+	if err := os.WriteFile(g.journal, g.rewrite(journal, "NO_RULE", "ALLOWED"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if proof, _ := feed.prove(batch.Epoch, 1); states(proof)["signature"] != checkFails {
@@ -733,7 +769,7 @@ func TestAWaitingPageHearsOfANewCall(t *testing.T) {
 			t.Fatalf("%d %s", status, body)
 		}
 	}
-	for fetch(""); len(batch.Acts) == 0 || !batch.Journal.Checked; fetch("") {
+	for fetch(""); len(batch.Acts) == 0 || !batch.Journal.Compared; fetch("") {
 		time.Sleep(10 * time.Millisecond)
 	}
 	start := time.Now()

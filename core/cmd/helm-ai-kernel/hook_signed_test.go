@@ -2,11 +2,11 @@ package main
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
@@ -167,20 +167,16 @@ func TestTheHookSignsNothingItCannotTrust(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		payload := last.Payload()
 		last.Binding.RuleSetSHA256 = ruleSet
-		binding, err := canonicalize.InteroperableJCS(last.Binding)
+		forged, err := canonicalize.InteroperableJCS(last.Binding)
 		if err != nil {
 			t.Fatal(err)
 		}
-		sum := sha256.Sum256(binding)
-		last.Receipt.OutputHash = hex.EncodeToString(sum[:])
-		receipt, err := json.Marshal(last.Receipt)
-		if err != nil {
-			t.Fatal(err)
-		}
-		line := `{"receipt":` + string(receipt) + `,"binding":` + string(binding) + "}\n"
-		if _, err := workstation.ParseCallRecord([]byte(line)); err != nil {
-			t.Fatalf("the forged record is not even read: %v", err)
+		encode := base64.StdEncoding.EncodeToString
+		line := strings.Replace(string(lines[len(lines)-1]), encode(payload), encode(forged), 1) + "\n"
+		if _, err := workstation.ParseCallRecord([]byte(line)); err != nil || strings.Contains(raw, line) {
+			t.Fatalf("the forged record is not even read, or none: %v", err)
 		}
 		putFile(t, g.journal, raw+line)
 	}

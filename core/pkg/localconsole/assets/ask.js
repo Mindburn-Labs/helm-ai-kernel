@@ -209,7 +209,13 @@ export class Waits {
     const open = new Set(acts.map((act) => act.id)), held = new Set();
     for (const [key, card] of this.cards) {
       if (card.failed && (!card.acts.some((act) => open.has(act.id)) || latest(card.acts).some((act, i) => act.wait === 'open' && act.question !== card.acts[i].question))) this.drop(key);
-      else if (card.sent) for (const act of card.acts) held.add(act.id);
+      else if (card.sent) {
+        // The hook can ask a second time about a call that has its answer, when
+        // the files have changed. That question gets a card of its own.
+        const again = new Set(latest(card.acts).filter((act) => act.wait === 'open' && act.question !== card.asked.get(act.id)).map((act) => act.id));
+        if (again.size === card.acts.length) this.drop(key);
+        else for (const act of card.acts) if (!again.has(act.id)) held.add(act.id);
+      }
     }
     const all = this.pile(acts.filter((act) => !held.has(act.id)));
     const here = document.hidden ? [] : [...this.cards.keys()].filter((key) => all.has(key)), order = [...here, ...[...all.keys()].filter((key) => !here.includes(key))];
@@ -261,7 +267,7 @@ export class Waits {
         rest > 0 && h('button', { type: 'button', class: 'small card-rest', 'data-key': 'rest', onclick: () => { this.wide.add(key); this.set(this.acts); } }, `and ${figure(rest)} more`),
         about),
       end);
-    const card = { key, node, acts: seen, since, about, mark, sent: false, failed: false, place: 0 };
+    const card = { key, node, acts: seen, asked: new Map(seen.map((one) => [one.id, one.question])), since, about, mark, sent: false, failed: false, place: 0 };
     const whom = rest ? figure(seen.length) : seen.length === 2 ? 'both' : `all ${figure(seen.length)}`;
     put(end, act.whole ? answering(seen, (is, those, others) => this.answered(card, end, is, those, others), many ? [`No to ${whom}`, `Yes to ${whom}`] : undefined, (going) => this.send(card, going))
       : h('button', { type: 'button', class: 'button', 'data-key': 'see', onclick: () => this.onOpen(act.id) }, 'See all of it'),
@@ -321,13 +327,14 @@ export class Waits {
       // A hook that still holds the call lets it through within a moment.
       const held = acts.some(standing);
       const went = () => latest(acts).every((one) => one.wait === 'used');
-      for (let i = 0; i < (held ? 30 : 8) && !went(); i++) await pause(100);
+      for (let i = 0; i < (held ? 30 : 8) && !went() && stays(); i++) await pause(100);
+      if (!stays()) return;
       if (!went()) {
         tell(tryAgain(latest(acts)[0]?.until, many));
         say('Now tell the agent to try again');
         while (stays() && latest(acts).some((one) => one.wait === 'yes')) await pause(500);
       }
-      if (went()) {
+      if (stays() && went()) {
         const through = `${many ? 'They' : 'It'} went through once, and the agent goes on.`;
         show(`You said yes${to}`, through); say(`You said yes${to}. ${through}`);
       }

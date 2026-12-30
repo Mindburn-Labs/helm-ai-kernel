@@ -11,10 +11,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/workstation"
 	shellwords "mvdan.cc/sh/v3/shell"
 )
 
@@ -397,38 +400,44 @@ func TestSetupBringsAnOldHookCommandUpToDate(t *testing.T) {
 }
 
 // A hook that hangs, here on input that never comes, refuses the call before
-// the client's own limit, which would let it through.
+// the client's own limit, which would let it through. The time in each bubble is
+// not real, so the hook has its whole deadline. The bubble ends only when all
+// that the hook started has ended: nothing of it runs on into another test.
 func TestHookThatHangsRefusesTheCall(t *testing.T) {
-	if hookDeadline <= hookClassificationDeadline || hookDeadline > 25*time.Second {
+	const limit = 25 * time.Second
+	if hookDeadline <= hookClassificationDeadline || hookDeadline > limit {
 		t.Fatalf("hook deadline %s, want one between the classification deadline and the 30 s timeout setup installs", hookDeadline)
 	}
-	reader, writer := io.Pipe()
-	originalDeadline, originalStdin := hookDeadline, hookStdin
-	hookDeadline, hookStdin = 50*time.Millisecond, reader
-	t.Cleanup(func() {
-		writer.Close()
-		hookDeadline, hookStdin = originalDeadline, originalStdin
-	})
+	originalStdin := hookStdin
+	t.Cleanup(func() { hookStdin = originalStdin })
 	for _, client := range []string{"claude-code", "codex", "hermes", "deepseek"} {
-		var stdout, stderr bytes.Buffer
-		done := make(chan int, 1)
-		go func() {
-			done <- runHookCmd([]string{"pre-tool", "--client", client, "--data-dir", t.TempDir()}, &stdout, &stderr)
-		}()
-		select {
-		case code := <-done:
-			if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "did not answer") {
-				t.Errorf("%s: exit %d stdout=%q stderr=%q, want exit 2 with the reason", client, code, stdout.String(), stderr.String())
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: the hook still hangs", client)
-		}
+		t.Run(client, func(t *testing.T) {
+			dataDir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				reader, writer := io.Pipe()
+				t.Cleanup(func() { writer.Close() })
+				hookStdin = reader
+				var stdout, stderr bytes.Buffer
+				done := make(chan int, 1)
+				go func() {
+					done <- runHookCmd([]string{"pre-tool", "--client", client, "--data-dir", dataDir}, &stdout, &stderr)
+				}()
+				select {
+				case code := <-done:
+					if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), "did not answer") {
+						t.Errorf("exit %d stdout=%q stderr=%q, want exit 2 with the reason", code, stdout.String(), stderr.String())
+					}
+				case <-time.After(limit):
+					t.Fatalf("the hook still hangs after %s", limit)
+				}
+			})
+		})
 	}
 }
 
 // A call refused at the deadline did not run, so no ALLOW receipt of it stays:
 // not one already written, and not one whose writer finishes later, before or
-// after the hook has answered.
+// after the hook has answered. The refusal is the call's one record.
 func TestHookRefusedAtItsDeadlineLeavesNoAllowReceipt(t *testing.T) {
 	for name, tc := range map[string]struct {
 		grace time.Duration
@@ -439,6 +448,15 @@ func TestHookRefusedAtItsDeadlineLeavesNoAllowReceipt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			env := newHookBypassEnv(t, "observe_draft.v1.allow.json")
+			// The refusal can outlive the answer. Once its record is there, taking
+			// this lock says that it has read the clock, which is put back at the end.
+			var reading sync.Mutex
+			clock := hookNow
+			hookNow = func() time.Time {
+				reading.Lock()
+				defer reading.Unlock()
+				return clock()
+			}
 			originalDeadline, originalGrace, originalWrite := hookDeadline, hookReceiptGrace, hookWriteReceipt
 			release, finished := make(chan struct{}), make(chan struct{})
 			hookDeadline, hookReceiptGrace = time.Second, tc.grace
@@ -475,14 +493,27 @@ func TestHookRefusedAtItsDeadlineLeavesNoAllowReceipt(t *testing.T) {
 				t.Fatal("the second receipt was never written, so the test shows nothing")
 			}
 			var left []string
-			for range 200 {
+			recorded := false
+			for range 500 {
 				left, _ = filepath.Glob(filepath.Join(env.dataDir, "receipts", "hooks", "*"))
-				if len(left) == 0 {
-					return
+				journals, _ := filepath.Glob(filepath.Join(env.dataDir, "receipts", "calls", "*.ndjson"))
+				if len(journals) == 1 {
+					lines, _ := os.ReadFile(journals[0])
+					recorded = bytes.HasSuffix(lines, []byte("\n"))
+				}
+				if recorded && len(left) == 0 {
+					break
 				}
 				time.Sleep(10 * time.Millisecond)
 			}
-			t.Errorf("receipts of a refused call: %q", left)
+			reading.Lock()
+			defer reading.Unlock()
+			if len(left) != 0 {
+				t.Errorf("receipts of a refused call: %q", left)
+			}
+			if records := callRecords(t, env); len(records) != 1 || records[0].Binding.Outcome != workstation.CallRefused || records[0].Binding.ReasonCode != hookReasonDeadline {
+				t.Errorf("records = %+v, want one refusal at the deadline", records)
+			}
 		})
 	}
 }

@@ -23,7 +23,7 @@ const routine = (act) => (act.outcome === 'NO_RULE' || act.outcome === 'ALLOWED'
 const alone = (act) => act.odd || act.outcome === 'WAITING' || act.outcome === 'MISSING' || act.outcome === 'UNREADABLE';
 
 export function matching(show, find) {
-  const wanted = shows[show] || shows.all, needle = find.trim().toLowerCase();
+  const wanted = Object.hasOwn(shows, show) ? shows[show] : shows.all, needle = find.trim().toLowerCase();
   return (act) => act && !act.replaced && wanted(act) && (!needle || `${act.object || ''}\n${act.tool || ''}\n${act.asked || ''}\n${act.workspace || ''}`.toLowerCase().includes(needle));
 }
 

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -65,10 +66,15 @@ func (r *hookReceipts) name(payload preToolPayload) {
 	r.call.payload = payload
 }
 
-func (r *hookReceipts) bind(binding hookCallBinding, profileDigest string) {
+// bind notes what the records of the call say about it, and returns the binding
+// they use. The hook answers for one call, however often it judges it, so the
+// identifier of the first binding stays; the rest is what was bound last.
+func (r *hookReceipts) bind(binding hookCallBinding, profileDigest string) hookCallBinding {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	binding.id = cmp.Or(r.call.binding.id, binding.id)
 	r.call.binding, r.call.profileDigest = binding, profileDigest
+	return binding
 }
 
 // record appends the record of the call. After the hook has refused the call
@@ -159,9 +165,7 @@ func appendHookCallRecord(opts hookOptions, binding workstation.CallBinding, com
 	}
 	var head workstation.CallHead
 	if end.record != nil {
-		if head, err = end.record.Head(); err != nil {
-			return err
-		}
+		head = end.record.Head()
 	}
 	line, err := workstation.SealCallRecord(seed, head, binding, hookNow())
 	if err != nil {
@@ -254,9 +258,8 @@ func readJournalEnd(file *os.File, key ed25519.PublicKey) (end journalEnd, err e
 	return end, nil
 }
 
-// journalLines are the lines at the end of a journal that hold this text, the
-// newest first.
-func journalLines(path, text string) (lines [][]byte) {
+// journalLines are the lines at the end of a journal, the newest first.
+func journalLines(path string) [][]byte {
 	file, err := os.Open(path) //nolint:gosec // G304: the hook's own journal.
 	if err != nil {
 		return nil
@@ -271,11 +274,7 @@ func journalLines(path, text string) (lines [][]byte) {
 	if _, err := file.ReadAt(tail, start); err != nil {
 		return nil
 	}
-	for line := range bytes.Lines(tail) {
-		if bytes.Contains(line, []byte(text)) {
-			lines = append(lines, line)
-		}
-	}
+	lines := slices.Collect(bytes.Lines(tail))
 	slices.Reverse(lines)
 	return lines
 }

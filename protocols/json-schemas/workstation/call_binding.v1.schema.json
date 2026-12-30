@@ -1,15 +1,16 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.helm.mindburn.run/workstation/call_binding.v1.schema.json",
-  "$comment": "quantum_posture: the record that signs this document's SHA-256 is signed with a classical Ed25519 key; no post-quantum or hybrid primitive is involved.",
+  "$comment": "quantum_posture: the record of a call is signed with a classical Ed25519 key over DSSE's pre-authentication encoding; no post-quantum or hybrid primitive is involved.",
   "title": "HELM Workstation Call Binding v1",
-  "description": "helm.workstation.call-binding.v1: the closed document whose SHA-256 the record of one pre-tool hook call (receipt.v5) signs as output_hash. A journal line is {\"receipt\":<receipt.v5>,\"binding\":<the exact RFC 8785 bytes of this document>}. Every member is present; an empty string is a signed value. Text a client sends that is longer than 4096 bytes is replaced by its sha256: digest.",
+  "description": "helm.workstation.call-binding.v1: the record of one pre-tool hook call. It is the payload of a DSSE envelope whose payloadType is application/vnd.helm.workstation.call-binding.v1+json, signed over the exact RFC 8785 bytes with the workstation key. A journal line is that envelope, byte for byte as it was written: {\"payloadType\":...,\"payload\":...,\"signatures\":[{\"keyid\":...,\"sig\":...}]}, with one signature and no other member. Every member of this document is present; an empty string is a signed value. Text a client sends that is longer than 4096 bytes is replaced by its sha256: digest.",
   "type": "object",
   "additionalProperties": false,
   "required": [
     "binding_version",
     "chain_id",
     "seq",
+    "previous_sha256",
     "call_id",
     "client",
     "client_call_id",
@@ -36,13 +37,18 @@
     "chain_id": {
       "type": "string",
       "pattern": "^helm-workstation-calls:[0-9a-f]{16}$",
-      "description": "The receipt's session_id. The hex is the start of the SHA-256 of the Ed25519 public key that signs the chain, so one key writes one chain."
+      "description": "The hex is the start of the SHA-256 of the Ed25519 public key that signs the chain, so one key writes one chain."
     },
     "seq": {
       "type": "integer",
       "minimum": 1,
       "maximum": 9007199254740991,
-      "description": "The receipt's lamport_clock: the position in the chain."
+      "description": "The position in the chain."
+    },
+    "previous_sha256": {
+      "type": "string",
+      "pattern": "^(|sha256:[0-9a-f]{64})$",
+      "description": "SHA-256 of the journal line of the record before this one, without its newline; empty for the first record."
     },
     "call_id": {
       "type": "string",
@@ -165,7 +171,7 @@
     "recorded_at": {
       "type": "string",
       "format": "date-time",
-      "description": "RFC 3339 UTC. Signed through output_hash; the receipt's own timestamp is not in the receipt.v5 preimage."
+      "description": "RFC 3339 UTC: when the record was signed."
     }
   }
 }

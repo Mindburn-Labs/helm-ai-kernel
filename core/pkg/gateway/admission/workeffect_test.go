@@ -9,7 +9,7 @@ import (
 
 func TestWorkEffectIdentitySurvivesEpisodeSeatAndJSONRepresentation(t *testing.T) {
 	c := Caller{TenantID: "t", WorkspaceID: "w", PrincipalID: "agt:first", ActorID: "cp",
-		Episode: &Episode{EpisodeID: "first", WorkItemID: "work", OrganizationVersionID: "v1"}}
+		Episode: &Episode{EpisodeID: "first", WorkItemID: "work", OrganizationVersionID: "v1", Profile: "worker"}}
 	in := ProposeInput{IdempotencyKey: "request-1", EffectType: effectargs.GitHubRepositoryGet,
 		Target: "github.com/Acme/App", Arguments: []byte(`{"schema":"helm.github.repository.get.v1","branch":"main"}`)}
 	first, err := prepareWorkEffect(c, in)
@@ -17,7 +17,7 @@ func TestWorkEffectIdentitySurvivesEpisodeSeatAndJSONRepresentation(t *testing.T
 		t.Fatal(err)
 	}
 	c.PrincipalID, c.ActorID = "agt:replacement", "cp-new"
-	c.Episode = &Episode{EpisodeID: "continuation", WorkItemID: "work", OrganizationVersionID: "v2"}
+	c.Episode = &Episode{EpisodeID: "continuation", WorkItemID: "work", OrganizationVersionID: "v2", Profile: "executor"}
 	in.IdempotencyKey, in.Target = "different-client-request", "github.com/acme/app"
 	in.Arguments = []byte("{\n \"branch\": \"main\", \"schema\": \"helm.github.repository.get.v1\" }")
 	in.Quote = []Amount{{Unit: "usd_micros", Amount: 7}}

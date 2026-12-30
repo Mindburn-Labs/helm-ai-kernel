@@ -13,7 +13,7 @@ import (
 func init() {
 	Register(Subcommand{
 		Name:  "login",
-		Usage: "Authenticate with the HELM Console and store a local session",
+		Usage: "Authenticate with HELM and store a local session",
 		RunFn: runLoginCmd,
 	})
 }

@@ -91,6 +91,8 @@ type Result struct {
 	// protects, or empty. It is set whatever command or syntax carried the
 	// reference, and no effect class describes it: the caller refuses.
 	ProtectedPath string
+	// Seen is every command the text holds, as it is written.
+	Seen Seen
 	// RefusedScripts are the script files whose own text is a reason of the
 	// decision, up to a small number of them. A caller that comes to vouch for
 	// all of them (ScriptTrust) gets no such reason again.
@@ -270,6 +272,20 @@ func WithEnvironment(environ []string) Option {
 	}
 }
 
+// WithDatabases tells the classifier the environment of the agent, in which a
+// program finds the address of its database.
+func WithDatabases(environ []string) Option {
+	return func(c *collector) {
+		look := c.work.databaseLook()
+		look.environ = map[string]string{}
+		for _, entry := range environ {
+			if name, value, ok := strings.Cut(entry, "="); ok {
+				look.environ[name] = value
+			}
+		}
+	}
+}
+
 // WithPathGuard makes the classifier report, in Result.ProtectedPath, any
 // reference to the material guard protects.
 func WithPathGuard(guard *PathGuard) Option {
@@ -297,13 +313,20 @@ func ClassifyAt(raw, cwd string, opts ...Option) Result {
 	}
 	c := newCollector(cwd, opts)
 	// Fallback layer: legacy substring needles on the raw text.
-	if needle := legacyNeedleHit(raw); needle != "" {
-		c.decide(fmt.Sprintf("legacy needle %q", needle))
+	if needle := legacyNeedleHit(raw); needle != "" && !slices.Contains(statementNeedles, needle) {
+		c.decide(fmt.Sprintf("the text %q", needle))
 	}
 	// dotglob and zsh's globdots let a wildcard match a leading dot.
 	c.dotGlob = strings.Contains(raw, "dotglob") || strings.Contains(strings.ToLower(raw), "globdots")
+	c.work.typed = raw
 	c.guardText(raw)
 	c.classifyString(raw, "", 0)
+	// Now the variables that the line sets are known.
+	if needle := legacyNeedleHit(raw); slices.Contains(statementNeedles, needle) {
+		if needle = legacyNeedleHit(c.withoutPlainStatements(raw)); needle != "" {
+			c.decide(fmt.Sprintf("the text %q", needle))
+		}
+	}
 	return c.result()
 }
 
@@ -317,7 +340,7 @@ func ClassifyArgvAt(argv []string, cwd string, opts ...Option) Result {
 	}
 	c := newCollector(cwd, opts)
 	if needle := legacyNeedleHit(strings.Join(argv, " ")); needle != "" {
-		c.decide(fmt.Sprintf("legacy needle %q", needle))
+		c.decide(fmt.Sprintf("the text %q", needle))
 	}
 	args := make([]wordTok, 0, len(argv))
 	for _, arg := range argv {
@@ -337,6 +360,7 @@ func newCollector(cwd string, opts []Option) *collector {
 		cwd = path.Clean(cwd)
 	}
 	c := &collector{parseOK: true, cwd: cwd, work: newWorkBudget()}
+	c.work.start = cwd
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -371,6 +395,7 @@ func (c *collector) result() Result {
 		SensitiveTarget:         c.sensitiveTarget,
 		RequiresShellPermission: c.requiresShellPermission,
 		ProtectedPath:           c.protectedPath,
+		Seen:                    c.whatIsSeen(0),
 		RefusedScripts:          c.work.refused,
 		ScriptCommands:          c.work.scripted,
 		InstructionWrites:       c.work.instructions,
@@ -392,7 +417,7 @@ func (c *collector) guardText(text string) {
 		c.protectedPath = rule
 	}
 	if rule, ok := c.guard.MatchKeptText(text); ok {
-		c.work.recordNamed, c.work.typed = rule, text
+		c.work.recordNamed = rule
 	}
 }
 
@@ -706,6 +731,12 @@ var secretGlobSamples = []string{
 }
 
 type collector struct {
+	gitKeys          map[string]string  // settings of git named by GIT_CONFIG_KEY_n
+	namelessVariable bool               // the line sets a variable whose name is not known
+	gitValues        map[string]wordTok // and their values
+	// ownVariables are the assignments before a command, which end with it.
+	ownVariables   map[*syntax.Assign]bool
+	forwards       bool // the typed line may lead a port of this computer elsewhere
 	decideFlag     bool
 	reasons        []string
 	commands       []Command
@@ -745,6 +776,14 @@ type collector struct {
 	// quoted or not. Together they need a decision, in whatever order.
 	quotedEndpoint, nameReference bool
 
+	// view is Result.Seen as it grows. decisions counts the calls of decide,
+	// and inputRead is true when the text a shell reads its commands from has
+	// been read.
+	view      Seen
+	viewWords int
+	decisions int
+	inputRead bool
+
 	// remote is set while the command another machine runs is read.
 	remote bool
 	// conditionalCD is set by a "cd" that ran only on a condition, and
@@ -781,9 +820,11 @@ type collector struct {
 
 func (c *collector) decide(reason string) {
 	c.decideFlag = true
+	c.decisions++
 	if len(c.reasons) >= maxReasons {
 		return
 	}
+	reason = c.withoutValues(reason)
 	for _, existing := range c.reasons {
 		if existing == reason {
 			return
@@ -843,7 +884,9 @@ func (c *collector) normalizedPath(value string) string {
 }
 
 func (c *collector) isWrittenPath(value string) bool {
-	return c.writtenPaths != nil && c.writtenPaths[c.normalizedPath(value)]
+	written := c.writtenPaths != nil && c.writtenPaths[c.normalizedPath(value)]
+	c.work.loose = c.work.loose || written // What runs is not what is there now.
+	return written
 }
 
 // valueFlags lists wrapper flags that consume a value (short and long forms;
@@ -943,12 +986,16 @@ var interpreterSpecs = map[string]interpreterSpec{
 		noValueLong:  []string{"--help", "--version"},
 	},
 	"node": {
-		codeShort:    "ep",
-		codeLong:     []string{"--eval", "--print"},
-		valueShort:   "r",
-		valueLong:    []string{"--input-type", "--require", "--loader", "--experimental-loader"},
+		codeShort:  "ep",
+		codeLong:   []string{"--eval", "--print"},
+		valueShort: "r",
+		valueLong: []string{"--input-type", "--require", "--loader", "--experimental-loader", "--import", "--env-file", "--env-file-if-exists",
+			"--test-name-pattern", "--test-skip-pattern", "--test-reporter", "--test-reporter-destination", "--test-timeout", "--test-concurrency",
+			"--conditions", "--max-old-space-size", "--stack-trace-limit"},
 		noValueShort: "hv",
-		noValueLong:  []string{"--help", "--version"},
+		noValueLong: []string{"--help", "--version", "--test", "--test-only", "--test-force-exit", "--test-update-snapshots", "--experimental-test-coverage",
+			"--watch", "--enable-source-maps", "--no-warnings", "--trace-warnings", "--trace-uncaught", "--experimental-strip-types",
+			"--experimental-transform-types", "--experimental-vm-modules", "--experimental-sqlite"},
 	},
 }
 

@@ -50,9 +50,15 @@ checked and is `UNVERIFIABLE` too. Every receipt file is read by the parser
 member in another letter case, fails `bundle_format` and no receipt check
 runs. `receipt_signatures` also covers the signed receipts inside those files
 and in the JSON files under `07_ATTESTATIONS/`, and lists its first 100 errors.
-A bundle whose files under `receipts/` and `02_PROOFGRAPH/receipts/` and JSON
-files under `07_ATTESTATIONS/` hold more than 32 MiB or 1,000,000 JSON values
-together fails `bundle_format`.
+It verifies no DSSE envelope: one in those files, or in a file of any other name
+under `07_ATTESTATIONS/`, fails it, and the error names the file. Only build provenance in `07_ATTESTATIONS/provenance.json`,
+`provenance.jsonl` or `provenance.intoto` does not fail it: the check's detail
+names the file as present and its signature as not checked.
+[Verification](../VERIFICATION.md) says what counts as one, and
+[which signatures no check judges](../VERIFICATION.md#signatures-that-no-check-judges).
+A bundle whose files under `receipts/` and `02_PROOFGRAPH/receipts/`, JSON files
+under `07_ATTESTATIONS/` and `provenance.intoto` with an envelope hold more than
+32 MiB or 1,000,000 JSON values together fails `bundle_format`.
 The route evaluates no policy. The route and the
 CLI derive their outcome with one rule: any failed check fails the result, an
 unverifiable or missing required check leaves it `UNVERIFIABLE`, and a result

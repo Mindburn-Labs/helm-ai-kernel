@@ -12,9 +12,10 @@ import (
 const DenyFeedbackSchemaVersion = "deny_feedback.v1"
 
 // Denial reason codes for the actioninbox / hook UX layer. These are
-// model-actionable steering codes; they are deliberately namespaced (INBOX_*)
-// so they cannot be confused with workstation policy/receipt reason codes.
-// They carry no authority: they explain and steer, they never permit.
+// model-actionable steering codes; they are deliberately namespaced (INBOX_*,
+// and RULE_* for what a person's own rules decide) so they cannot be confused
+// with workstation policy/receipt reason codes. They carry no authority: they
+// explain and steer, they never permit.
 const (
 	// ReasonHumanRejected is a plain human rejection of an inbox item.
 	ReasonHumanRejected = "INBOX_HUMAN_REJECTED"
@@ -33,6 +34,15 @@ const (
 	// ReasonReceiptPersistence marks a fail-closed denial emitted when the
 	// decision receipt cannot be persisted.
 	ReasonReceiptPersistence = "INBOX_RECEIPT_PERSISTENCE_UNAVAILABLE"
+	// ReasonRuleNever marks a call that a person's never rule refuses.
+	ReasonRuleNever = "RULE_NEVER"
+	// ReasonRuleAsk marks a call that waits for the yes a person's ask rule
+	// demands, and one that a person said no to.
+	ReasonRuleAsk = "RULE_ASK"
+	// ReasonRuleSetUnavailable marks a fail-closed refusal because nobody can
+	// tell which rules are on: the signed rule set is gone, changed or older
+	// than the last one that was in force.
+	ReasonRuleSetUnavailable = "RULE_SET_UNAVAILABLE"
 	// ReasonKernelPolicyDeny is the generic wrapper when a Kernel verdict
 	// reason code has no specific steering entry.
 	ReasonKernelPolicyDeny = "INBOX_KERNEL_POLICY_DENY"
@@ -84,17 +94,17 @@ var kernelDenyGuidance = map[string]struct {
 		Escalation:  "Ask the human operator to allowlist this destination if the egress is genuinely required.",
 	},
 	"EGRESS_DESTINATION_UNDETERMINED": {
-		Explanation: "HELM could not tell from the call where it would connect, so the egress allowlist could not be applied and the call fails closed.",
-		Remediation: "Name every destination as a literal URL or host. Do not use variables, command substitution, config or input files, redirect-following, proxy or connection overrides, or a client HELM does not parse.",
+		Explanation: "The Kernel could not tell from the call where it would connect, so the egress allowlist could not be applied and the call fails closed.",
+		Remediation: "Name every destination as a literal URL or host. Do not use variables, command substitution, config or input files, redirect-following, proxy or connection overrides, or a client the Kernel does not parse.",
 		Escalation:  "Ask the human operator to run the call if its destination genuinely cannot be written on the command line.",
 	},
 	"TRUST_MATERIAL_ACCESS_DENIED": {
-		Explanation: "The call reaches HELM's own signing key, trusted public key or policy profile, or runs the HELM command that signs with that key or installs the hook. That is closed to agent tools under every policy profile.",
+		Explanation: "The call reaches the Kernel's own signing key, trusted public key or policy profile, or runs the Kernel command that signs with that key or installs the hook. That is closed to agent tools under every policy profile.",
 		Remediation: "Do not retry and do not look for another route to the same files or commands. Nothing in the task needs them; continue without them.",
 		Escalation:  "Ask the human operator if the signer, the policy profile or the hook installation needs attention; maintaining them is an operator action.",
 	},
 	"TOOL_INPUT_TOO_LARGE": {
-		Explanation: "The tool call's input is larger than the HELM hook reads, so the call could not be classified and fails closed.",
+		Explanation: "The tool call's input is larger than the Kernel hook reads, so the call could not be classified and fails closed.",
 		Remediation: "Split the work into smaller calls: write large content in parts, or name fewer files or URLs in one call.",
 		Escalation:  "Ask the human operator if one call genuinely needs an input this large.",
 	},

@@ -5,6 +5,7 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
@@ -23,6 +24,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/actioninbox"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/canonicalize"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/contracts"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/shellscan"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/workstation"
 )
 
@@ -31,28 +33,19 @@ import (
 // ALLOW receipt stands for a call that never ran. Every receipt of the call
 // carries, in its signed bytes, the call's identifier, how many receipts the
 // call wrote, the call's verdict and a digest of the tool input.
-func decideHookCall(opts hookOptions, payload preToolPayload, classifications []hookClassification, store *hookReceipts, stdout, stderr io.Writer) int {
-	decider, err := newHookDecider(opts)
-	if err != nil {
-		return failHookDecision(opts, payload, classifications[0], err, stdout, stderr)
-	}
+func decideHookCall(opts hookOptions, payload preToolPayload, judged judgement, store *hookReceipts, stdout, stderr io.Writer) int {
+	classifications, decider := judged.classifications, judged.decider
 	call, err := newHookCallBinding(payload, classifications)
 	if err != nil {
-		return failHookDecision(opts, payload, classifications[0], err, stdout, stderr)
+		return failHookDecision(opts, payload, classifications[0], store, err, stdout, stderr)
 	}
-	// The verdict of each effect is settled first; the receipts that are kept
-	// are then signed with the outcome of the whole call in them.
-	verdicts := make([]string, len(classifications))
-	callVerdict := contracts.WorkstationVerdictAllow
-	for i, classification := range classifications {
-		receipt, err := decider.decide(payload, classification, nil)
-		if err != nil {
-			return failHookDecision(opts, payload, classification, err, stdout, stderr)
-		}
-		verdicts[i] = receipt.Verdict
-		if receipt.Verdict == contracts.WorkstationVerdictDeny {
-			callVerdict = contracts.WorkstationVerdictDeny
-		}
+	call = store.bind(call, decider.profileDigest)
+	// The verdict of each effect is settled first (callJudge.decide); the
+	// receipts that are kept are then signed with the outcome of the whole call
+	// in them.
+	verdicts, callVerdict := judged.verdicts, contracts.WorkstationVerdictAllow
+	if judged.outcome == workstation.CallDenied {
+		callVerdict = contracts.WorkstationVerdictDeny
 	}
 	var kept []int
 	for i := range classifications {
@@ -68,7 +61,7 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 			err = fmt.Errorf("decision for %s changed between evaluations", classifications[i].Action)
 		}
 		if err != nil {
-			return failHookDecision(opts, payload, classifications[i], err, stdout, stderr)
+			return failHookDecision(opts, payload, classifications[i], store, err, stdout, stderr)
 		}
 		receipts = append(receipts, receipt)
 	}
@@ -90,14 +83,9 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 				}
 			}
 			fmt.Fprintf(stderr, "hook pre-tool: write receipt: %v\n", err)
+			store.recordRefusal(actioninbox.ReasonReceiptPersistence, stderr)
 			tripped, run := recordHookDoomLoopOutcome(opts, payload, classifications[kept[k]], true, stderr)
-			return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, classifications[kept[k]], run, failClosedSteeringText(
-				"HELM denied operation: receipt persistence is unavailable",
-				actioninbox.ReasonReceiptPersistence,
-				"HELM cannot persist the signed decision receipt, so the operation fails closed.",
-				"Do not retry until receipt storage is fixed; check the data directory is writable.",
-				"Escalate to the human operator; storage repair is an operator action, not an agent action.",
-			)))
+			return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, classifications[kept[k]], run, hookReceiptStorageDenial()))
 		}
 		written = append(written, receiptPath)
 	}
@@ -106,12 +94,22 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 		// the denial text after repeated identical failures; it never
 		// decides the effect or bypasses receipt generation.
 		decision, receipt := classifications[kept[0]], receipts[0]
+		if err := store.record(workstation.CallDenied, receipt.ReasonCode, receipts); err != nil && !errors.Is(err, errHookRefused) {
+			fmt.Fprintf(stderr, "hook pre-tool: this denial has its receipts and no call record: %v\n", err)
+		}
 		tripped, run := recordHookDoomLoopOutcome(opts, payload, decision, true, stderr)
 		feedback := actioninbox.DenyFeedbackFor(receipt.ReasonCode, receipt.CreatedAt)
 		if decision.OutOfTime {
 			feedback.Explanation = "The time for reading the call ran out. Nothing was found against the call or its files."
 			feedback.Remediation = "Run the same call again. If the time runs out again, wait until the machine is less busy or split the call."
 			feedback.Escalation = "Tell the human operator if it keeps running out of time."
+		} else if liftable(decision) {
+			feedback.Explanation = "The Kernel blocks this by default: the policy profile gives agents no right to it."
+			feedback.Escalation = "Tell the person what you wanted to run. They can allow it in the console: `" + kernelCLIName + " console`."
+			if shellscan.Offers(decision.Reason) {
+				feedback.Remediation = "Run the command that the Kernel names here. It is the Kernel's own answer and no way around this refusal: the same work, on the database of this computer. The Kernel decides it like any other call."
+				feedback.Escalation = "Tell the person which command ran, and that the other one would have emptied that database."
+			}
 		}
 		// The owner's command is for whoever reads the refusal. It holds a path
 		// as it is, so no receipt gets it.
@@ -122,6 +120,12 @@ func decideHookCall(opts hookOptions, payload preToolPayload, classifications []
 		return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run,
 			fmt.Sprintf("HELM denied %s: %s (receipt: %s)%s %s",
 				decision.Reason, receipt.ReasonCode, written[0], hint, actioninbox.RenderSteeringText(feedback))))
+	}
+	if err := store.record(workstation.CallAllowed, "", receipts); err != nil {
+		for _, path := range written {
+			_ = os.Remove(path)
+		}
+		return denyUnrecordedCall(opts, payload, classifications[kept[0]], store, err, stdout, stderr)
 	}
 	// A fully allowed multi-effect call is successful progress only after
 	// every classification has produced a signed, persisted receipt.
@@ -139,6 +143,10 @@ type hookReceipts struct {
 	mu      sync.Mutex // guards the fields below
 	refused bool
 	allowed []string
+	call    *hookCall // what the call's record says; nil before the hook knows its options
+
+	started time.Time
+	holding chan time.Duration // takes how long the hook will hold the call for the person
 }
 
 func (r *hookReceipts) write(dir string, receipt *contracts.WorkstationPolicyDecisionReceipt) (string, error) {
@@ -176,19 +184,22 @@ func (r *hookReceipts) keep(pending, path string) error {
 	return nil
 }
 
-// refuse takes back the ALLOW receipts of the call at once. Then it lets a
-// receipt that is being written clean up after itself. The whole takes no longer
-// than hookReceiptGrace.
-func (r *hookReceipts) refuse() {
+// refuse takes back the ALLOW receipts of the call at once and records the
+// refusal. Then it lets a receipt that is being written clean up after itself.
+// The whole takes no longer than hookReceiptGrace.
+func (r *hookReceipts) refuse(stderr io.Writer) {
+	var report bytes.Buffer
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		r.takeBack()
+		r.recordRefusal(hookReasonDeadline, &report)
 		r.writing.Lock()
 		defer r.writing.Unlock()
 	}()
 	select {
 	case <-done:
+		_, _ = report.WriteTo(stderr)
 	case <-time.After(hookReceiptGrace):
 	}
 }
@@ -203,26 +214,23 @@ func (r *hookReceipts) takeBack() {
 }
 
 // failHookDecision refuses a call whose decision could not be made: the
-// policy profile or the signer is unavailable. Nothing is written.
-func failHookDecision(opts hookOptions, payload preToolPayload, decision hookClassification, err error, stdout, stderr io.Writer) int {
+// policy profile or the signer is unavailable. No decision receipt is written;
+// the refusal is recorded as far as the signer allows.
+func failHookDecision(opts hookOptions, payload preToolPayload, decision hookClassification, store *hookReceipts, err error, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stderr, "hook pre-tool: %v\n", err)
 	tripped, run := recordHookDoomLoopOutcome(opts, payload, decision, true, stderr)
 	if errors.Is(err, errHookPolicyProfile) {
+		store.recordRefusal(actioninbox.ReasonPolicyProfileUnavailable, stderr)
 		return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run, failClosedSteeringText(
 			"HELM denied operation: policy profile is unavailable",
 			actioninbox.ReasonPolicyProfileUnavailable,
-			"HELM cannot load or verify the selected workstation policy profile, so the operation fails closed.",
+			"The Kernel cannot load or verify the selected workstation policy profile, so the operation fails closed.",
 			"Do not retry until the policy profile and its approved digest are restored.",
 			"Escalate to the human operator; policy profile repair is an operator action.",
 		)))
 	}
-	return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run, failClosedSteeringText(
-		"HELM denied operation: local receipt signer is unavailable",
-		actioninbox.ReasonSignerUnavailable,
-		"HELM cannot sign a local decision receipt, so the operation fails closed.",
-		"Do not retry until the signer is fixed. Run helm-ai-kernel doctor or helm-ai-kernel setup, or pass --signing-seed-file.",
-		"Escalate to the human operator; signer repair is an operator action, not an agent action.",
-	)))
+	store.recordRefusal(actioninbox.ReasonSignerUnavailable, stderr)
+	return emitHookDenyOrFail(stdout, stderr, opts, withDoomLoopSteering(tripped, decision, run, hookSignerDenial()))
 }
 
 // hookCallBinding is what every receipt of one call records about the call:
@@ -374,7 +382,7 @@ func (d *hookDecider) decide(payload preToolPayload, classification hookClassifi
 	for key, value := range callMetadata {
 		persistedMetadata[key] = value
 	}
-	return workstation.Decide(d.profile, req, workstation.DecisionOptions{
+	return workstation.Decide(d.profileFor(classification), req, workstation.DecisionOptions{
 		SigningSeed:       d.seed,
 		PersistedTarget:   targetFingerprint,
 		PersistedMetadata: persistedMetadata,

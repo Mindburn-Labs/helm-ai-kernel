@@ -65,6 +65,9 @@ func (g *PathGuard) Stop() {
 	}
 }
 
+// Stopped reports whether Stop was called. A stopped guard is of no more use.
+func (g *PathGuard) Stopped() bool { return g.stopped() }
+
 func (g *PathGuard) stopped() bool {
 	return g != nil && g.stop.Load()
 }
@@ -925,7 +928,7 @@ func (g *PathGuard) MatchSearch(s *SearchCall) (rule, reason string, ok bool) {
 	}
 	s.stop = g.stopped
 	if s.overBudget {
-		return UnexpandableSearchGlob, fmt.Sprintf("search globs too large to expand (over %d alternatives or %d bytes in one call), taken as reaching HELM signing or trust material", MaxSearchGlobAlternatives, MaxSearchGlobBytes), true
+		return UnexpandableSearchGlob, fmt.Sprintf("search globs too large to expand (over %d alternatives or %d bytes in one call), taken as reaching Kernel signing or trust material", MaxSearchGlobAlternatives, MaxSearchGlobBytes), true
 	}
 	for _, glob := range s.globs {
 		if g.stopped() {
@@ -954,7 +957,7 @@ func (g *PathGuard) MatchSearch(s *SearchCall) (rule, reason string, ok bool) {
 		location, gated := g.searchGate(glob.root)
 		switch {
 		case gated && glob.outside != "":
-			return location, unreadGlob(glob, "starts at, inside or above HELM signing or trust material"), true
+			return location, unreadGlob(glob, "starts at, inside or above Kernel signing or trust material"), true
 		case gated:
 			for _, target := range g.searchTargets(glob.root) {
 				if g.stopped() {
@@ -970,7 +973,7 @@ func (g *PathGuard) MatchSearch(s *SearchCall) (rule, reason string, ok bool) {
 			reach := s.reachable(glob.root)
 			for _, name := range g.names {
 				if copy, found := reach.names[name]; found {
-					return name, unreadGlob(glob, "can reach "+copy+", a copy of HELM signing material"), true
+					return name, unreadGlob(glob, "can reach "+copy+", a copy of Kernel signing material"), true
 				}
 			}
 			if !reach.complete {

@@ -35,7 +35,7 @@ func TestHeaderNamesPendingAsCeremonyQueue(t *testing.T) {
 	m.width, m.height = 100, 32
 	m.approvals = []Approval{{ID: "a1", Subject: "deploy"}}
 	got := m.View()
-	if !strings.Contains(got, "1 pending ceremony") {
+	if !strings.Contains(got, "1 pending approval") {
 		t.Fatalf("header must name the ceremony queue:\n%s", got)
 	}
 	if strings.Count(strings.Split(got, "\n")[0], "·") > 1 {

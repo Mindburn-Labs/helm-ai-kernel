@@ -87,6 +87,35 @@ public key. A zero exit status requires `trusted: true` against the expected
 local key or an explicit `--trusted-public-key-file`; use the latter for a
 receipt copied between machines.
 
+For the record of every call the hook was asked about:
+
+```bash
+helm-ai-kernel workstation verify-calls
+```
+
+Each line of `~/.helm-ai-kernel/receipts/calls/<key>.ndjson` is one
+[DSSE](https://github.com/secure-systems-lab/dsse) envelope: the payload type
+`application/vnd.helm.workstation.call-binding.v1+json`, the payload in base64
+and one Ed25519 signature over the exact payload bytes. All that a record says stands in the
+payload
+([schema](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/protocols/json-schemas/workstation/call_binding.v1.schema.json)),
+also its number, its time and `previous_sha256`, the SHA-256 of the line before
+it without the newline. To read the last one:
+
+```bash
+tail -n 1 ~/.helm-ai-kernel/receipts/calls/<key>.ndjson | jq '.payload | @base64d | fromjson'
+```
+
+The command checks every signature and link and counts the records that are
+missing between two others. A line that is not byte for byte as the hook wrote
+it, or that holds anything beside the envelope, counts as unreadable. A record
+also names the rule set that was in force, the rules that decided and the
+person's answer that let a call through; one answer that let two calls through
+is reported. The command exits 0 only when
+nothing is missing, changed or unreadable. It cannot show records that were cut
+off after the last one, or calls that the client never sent to the hook. With
+`--json` the answer says the same in `end_proven` and `not_shown`.
+
 For an EvidencePack, name the trust root that says whose signing key you
 expect:
 
@@ -160,7 +189,7 @@ checks: 5 passed, 0 failed, 8 not run; this result covers only the checks that r
 | `policy_decision_hashes` | Every MCP policy receipt carries `output_hash`, `args_hash` and `signature`, or, in a pack without such receipts, at least one receipt carries a `decision_hash`; the detail gives the count. Presence only; the hashes are not recomputed. | Never; a pack in which no receipt carries a binding fails. |
 | `replay_determinism` | The replay evidence the pack declares or carries is consistent with itself: `02_PROOFGRAPH/determinism_manifest.json` states equal `live_hash` and `replay_hash`, and `08_TAPES/tape_manifest.json` parses; a tape that carries entries is replayed by the code `helm-ai-kernel replay` runs and holds; under gate `G2` both manifests must be present, the tape must hold entries, and `05_DIFFS` must hold nothing but empty placeholder files whose names start with `.`. The run is not re-executed, and the two hashes are the pack's own statements. The detail names which files were read. | `00_INDEX.json` `gates` does not declare `G2` and the pack carries no `determinism_manifest.json`. A tape states no replay result: it is replayed and named in the reason, and fails if it does not parse or does not replay. |
 | `host_evidence` (reported per chain file as `<file>:external_host:<check>`) | Host receipt chains parse, hash, link and verify under `--external-host-public-key`. | The pack has no chain file under `host_evidence/` or `11_HOST_EVIDENCE/`. The reason names report files it did not read as chains. |
-| `embedded_signature_trust` | Signatures declared on receipts and attestations verify against configured trust roots, or, under `dev-local`, against keys the sealed pack carries, which the result names as self-attested. Witness signatures are checked only against witness keys the caller configures. | No receipt or attestation declares a signature. |
+| `embedded_signature_trust` | Signatures declared on receipts and attestations verify against configured trust roots, or, under `dev-local`, against keys the sealed pack carries, which the result names as self-attested. Witness signatures are checked only against witness keys the caller configures. | No receipt or attestation declares a signature, or only a build provenance does, which the reason names. |
 
 Whether missing evidence is `FAILED` or `NOT_RUN` follows from what requires it:
 
@@ -252,7 +281,8 @@ Whether missing evidence is `FAILED` or `NOT_RUN` follows from what requires it:
     `.json`, `.jsonl` and `.ndjson` file there is one. So is a file of another
     name whose content is JSON with a receipt in it: an object with a
     `receipt_id`, `receipt_version` or `effect_id`, or with the
-    `signature_version` of a receipt. JSON that readers can read differently,
+    `signature_version` of a receipt; or a DSSE envelope or a list of them. JSON
+    that readers can read differently,
     such as an object that writes a member twice or has something after it,
     counts as a receipt file too. Names are compared without letter case.
     `embedded_signature_trust`, `chain_integrity`, `lamport_monotonicity`,
@@ -263,24 +293,47 @@ Whether missing evidence is `FAILED` or `NOT_RUN` follows from what requires it:
     object with a `receipt_id`, a `receipt_version` or the `signature_version`
     of a receipt: in an array, in a `"receipts"` bundle, under another member,
     or inside a genuine signed receipt, whose signature does not cover what is
-    added to it. A file that it cannot read, that is not JSON or that writes a
-    member twice fails the check, because a signature in it would go
-    unchecked; an empty file and a UTF-8 byte order mark do not. It does not
-    look at text inside a JSON string, and it does not verify the signature of
-    a receipt's `organization_runtime_decision_attestation`. The
+    added to it. An object with a `payloadType` or `signatures` member, in any
+    letter case and at any depth, is taken for a DSSE envelope. No check of a
+    pack verifies one, so it counts as a signature that was not verified and
+    fails the check, which names the file. The one exception is build provenance
+    in `07_ATTESTATIONS/provenance.json`, `provenance.jsonl` or
+    `provenance.intoto`, the names conformance gate `G0` takes, spelled exactly
+    so. The file, or each line of it, must be a DSSE envelope with the
+    `payloadType` `application/vnd.in-toto+json` or
+    `application/vnd.slsa.provenance+json`, or a Sigstore bundle with such an
+    envelope as its `dsseEnvelope`, and must hold no other signed object. Such a
+    file does not fail the check. The text report, the check's `detail` or
+    `reason` in `--json`, and the `receipt_signatures` detail of the API route
+    name it as present and its signature as not checked. The record of a coding
+    agent's calls is made of such envelopes: check it with
+    `helm-ai-kernel workstation verify-calls --journal <file>`. A JSON file that
+    it cannot read, that is not JSON or that writes a member twice fails the
+    check, because a signature in it would go unchecked; an empty file and a UTF-8
+    byte order mark do not.
+  - A file under `07_ATTESTATIONS/` without a JSON extension is searched and not
+    parsed. It counts as holding a DSSE envelope when `"payloadType"` and
+    `"signatures"` both stand in it, each in quotes and followed by a colon, in
+    any letter case, also with letters written as `\u` escapes. Then it fails the
+    check, which names the file, unless it is the build provenance described
+    above. A text that quotes both member names that way, such as a page about
+    DSSE, fails too. Otherwise the file does not fail the check, whatever its
+    size, form or encoding. One that cannot be opened fails it.
+  - What the check does not judge is listed under
+    [Signatures That No Check Judges](#signatures-that-no-check-judges). The
     `receipt_signatures` check of `POST /api/v1/evidence/verify` finds signed
-    receipts the same way, and verifies them under the runtime key. It has no
-    witness keys, so it does not verify witness signatures. It fails a bundle
+    receipts and envelopes the same way, verifies the receipts under the runtime
+    key and fails for an envelope, with the same exception. It fails a bundle
     with more than 10,000 signed objects that are not a receipt file of their
     own.
-  - All files under the receipts directories of a pack, whatever they are, and
-    the JSON files under `07_ATTESTATIONS/` may hold 32 MiB and 1,000,000 JSON
-    values together. The four checks named above,
-    `--require-tee`, `evidence correlate-host` and
+  - All files under the receipts directories of a pack, whatever they are, the
+    JSON files under `07_ATTESTATIONS/`, and `provenance.intoto` there when an
+    envelope stands in it may hold 32 MiB and 1,000,000 JSON values together. The
+    four checks named above, `--require-tee`, `evidence correlate-host` and
     `POST /api/v1/evidence/verify` refuse a pack with more without parsing those
     files, and name the limit and the size they measured. JSON values are counted
-    by `{`, `[` and commas, and by lines in a `.jsonl` or `.ndjson` file, so text
-    with many of those counts as more values than it has.
+    by `{`, `[` and commas, and by lines in a `.jsonl`, `.ndjson` or `.intoto`
+    file, so text with many of those counts as more values than it has.
   - The chain checks need one receipt in each file, and fail a pack that keeps
     a bundle or an array among its receipts. A receipt stored in both receipts
     directories counts twice, and a chain stored in both is a forked chain.
@@ -361,6 +414,34 @@ implemented. Optional external evidence in `dev-local` and `team` reports
 `not-checked`; a valid local seal signature remains independently checkable.
 Anchor backend and endpoint selection come from the verifier's configuration,
 never from the receipt's claimed backend or log URL.
+
+### Signatures That No Check Judges
+
+`verify` and `POST /api/v1/evidence/verify` look for signed receipts and DSSE
+envelopes in three directories: `02_PROOFGRAPH/receipts/`, `receipts/` and
+`07_ATTESTATIONS/`. They do not search the other directories of a pack, such as
+`03_TELEMETRY/`, `04_EXPORTS/` or `06_LOGS/`, and do not say when a file there
+holds a signature. The index and the seal cover the bytes of such a file, not who
+signed what is in it. Host receipt chains, the seal and the conformance report
+have checks of their own.
+
+In those three directories these signatures are not judged either, and the result
+does not name them:
+
+- a signature under `witness_signatures` of a witness for whom no key is
+  configured. The API route has no witness keys, so it judges none;
+- the signature inside a receipt's `organization_runtime_decision_attestation`;
+- a Sigstore bundle with a `messageSignature` in place of a `dsseEnvelope`;
+- any other `signature` in an object that is neither the whole file nor a receipt;
+- in a file under `07_ATTESTATIONS/` without a JSON extension: a signature that
+  is not in a DSSE envelope, that of a receipt included, and an envelope in
+  UTF-16, compressed or in base64;
+- in a file under a receipts directory without a JSON extension: any signature
+  when the file is not JSON, and a DSSE envelope inside another object when no
+  receipt stands in the file;
+- a signature in text inside a JSON string.
+
+`VERIFIED` says nothing about any of them.
 
 ## Read A Decision
 
@@ -456,17 +537,17 @@ decisions.
 
 ## Release Evidence
 
-Current source release target: `v0.15.0`.
+Current source release target: `v0.16.0`.
 
-The `v0.15.0` release is complete only after the listed local verification
+The `v0.16.0` release is complete only after the listed local verification
 assets appear on the GitHub release and verify locally.
 
 Check the GitHub release and local verification artifacts together:
 
-- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.15.0`
-- v0.15.0 Asset Contract
-- `v0.15.0.openvex.json`
-- `v0.15.0.json`
+- release: `https://github.com/Mindburn-Labs/helm-ai-kernel/releases/tag/v0.16.0`
+- v0.16.0 Asset Contract
+- `v0.16.0.openvex.json`
+- `v0.16.0.json`
 
 ### Verify Release Assets Locally
 

@@ -35,6 +35,15 @@ verify a copied receipt, pass `--trusted-public-key-file <path>` for the
 expected Ed25519 public key; do not accept a public key bundled by the receipt
 itself as the trust decision.
 
+The hook also keeps one linked record of every call it is asked about:
+
+```bash
+helm-ai-kernel workstation verify-calls
+```
+
+[Verification](../VERIFICATION.md#inspect-local-receipts) says what it shows and
+what it cannot show.
+
 ## Verify A Kernel Evaluate Receipt Offline
 
 This is Foundation/offline `receipt.v5` verify. It is not AI OS live, not

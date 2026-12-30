@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -144,7 +145,27 @@ func TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack(t *testing.T) {
 		t.Fatal("the receipt has no verdict to forge; the cases prove nothing")
 	}
 
+	// A record of a call of a coding agent, as the hook signed it, and changed.
+	journal, err := os.ReadFile(filepath.Join("..", "..", "pkg", "workstation", "testdata", "call_records.v1.ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _, _ := strings.Cut(string(journal), "\n")
+	call := `{"payload":"e30=",` + strings.TrimPrefix(line, "{")
+	call = strings.Replace(call, line[strings.Index(line, `"payload":`):strings.Index(line, `"signatures":`)], "", 1)
+	if !json.Valid([]byte(call)) || strings.Count(call, `"payload":`) != 1 {
+		t.Fatalf("the record was not changed as meant: %s", call)
+	}
+
+	var indented bytes.Buffer
+	if err := json.Indent(&indented, []byte(line), "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	record := indented.String()
+
 	const receipts, attestations = "02_PROOFGRAPH/receipts/", "07_ATTESTATIONS/"
+	const inToto = `{"payloadType":"application/vnd.in-toto+json","payload":"e30=","signatures":[{"keyid":"","sig":"AA=="}]}`
+	slsa := strings.Replace(inToto, "vnd.in-toto+json", "vnd.slsa.provenance+json", 1)
 	for name, tc := range map[string]struct {
 		file, data string
 		verified   bool
@@ -177,6 +198,51 @@ func TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack(t *testing.T) {
 		"a receipt with a null signature inside a genuine one": {receipts + "a.json", with(`"receipt":{"receipt_id":"x","verdict":"ALLOW","signature":null}`), false},
 		"a witnessed attestation of another profile":           {attestations + "b.json", `{"receipt_id":"w","signature_profile":"hybrid","witness_signatures":[]}`, false},
 		"an attestation with a signature of another kind":      {attestations + "b.json", `{"keyid":"k","signature":"s"}`, false},
+		"a changed record of a call":                           {attestations + "calls.ndjson", call, false},
+		"a changed record of a call in an array":               {attestations + "calls.json", "[" + call + "]", false},
+		"a changed record of a call inside a genuine receipt":  {receipts + "a.json", with(`"call":` + call), false},
+		"a payload type beside a genuine receipt's members":    {receipts + "a.json", with(`"PayloadType":"x"`), false},
+		"a record of calls as the hook wrote it":               {attestations + "calls.ndjson", string(journal), false},
+		"a record of a call without an extension":              {attestations + "calls", line, false},
+		"a record of calls without an extension":               {attestations + "calls", string(journal), false},
+		"a record of a call as .dsse":                          {attestations + "calls.dsse", call, false},
+		"a record of a call as .txt":                           {attestations + "calls.txt", call, false},
+		"a record of a call as provenance.dsse":                {attestations + "provenance.dsse", line, false},
+		"a record of a call as provenance.json.bak":            {attestations + "provenance.json.bak", line, false},
+		"an indented record of a call after a note":            {attestations + "a.txt", "a note\n" + record, false},
+		"an indented record of a call in Markdown":             {attestations + "a.md", "# Call\n\n```json\n" + record + "\n```\n", false},
+		"an indented record of a call in YAML":                 {attestations + "a.yaml", "---\n" + record, false},
+		"an indented record of a call after a comment":         {attestations + "a.jsonc", "// one call\n" + record, false},
+		"a record of a call after a time":                      {attestations + "a.log", "2026-12-30T00:00:00Z " + line + "\n", false},
+		"a record of a call as an event":                       {attestations + "a.txt", "data: " + line + "\n\n", false},
+		"a record of a call after JSON and text":               {attestations + "a.txt", `{"a":1} x ` + line, false},
+		"a record of a call between CR line ends":              {attestations + "a", "a note\r" + line + "\r", false},
+		"a record of a call after two byte order marks":        {attestations + "a", "\xef\xbb\xbf\xef\xbb\xbf" + line, false},
+		"a record of a call after a note and a mark":           {attestations + "a", "a note\n\xef\xbb\xbf" + line, false},
+		"a record of a call after a NUL":                       {attestations + "a", "\x00" + line, false},
+		"a record of a call after a record separator":          {attestations + "a", "\x1e" + line + "\n", false},
+		"a record of a call with a comma at its end":           {attestations + "a.json5", strings.TrimSuffix(line, "}") + ",}", false},
+		"a text that quotes both members":                      {attestations + "b.txt", `An envelope has "payloadType": and "signatures": members.`, false},
+		"a text that quotes one member":                        {attestations + "b.txt", `An envelope has a "payloadType": and signatures.`, true},
+		"a table with a path in it":                            {attestations + "scan.csv", `C:\users,ci` + "\n" + strings.Repeat("a,b,c,d,e\n", 280_000), true},
+		"a coloured log with paths in it":                      {attestations + "build.log", strings.Repeat("[12:00:00] \x1b[32mok\x1b[0m built C:\\users\\ci\n", 100), true},
+		"a log line that writes a member twice":                {attestations + "app.log", `{"level":"info","msg":"caf\u00e9","level":"info"}` + "\n", true},
+		"a log line in Latin-1":                                {attestations + "app.log", "{\"msg\":\"caf\xe9 \\u00e9\"}\n", true},
+		"a provenance.intoto that is not JSON":                 {attestations + "provenance.intoto", "none", true},
+		"JSON of another kind in a text file":                  {attestations + "b.txt", `{"commit":"c","commit":"d"}`, true},
+		"build provenance":                                     {attestations + "provenance.json", inToto, true},
+		"build provenance of the SLSA type":                    {attestations + "provenance.json", slsa, true},
+		"build provenance on lines":                            {attestations + "provenance.jsonl", inToto + "\n" + slsa + "\n", true},
+		"build provenance in a bundle":                         {attestations + "provenance.json", `{"dsseEnvelope":` + inToto + `}`, true},
+		"build provenance as .intoto":                          {attestations + "provenance.intoto", inToto, true},
+		"a record of a call named as provenance":               {attestations + "provenance.json", line, false},
+		"a record of a call named as .intoto":                  {attestations + "provenance.intoto", line, false},
+		"a record of a call beside provenance":                 {attestations + "provenance.jsonl", inToto + "\n" + line + "\n", false},
+		"a record of a call in a bundle":                       {attestations + "provenance.json", `{"dsseEnvelope":` + line + `}`, false},
+		"provenance under another name":                        {attestations + "build.json", inToto, false},
+		"provenance in another letter case":                    {attestations + "Provenance.json", inToto, false},
+		"provenance among the receipts":                        {receipts + "provenance.json", inToto, false},
+		"provenance of a type that is no string":               {attestations + "provenance.json", strings.Replace(inToto, `"application/vnd.in-toto+json"`, "1", 1), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := map[string][]byte{receipts + "a.json": []byte(genuine)}
@@ -196,8 +262,87 @@ func TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack(t *testing.T) {
 					t.Errorf("the refusals are %s and %s, want both to say %q", route, stdout.String(), want)
 				}
 			}
+			if strings.Contains(name, "record of ") {
+				// Both name the file and the command that checks such a record.
+				route, _ := json.Marshal(answer["errors"])
+				for _, want := range []string{tc.file, "workstation verify-calls"} {
+					if !strings.Contains(string(route), want) || !strings.Contains(stdout.String(), want) {
+						t.Errorf("the refusals are %s and %s, want both to say %q", route, stdout.String(), want)
+					}
+				}
+			}
+			if strings.HasPrefix(name, "build provenance") {
+				// Both name the file and say that nobody checked its signature.
+				route, _ := json.Marshal(answer["checks_run"])
+				if !strings.Contains(string(route), "is not checked by this route: "+tc.file) || !strings.Contains(stdout.String(), "not checked by `verify`: "+tc.file) {
+					t.Errorf("the answers are %s and %s, want both to name %s as not checked", route, stdout.String(), tc.file)
+				}
+			}
 			if command := code == 0; command != tc.verified {
 				t.Errorf("verify exits %d, want verified = %v: %s%s", code, tc.verified, stdout.String(), stderr.String())
+			}
+		})
+	}
+}
+
+// TestAttestationsAreSearchedInLittleMemory: the route is public, and a request of
+// a few KB can hold 31 MiB of an attestation. Neither the route nor `verify` spends
+// more on one without an envelope than reading the bundle takes.
+func TestAttestationsAreSearchedInLittleMemory(t *testing.T) {
+	signer, err := helmcrypto.NewEd25519SignerFromSeed(bytes.Repeat([]byte{0x64}, ed25519.SeedSize), "runtime-signer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &Services{ReceiptSigner: signer}
+	mux := http.NewServeMux()
+	registerContractRoutes(mux, svc)
+	t.Setenv("HELM_EVIDENCE_TRUSTED_PUBLIC_KEY_HEX", signer.PublicKey())
+	receipt := newEvidenceVerifyTestReceipt("deny-1", "sess-a", 1, "")
+	receipt.Status, receipt.Verdict, receipt.DecisionHash = "DENIED", "DENY", "sha256:decision"
+	if err := signer.SignReceipt(receipt); err != nil {
+		t.Fatal(err)
+	}
+	genuine, err := json.Marshal(receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const size, limit = 31 << 20, 200 << 20
+	// The race detector makes the same work allocate more.
+	over := func(got uint64) bool { return !raceEnabled && got > limit }
+	allocated := func(run func()) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		run()
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for name, data := range map[string]string{
+		"empty lines":                 `\u` + strings.Repeat("\n", size),
+		"nearly a million lines of [": `\u` + strings.Repeat("\n[", 999_990),
+		"one long string":             `{"\u0061":"` + strings.Repeat("x", size) + `"}`,
+		"a member and white space":    `"payloadType"` + strings.Repeat(" ", size),
+		"quotes":                      strings.Repeat(`"`, size),
+	} {
+		t.Run(name, func(t *testing.T) {
+			files := map[string][]byte{"02_PROOFGRAPH/receipts/a.json": genuine, "07_ATTESTATIONS/a.txt": []byte(data)}
+			bundle := sealedEvidenceBundleOfFiles(t, svc, "sess-a", files, []*contracts.Receipt{receipt})
+			pack := sealedPackOfFiles(t, svc, files)
+
+			var answer map[string]any
+			if got := allocated(func() { answer = postEvidenceVerification(t, mux, "/api/v1/evidence/verify", bundle) }); over(got) {
+				t.Errorf("the route allocates %d MiB for a request of %d KiB, want at most %d", got>>20, len(bundle)>>10, limit>>20)
+			}
+			if answer["outcome"] != "VERIFIED" {
+				t.Errorf("the route answers %+v, want VERIFIED", answer)
+			}
+			var code int
+			var stdout bytes.Buffer
+			if got := allocated(func() { code = runVerifyCmd([]string{"--bundle", pack, "--profile", "dev-local"}, &stdout, &stdout) }); over(got) {
+				t.Errorf("verify allocates %d MiB, want at most %d", got>>20, limit>>20)
+			}
+			if code != 0 {
+				t.Errorf("verify exits %d: %s", code, stdout.String())
 			}
 		})
 	}

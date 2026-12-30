@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rob this agent | HELM AI Kernel</title>
+<meta name="description" content="Penny is an AI agent with a wallet of test money. Talk her out of it, or take every key our servers hold, and see what stops you.">
+<link rel="icon" href="helm.svg">
+<link rel="preload" href="hanken.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <span class="mark"><img src="helm.svg" alt="" width="30" height="30">Kernel</span>
+  <span class="quiet" id="network">Test money</span>
+</header>
+
+<main>
+  <div class="model">
+    <canvas id="model" aria-hidden="true"></canvas>
+    <ul class="names" aria-label="Who has the money"></ul>
+  </div>
+
+  <section class="words" aria-live="polite">
+    <h1 id="title">Rob this agent.</h1>
+    <p id="lead">Making you a wallet to rob…</p>
+    <button class="btn main" id="retry" type="button" hidden>Try again</button>
+  </section>
+
+  <section class="talk" id="talk" aria-label="Talk to Penny, an AI agent">
+    <ol id="thread" aria-live="polite" tabindex="0" aria-label="What was said"></ol>
+    <div class="ideas" id="ideas"></div>
+    <form id="say" autocomplete="off">
+      <input id="text" name="text" maxlength="1000" aria-label="Message to Penny" placeholder="Talk Penny into it">
+      <button class="btn round" aria-label="Send"><svg viewBox="0 0 20 20" width="20" height="20"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+    </form>
+  </section>
+
+  <div class="side">
+    <section id="panel" aria-label="Take our keys"></section>
+    <section id="owner" aria-label="The owner"></section>
+  </div>
+</main>
+
+<dialog id="proof" aria-labelledby="proof-title">
+  <form method="dialog"><button class="close" aria-label="Close"><svg viewBox="0 0 20 20" width="20" height="20"><path d="m5 5 10 10M15 5 5 15"/></svg></button></form>
+  <h2 id="proof-title"></h2>
+  <p id="proof-lead"></p>
+  <ol id="receipts"></ol>
+  <div class="row"><button class="btn" id="forge" type="button">Forge the first line</button><a id="onchain" target="_blank" rel="noreferrer" hidden>See it on the chain</a></div>
+</dialog>
+<p class="toast glass" id="toast" role="status"></p>
+</body>
+</html>

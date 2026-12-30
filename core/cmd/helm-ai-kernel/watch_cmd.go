@@ -42,6 +42,7 @@ func init() {
 func printWatchUsage(stdout io.Writer) {
 	fmt.Fprintln(stdout, "Usage: helm-ai-kernel watch [--url URL] [--api-key-file FILE] [--once|--json]")
 	fmt.Fprintln(stdout, "Review live approval state from the Kernel and confirm APPROVE or DENY with a second exact word.")
+	fmt.Fprintln(stdout, "For the coding agents on this computer, use helm-ai-kernel console.")
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "Notes:")
 	fmt.Fprintln(stdout, "  --once and --json are snapshot-only and never prompt or change state.")
@@ -137,6 +138,7 @@ func runWatchCmdWithRuntime(args []string, stdout, stderr io.Writer, runtime wat
 	apiKey, err := resolveWatchAPIKey(apiKeyFile)
 	if err != nil {
 		writeWatchError(stderr, err)
+		fmt.Fprintf(stderr, "To see and answer the calls of the coding agents on this computer, run `%s console`. It needs no key.\n", kernelCLIName)
 		return 2
 	}
 	if runtime.newClient == nil {

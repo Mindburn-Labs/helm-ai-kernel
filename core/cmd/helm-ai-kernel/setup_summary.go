@@ -65,6 +65,9 @@ type setupSummary struct {
 	// it fails: it lacks "onFailure": "block" in Claude Code or Codex, or its
 	// command is one of an earlier release, which does not check the answer.
 	HookFailsOpen bool `json:"hook_fails_open,omitempty"`
+	// HookCannotWait is set when the installed hook is one of an earlier
+	// release, which ends before a person can answer a question.
+	HookCannotWait bool `json:"hook_cannot_wait,omitempty"`
 	// ForeignHookBlocks is set when the hook file also holds a HELM hook of
 	// another install whose program or data folder is not on this machine.
 	ForeignHookBlocks bool `json:"foreign_hook_blocks,omitempty"`
@@ -83,7 +86,10 @@ type setupSummary struct {
 // delivering.
 func renderSetupOutcome(chrome io.Writer, caps ui.Capabilities, summary setupSummary, steps []ui.Step, applyErr error) {
 	r := ui.NewRenderer(chrome, caps)
-	r.WriteTimeline("HELM setup", steps)
+	for i := range steps {
+		steps[i].Title = shortPlaces(steps[i].Title, summary.Workspace)
+	}
+	r.WriteTimeline("Kernel setup", steps)
 	if applyErr != nil {
 		r.WriteCompletion(ui.CompletionCard{
 			Title:      "Setup did not complete",
@@ -204,7 +210,7 @@ func setupHookInstallAction(target, path string) string {
 	case "deepseek":
 		return "configure the DeepSeek PreToolUse hook in " + path
 	default:
-		return "configure the HELM PreToolUse hook in " + path
+		return "configure the Kernel PreToolUse hook in " + path
 	}
 }
 
@@ -242,44 +248,71 @@ func setupConfirmationDetails(summary setupSummary) []ui.KeyValue {
 
 func setupOutcomeFields(summary setupSummary) []ui.KeyValue {
 	fields := []ui.KeyValue{
-		{Key: "Client", Value: summary.Target},
-		{Key: "Scope", Value: summary.Scope},
+		{Key: "Agent", Value: consoleClientName(summary.Target)},
+		{Key: "For", Value: "every project"},
+		{Key: "Details", Value: kernelCLIName + " setup status " + summary.Target + " --scope " + summary.Scope},
 	}
-	if setupIncludesMCP(summary.Target) {
-		fields = append(fields, ui.KeyValue{Key: "MCP server", Value: summary.ClientConfigPath})
+	if summary.Scope == "project" {
+		fields[1].Value = "this project, " + shortPlaces(summary.Workspace, "")
 	}
-	hookKey := "PreToolUse hook"
-	switch summary.Target {
-	case "hermes":
-		hookKey = "pre_tool_call hook"
-	case "deepseek":
-		hookKey = "PreToolUse hook"
+	return fields
+}
+
+// shortPlaces names the files of the project and of the home folder as a person
+// does, so that a line of the terminal holds them.
+func shortPlaces(text, workspace string) string {
+	if workspace != "" {
+		text = strings.ReplaceAll(text, workspace+string(filepath.Separator), "")
 	}
-	return append(fields,
-		ui.KeyValue{Key: hookKey, Value: summary.HookConfigPath},
-		ui.KeyValue{Key: "Data dir", Value: summary.DataDir},
-	)
+	if home, err := os.UserHomeDir(); err == nil && home != "/" && home != "" {
+		text = strings.ReplaceAll(text, home+string(filepath.Separator), "~/")
+	}
+	return text
 }
 
 func setupNextAction(summary setupSummary) string {
 	if summary.CodexTrustPending {
-		return "trust this workspace in Codex, restart it, open /hooks and approve the HELM hook. Until then Codex skips the hook and HELM checks nothing."
+		return "trust this workspace in Codex, restart it, open /hooks and approve the Kernel hook. Until then Codex skips the hook and the Kernel checks nothing. Then see everything it does: " + kernelCLIName + " console"
 	}
 	if summary.Target == "codex" {
-		return "restart Codex, open /hooks and approve the HELM hook. Until then Codex skips the hook and HELM checks nothing."
+		return "restart Codex, open /hooks and approve the Kernel hook. Until then Codex skips the hook and the Kernel checks nothing. Then see everything it does: " + kernelCLIName + " console"
 	}
 	if summary.Target == "hermes" {
-		return "accept the Hermes first-use hook allowlist (--accept-hooks, HERMES_ACCEPT_HOOKS, or hooks_auto_accept), then restart Hermes. Non-TTY sessions never register the hook without that consent. This does not mean DENY is visible in the Hermes UI."
+		return "restart Hermes and say yes when it asks about the Kernel hook. Non-TTY sessions need that yes from --accept-hooks, HERMES_ACCEPT_HOOKS or hooks_auto_accept. Then see it live: " + kernelCLIName + " console"
 	}
 	if summary.Target == "deepseek" {
-		return "keep the stock dsh-hooks-claude-code configPath pointed at the Kernel hook file, then restart DeepSeek Harness. A missing configPath leaves the hook file dead. This is an adapter hop, not a HELM-native agent runtime. This does not mean `npx @deepseek-ai/dsh web` sees DENY."
+		return "restart DeepSeek Harness and keep the stock dsh-hooks-claude-code configPath as it is: a missing configPath leaves the hook file dead. Then see it live: " + kernelCLIName + " console"
 	}
-	return "restart " + summary.Target + " to activate governance"
+	return "restart " + consoleClientName(summary.Target) + " if it is open, then ask it for something. See it live: " + kernelCLIName + " console"
+}
+
+// setupStateWords says in words what ClientState names; --json keeps the name.
+func setupStateWords(summary setupSummary) string {
+	client := consoleClientName(summary.Target)
+	switch summary.ClientState {
+	case "absent", "config_present_no_helm":
+		return client + " is not connected to the Kernel"
+	case "removed":
+		return client + " is no longer connected to the Kernel"
+	case "planned", "planned_removal":
+		return "nothing is changed yet"
+	case "native_loaded":
+		return client + " is connected to the Kernel"
+	case "configured", "configured_unverified", "config_present":
+		return "The Kernel is in the settings of " + client
+	case "configured_client_missing":
+		return "The Kernel is in the settings of " + client + ", which is not on this computer"
+	case "trust_pending":
+		return client + " waits for you to trust this workspace"
+	case "degraded":
+		return "a part of the Kernel is missing in the settings of " + client
+	}
+	return strings.ReplaceAll(summary.ClientState, "_", " ")
 }
 
 // codexHookApprovalWarning goes with every installed Codex hook: Codex keeps the
 // approval as a hash of its own, which HELM does not read.
-const codexHookApprovalWarning = "Codex skips a new or changed hook until you approve it in /hooks. HELM cannot see whether you have approved this one. `codex exec` skips it without asking."
+const codexHookApprovalWarning = "Codex skips a new or changed hook until you approve it in /hooks. The Kernel cannot see whether you have approved this one. `codex exec` skips it without asking."
 
 func printSetupPlan(w io.Writer, summary setupSummary) {
 	actions := summary.PlannedActions
@@ -287,17 +320,17 @@ func printSetupPlan(w io.Writer, summary setupSummary) {
 		switch summary.Operation {
 		case "install":
 			actions = []string{
-				"create or reuse local HELM state under " + summary.DataDir,
+				"create or reuse local Kernel state under " + summary.DataDir,
 			}
 			if setupIncludesMCP(summary.Target) {
-				actions = append(actions, "configure the HELM MCP server in "+summary.ClientConfigPath)
+				actions = append(actions, "configure the Kernel MCP server in "+summary.ClientConfigPath)
 			}
 			actions = append(actions, setupHookInstallAction(summary.Target, summary.HookConfigPath))
 			if action := setupProfileInstallAction(summary.Target, summary.ClientConfigPath); action != "" {
 				actions = append(actions, action)
 			}
 		case "repair", "remove":
-			actions = []string{"no HELM-owned configuration changes are needed"}
+			actions = []string{"no Kernel-owned configuration changes are needed"}
 		}
 	}
 	fmt.Fprintln(w, "Planned changes:")
@@ -385,13 +418,25 @@ func setupRepairCommand(opts setupOptions, confirmation string) string {
 	)
 }
 
+// printSetupResult is the last word of an install. A person has read it on the
+// card already, so only a program gets the rest.
+func printSetupResult(stdout io.Writer, summary setupSummary, jsonOut bool) {
+	if jsonOut {
+		printSetupSummary(stdout, summary, true)
+		return
+	}
+	if summary.KernelURL != "" {
+		fmt.Fprintf(stdout, "Kernel: %s\n", summary.KernelURL)
+	}
+}
+
 func printSetupSummary(stdout io.Writer, summary setupSummary, jsonOut bool) {
 	assignSetupLifecycle(&summary)
 	if jsonOut {
 		_ = json.NewEncoder(stdout).Encode(summary)
 		return
 	}
-	fmt.Fprintf(stdout, "HELM setup for %s\n", summary.Target)
+	fmt.Fprintf(stdout, "Kernel setup for %s\n", summary.Target)
 	fmt.Fprintf(stdout, "  Workspace:     %s\n", summary.Workspace)
 	if setupIncludesMCP(summary.Target) {
 		fmt.Fprintf(stdout, "  MCP config:    %s\n", summary.ClientConfigPath)
@@ -419,7 +464,7 @@ func printSetupSummary(stdout io.Writer, summary setupSummary, jsonOut bool) {
 		fmt.Fprintf(stdout, "  Configured:    mcp=%v hook=%v\n", summary.MCPInstalled, summary.HookInstalled)
 	}
 	if summary.ClientState != "" {
-		fmt.Fprintf(stdout, "  Client state:  %s (lifecycle=%s detected=%v native_loaded=%v)\n", summary.ClientState, summary.Lifecycle, summary.ClientDetected, summary.NativeLoaded)
+		fmt.Fprintf(stdout, "  Client state:  %s\n", setupStateWords(summary))
 	}
 	if summary.HookMatcherOutdated {
 		fix := "Run " + summary.HookMatcherUpgradeCommand + " to upgrade it."

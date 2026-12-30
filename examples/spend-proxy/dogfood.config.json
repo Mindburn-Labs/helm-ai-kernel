@@ -27,20 +27,6 @@
   "prices": [
     {
       "provider_id": "openrouter",
-      "model_id": "openai/gpt-4o",
-      "input_token_micro_cents": 250,
-      "output_token_micro_cents": 1000,
-      "source_uri": "https://openrouter.ai/models (captured 2026-08-17)"
-    },
-    {
-      "provider_id": "openrouter",
-      "model_id": "openai/gpt-4o-mini",
-      "input_token_micro_cents": 15,
-      "output_token_micro_cents": 60,
-      "source_uri": "https://openrouter.ai/models (captured 2026-08-17)"
-    },
-    {
-      "provider_id": "openrouter",
       "model_id": "openai/gpt-6-sol",
       "input_token_micro_cents": 200,
       "output_token_micro_cents": 1000,

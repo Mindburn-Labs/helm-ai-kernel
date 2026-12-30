@@ -14,6 +14,14 @@ receipts for selected high-risk tool effects.
 helm-ai-kernel setup claude-code --yes
 ```
 
+Watch it work, answer the calls that wait and write rules in your own words:
+
+```bash
+helm-ai-kernel console
+```
+
+See [Kernel console](../reference/cli.md#kernel-console).
+
 Check what was installed:
 
 ```bash
@@ -41,8 +49,8 @@ The installed matcher routes `Bash`, `PowerShell`, `Monitor`, `Edit`, `Write`, `
 `NotebookEdit`, `Read`, `Grep`, `Glob`, `WebFetch`, `ReadMcpResourceTool`,
 `ListMcpResourcesTool` and `mcp__*` calls to the hook. An install made by an
 earlier release keeps its narrower matcher until
-`helm-ai-kernel setup repair claude-code --scope project --yes` is run
-(`--scope user` for a user install); `setup status` reports
+`helm-ai-kernel setup repair claude-code --yes` is run (it repairs the install of
+this project and the one of your user account); `setup status` reports
 such a matcher as outdated (`hook_matcher_outdated`, with the tools no entry
 that holds the HELM hook routes in `hook_matcher_missing_tools`), prints the
 command that upgrades that install (`hook_matcher_upgrade_command`, with its
@@ -93,7 +101,17 @@ helm-ai-kernel workstation verify-decision \
   --receipt ~/.helm-ai-kernel/receipts/hooks/<decision>.json
 ```
 
-This proves signature **integrity** against the receipt's self-declared key.
+Every call the hook is asked about, also one that no rule applies to, leaves one
+line in the signed record of calls under `~/.helm-ai-kernel/receipts/calls/`.
+`helm-ai-kernel workstation verify-calls` checks it. The record holds the
+SHA-256 of a call's input, not the input. A call that the hook would let through
+and cannot record is refused.
+
+You can write your own rules for the agent, such as "never push to `main`" or
+"ask me before a deploy". See
+[a person's rules](../reference/workstation-governance.md#a-persons-rules).
+
+`verify-decision` proves signature **integrity** against the receipt's self-declared key.
 Signer **trust** (`signer_trusted`) is evaluated against an expected
 workstation public key — the local `--data-dir` key by default; pin the
 signer's key out of band with `--trusted-public-key-file` when verifying
@@ -121,25 +139,30 @@ standard output never reaches Claude Code.
 By default Claude Code also runs the action when a hook times out or its shell
 cannot start. Setup writes `"onFailure": "block"` into the HELM hook, so Claude
 Code 2.1.295 and later block it instead. Older versions ignore the field. A hook
-that has not answered after 20 seconds refuses the call itself, before the
-30-second timeout.
+that has not decided after 20 seconds refuses the call itself. A call that waits
+for your yes in the open console is held for up to two minutes. Setup gives the
+hook a timeout of 150 seconds, so both end before it.
 
 On Windows setup does not write the check. There `onFailure` is the only guard,
 and a HELM program that ends with exit code 0 and no valid answer lets the action
 through.
 
-An install made by an earlier release lacks the check, and one made by v0.14.0 or
-earlier also lacks `onFailure`. To bring it up to date, run this in each project
-folder:
+An install made by an earlier release lacks the check or ends before you can
+answer a call that waits, and one made by v0.14.0 or earlier also lacks
+`onFailure`. To bring it up to date, run this in each project folder:
 
 ```bash
 helm-ai-kernel setup status
 ```
 
-It reports both as `hook_fails_open`, prints the `setup repair` command and exits
-non-zero. Leave the client name out: `setup status claude-code` looks only at the
-current project, calls an install for your whole user account `absent` and prints
-a repair for the project, and the old hook stays as it is. The repair also
+```bash
+helm-ai-kernel setup repair claude-code --yes
+```
+
+The first reports an old hook (`hook_fails_open`, `hook_cannot_wait`) and exits
+non-zero. Leave the client name out there: `setup status claude-code` looks only
+at the current project. The second repairs every install that has the hook, the one
+of the project and the one of your user account. The repair also
 replaces a `"continue"` that you set on the HELM hook; it leaves your other hooks
 alone.
 

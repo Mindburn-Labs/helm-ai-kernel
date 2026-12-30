@@ -345,7 +345,7 @@ func TestSetupStatusOffersNoUpgradeForASharedHookEntry(t *testing.T) {
 	m := newMatcherTestSetup(t, "claude-code")
 	writeSetupMCPTestConfig(t, "claude-code", m.summary.ClientConfigPath, m.summary.BinaryPath, m.opts.DataDir)
 	m.writeClaudeHookEntry(t, olderClaudeMatcher,
-		map[string]any{"type": "command", "command": m.command, "timeout": 30, "onFailure": "block"},
+		map[string]any{"type": "command", "command": m.command, "timeout": setupHookTimeout.Seconds(), "onFailure": "block"},
 		map[string]any{"type": "command", "command": "other-hook"})
 	_, out, summary := m.status(t, true)
 	if summary["hook_matcher_outdated"] != true {

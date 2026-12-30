@@ -12,7 +12,9 @@ import (
 	resyntax "regexp/syntax"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/workstation"
 	"mvdan.cc/sh/v3/syntax"
@@ -106,7 +108,7 @@ func installedHookDataDir(opts setupOptions) (string, error) {
 		if dir == "" {
 			dir = named
 		} else if named != dir {
-			return "", fmt.Errorf("the installed HELM hooks name different data folders, %q and %q; name one with --data-dir", dir, named)
+			return "", fmt.Errorf("the installed Kernel hooks name different data folders, %q and %q; name one with --data-dir", dir, named)
 		}
 	}
 	return dir, nil
@@ -497,12 +499,21 @@ func setupMatcherRoutes(target, matcher, tool string) bool {
 }
 
 // setupHookEntry is one hook entry that holds the HELM hook: its matcher,
-// whether it also holds other hooks, and whether a failure of the HELM hook in
+// whether it also holds other hooks, whether the HELM hook in it is too short
+// for a person to answer, and whether a failure of the HELM hook in
 // it lets the action through although setup can prevent that.
 type setupHookEntry struct {
 	matcher   string
 	shared    bool
 	failsOpen bool
+	short     bool
+}
+
+// hookCannotWait reports whether an installed HELM hook ends before a person can
+// answer, as one of a release before the console had buttons does.
+func hookCannotWait(target, command string, timeout any) bool {
+	seconds, _ := strconv.ParseFloat(fmt.Sprint(timeout), 64)
+	return setupHookHolds(target) && (!strings.Contains(command, " --hold ") || seconds < setupHookTimeout.Seconds())
 }
 
 // hookAnswerUnchecked reports whether an installed HELM hook command lacks the
@@ -560,6 +571,7 @@ func setupInstalledHookEntries(opts setupOptions, path, bin string) []setupHookE
 				hookObj, _ := h.(map[string]any)
 				entry.failsOpen = entry.failsOpen || hookAnswerUnchecked(opts.Target, hookCommandFromAny(h)) ||
 					setupHookOnFailure(opts.Target, runtime.GOOS) && hookObj["onFailure"] != "block"
+				entry.short = entry.short || hookCannotWait(opts.Target, hookCommandFromAny(h), hookObj["timeout"])
 			}
 		}
 		if found {
@@ -582,10 +594,10 @@ func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 			summary.Lifecycle = ""
 			risk := ""
 			if summary.HookFailsOpen {
-				risk = " Until then an action can run without a HELM decision when the HELM program fails."
+				risk = " Until then an action can run without a Kernel decision when the Kernel program fails."
 			}
 			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-				"%s: the installed HELM hook does not match this HELM program and its settings, for example because an earlier release wrote it, the program moved or the policy file changed. Run %s to bring it up to date.%s",
+				"%s: the installed Kernel hook does not match this Kernel program and its settings, for example because an earlier release wrote it, the program moved or the policy file changed. Run %s to bring it up to date.%s",
 				summary.HookConfigPath, setupRecoveryCommand(opts), risk))
 		}
 		return
@@ -609,8 +621,15 @@ func observeSetupHookMatcher(opts setupOptions, summary *setupSummary) {
 		summary.ClientState = "degraded"
 		summary.Lifecycle = ""
 		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-			"%s: %s can run the action when the HELM hook crashes, times out or cannot start. Run %s, and %s or later blocks it instead.",
+			"%s: %s can run the action when the Kernel hook crashes, times out or cannot start. Run %s, and %s or later blocks it instead.",
 			summary.HookConfigPath, client, setupRecoveryCommand(opts), since))
+	} else if slices.ContainsFunc(entries, func(e setupHookEntry) bool { return e.short }) {
+		summary.HookCannotWait = true
+		summary.ClientState = "degraded"
+		summary.Lifecycle = ""
+		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
+			"%s: an earlier release wrote this Kernel hook, and it ends before you can answer when an action waits for your yes. Run %s to bring it up to date.",
+			summary.HookConfigPath, setupRecoveryCommand(opts)))
 	}
 	if !summary.HookMatcherOutdated {
 		return
@@ -654,7 +673,7 @@ func observeForeignHooks(opts setupOptions, summary *setupSummary) {
 			summary.ForeignHookBlocks = true
 		}
 		summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-			"%s holds a HELM hook of another install, which starts %s with the data folder %q. %s HELM leaves it as it is. To take it out, delete the hook entry with that data folder from the file.",
+			"%s holds a Kernel hook of another install, which starts %s with the data folder %q. %s The Kernel leaves it as it is. To take it out, delete the hook entry with that data folder from the file.",
 			summary.HookConfigPath, program[1], hookCommandDataDir(command), effect))
 	}
 }
@@ -681,7 +700,7 @@ func observeDisabledHooks(opts setupOptions, summary *setupSummary) {
 			summary.ClientState, summary.Lifecycle = "degraded", ""
 			summary.HooksDisabledIn = file
 			summary.Warnings = append(summary.Warnings, fmt.Sprintf(
-				"%s holds \"disableAllHooks\": true, with which Claude Code runs no hook there, so HELM decides nothing. Remove it from the file, or have an administrator install the hook in the managed settings.", file))
+				"%s holds \"disableAllHooks\": true, with which Claude Code runs no hook there, so the Kernel decides nothing. Remove it from the file, or have an administrator install the hook in the managed settings.", file))
 		}
 		return
 	}
@@ -713,7 +732,7 @@ func setupSharedHookEntryWarnings(opts setupOptions, path, bin string) []string 
 			continue
 		}
 		warnings = append(warnings, fmt.Sprintf(
-			"%s: the hook entry with matcher %s also holds other hooks, so setup left its matcher alone; coverage of %s is missing or unverified. Set its matcher to %s, or move the HELM hook into an entry of its own and run setup again.",
+			"%s: the hook entry with matcher %s also holds other hooks, so setup left its matcher alone; coverage of %s is missing or unverified. Set its matcher to %s, or move the Kernel hook into an entry of its own and run setup again.",
 			path, entry.matcher, strings.Join(missing, ", "), setupHookMatcher(opts.Target)))
 	}
 	return warnings
@@ -750,6 +769,17 @@ func setupHookOnFailure(target, goos string) bool {
 	return target == "claude-code" || target == "codex" && goos != "windows"
 }
 
+// setupHookHold is how long the hook holds a call for a person who has the
+// console open. setupHookTimeout leaves the hook the 30 s beyond it that it has
+// in every other client.
+const (
+	setupHookHold    = 2 * time.Minute
+	setupHookTimeout = setupHookHold + 30*time.Second
+)
+
+// setupHookHolds reports whether the client takes a hook that runs so long.
+func setupHookHolds(target string) bool { return target == "claude-code" || target == "codex" }
+
 // bareHookCommand is a HELM hook command without what setup puts around it: the
 // hookAnswerCheck, or the hookBlockSuffix of earlier builds. Any other command
 // is returned whole.
@@ -779,6 +809,9 @@ func setupHookCommand(opts setupOptions, bin string) string {
 		if strings.TrimSpace(opts.PolicyProfileSHA256) != "" {
 			command += " --policy-profile-sha256 " + shellQuote(opts.PolicyProfileSHA256)
 		}
+	}
+	if setupHookHolds(opts.Target) {
+		command += " --hold " + setupHookHold.String()
 	}
 	if setupHookChecksAnswer(opts.Target, runtime.GOOS) {
 		return hookAnswerCheck + command
@@ -830,6 +863,7 @@ func upsertHookConfig(target, path, matcher, command, allowedRoot string) error 
 				continue
 			}
 			helmHook["command"] = command
+			helmHook["timeout"] = setupHookTimeout.Seconds()
 			if setupHookOnFailure(target, runtime.GOOS) {
 				helmHook["onFailure"] = "block"
 			}
@@ -853,7 +887,7 @@ func upsertHookConfig(target, path, matcher, command, allowedRoot string) error 
 	hook := map[string]any{
 		"type":          "command",
 		"command":       command,
-		"timeout":       float64(30),
+		"timeout":       setupHookTimeout.Seconds(),
 		"statusMessage": "Checking HELM policy",
 	}
 	if setupHookOnFailure(target, runtime.GOOS) {
@@ -927,13 +961,13 @@ func arrayValue(root map[string]any, key string) []any {
 // argument alternation mirrors shellQuote output: a sequence of
 // single-quoted chunks, escaped quotes (the '\” idiom), and bare
 // non-space characters.
-var hookManagedFileArgPattern = regexp.MustCompile(` --(?:signing-seed-file|policy-profile|policy-profile-sha256) (?:'[^']*'|\\'|[^\s'])+`)
+var hookManagedFileArgPattern = regexp.MustCompile(` --(?:signing-seed-file|policy-profile|policy-profile-sha256|hold) (?:'[^']*'|\\'|[^\s'])+`)
 
 // hookSignerFileArgPattern omits only the signer source. A user may omit a
 // secret seed path when inspecting setup, but policy path and digest must stay
 // part of the status comparison so a stale custom policy is never reported as
-// active.
-var hookSignerFileArgPattern = regexp.MustCompile(` --signing-seed-file (?:'[^']*'|\\'|[^\s'])+`)
+// active. A hook of an earlier release has no --hold: hookCannotWait reports it.
+var hookSignerFileArgPattern = regexp.MustCompile(` --(?:signing-seed-file|hold) (?:'[^']*'|\\'|[^\s'])+`)
 
 // hookProgramPattern matches the program at the start of a hook command that
 // calls `hook pre-tool`, and helmProgramName the names HELM is released under.

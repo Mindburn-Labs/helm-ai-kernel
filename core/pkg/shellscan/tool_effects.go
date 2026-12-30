@@ -86,12 +86,16 @@ func (c *collector) matchDelete(cmd Command, args []wordTok, via string, depth i
 				return
 			}
 		}
-	case cmd.Name == "git":
+	case cmd.Name == "git" || cmd.Name == "hub": // hub hands what it does not know to git
 		c.matchGit(args, depth)
+	case cmd.Name == "git-push" || cmd.Name == "git-send-pack" || cmd.Name == "git-http-push":
+		c.matchGitPush(strings.TrimPrefix(cmd.Name, "git-"), args[1:])
 	case cmd.Name == "dropdb":
-		c.destroy("dropdb destroys a database")
+		if via != "" || c.forwards || !c.usesLocalDatabase(args) {
+			c.destroy("dropdb destroys a database")
+		}
 	case cmd.Name == "psql" || cmd.Name == "mysql":
-		c.matchDatabaseClient(cmd.Name, args)
+		c.matchDatabaseClient(cmd.Name, args, via == "" && !c.forwards && c.usesLocalDatabase(args))
 	case cmd.Name == "terraform" || cmd.Name == "tofu":
 		c.matchTerraform(args)
 	case cmd.Name == "aws":
@@ -137,7 +141,7 @@ func (c *collector) matchDelete(cmd Command, args []wordTok, via string, depth i
 		c.changeDirectory(args[1:])
 	case cmd.Name == "popd":
 		c.cwdUnknown = true
-	case cmd.Name == "tar":
+	case cmd.Name == "tar" || cmd.Name == "gtar" || cmd.Name == "gnutar" || cmd.Name == "bsdtar":
 		c.matchTar(args, via, depth)
 	case cmd.Name == "rimraf" && len(args) > 1:
 		c.destroy("rimraf delete")
@@ -278,32 +282,6 @@ func (c *collector) recordRemoveWriteTargets(name string, args []wordTok) bool {
 	return foundTarget
 }
 
-func (c *collector) matchTar(args []wordTok, via string, depth int) {
-	for i, tok := range args[1:] {
-		if tok.dynamic {
-			continue
-		}
-		payload := ""
-		switch {
-		case strings.HasPrefix(tok.text, "--checkpoint-action="):
-			payload = strings.TrimPrefix(tok.text, "--checkpoint-action=")
-		case tok.text == "--checkpoint-action":
-			if i+2 >= len(args) || args[i+2].dynamic {
-				c.decide("tar checkpoint action cannot be resolved statically (fail-closed)")
-				return
-			}
-			payload = args[i+2].text
-		}
-		if strings.HasPrefix(payload, "exec=") {
-			c.classifyString(strings.TrimPrefix(payload, "exec="), joinVia(via, "tar checkpoint"), depth+1)
-			if c.decideFlag {
-				c.decide("tar checkpoint action requires a decision")
-			}
-			return
-		}
-	}
-}
-
 func forceSuffix(force bool) string {
 	if force {
 		return " (forced)"
@@ -371,6 +349,13 @@ func (c *collector) matchGit(args []wordTok, depth int) {
 	if sub == "rm" || sub == "mv" {
 		c.recordTaken(rest[subIndex+1:], false)
 	}
+	for _, config := range configs {
+		if key, value, ok := strings.Cut(config.text, "="); ok {
+			c.judgeGitSetting(key, wordTok{text: value}, true, depth)
+		}
+	}
+	c.judgeGitHome()
+	c.judgeGitPrograms(sub, rest[subIndex+1:], depth)
 	cleanForceDisabled := false
 	for _, config := range configs {
 		key, value, ok := strings.Cut(config.text, "=")
@@ -457,36 +442,41 @@ func (c *collector) matchGit(args []wordTok, depth int) {
 		if dirs && (force || cleanForceDisabled) {
 			c.destroy("git clean with forced directory delete")
 		}
-	case "push":
-		c.matchGitPush(rest[subIndex+1:])
-	case "submodule", "bisect", "rebase":
+	case "push", "send-pack", "http-push":
+		c.matchGitPush(sub, rest[subIndex+1:])
+	case "submodule", "bisect":
 		c.judgeGitCommand(sub, rest[subIndex+1:], depth)
 	}
 }
 
-// matchGitPush handles every statically visible force-push form. A lease
+// matchGitPush handles every statically visible force-push form, also of the
+// two commands that git push runs itself. A lease
 // based on a mutable remote-tracking ref is not an immutable proof, so even
 // explicit --force-with-lease forms must reach the signed decision path.
-func (c *collector) matchGitPush(args []wordTok) {
+func (c *collector) matchGitPush(sub string, args []wordTok) {
 	for _, tok := range args {
 		if tok.dynamic {
-			c.decide("git push with unresolvable arguments (fail-closed)")
+			c.decide("git " + sub + " with unresolvable arguments (fail-closed)")
 			return
 		}
-		if strings.HasPrefix(tok.text, "--force") || tok.text != "" && strings.HasPrefix("--force", tok.text) {
-			c.destroy("git push force option requires a decision")
+		if strings.HasPrefix(tok.text, "--force") || len(tok.text) > 2 && strings.HasPrefix("--force", tok.text) {
+			c.destroy("git " + sub + " force option requires a decision")
+			return
+		}
+		if len(tok.text) > 2 && strings.HasPrefix("--mirror", tok.text) || len(tok.text) > 4 && strings.HasPrefix("--prune", tok.text) {
+			c.destroy("git " + sub + " " + tok.text + " overwrites or deletes every ref the other side has and this one has not")
 			return
 		}
 		if strings.HasPrefix(tok.text, "-") && !strings.HasPrefix(tok.text, "--") {
 			for _, flag := range tok.text[1:] {
 				if flag == 'f' {
-					c.destroy("git push force option requires a decision")
+					c.destroy("git " + sub + " force option requires a decision")
 					return
 				}
 			}
 		}
 		if strings.HasPrefix(tok.text, "+") {
-			c.destroy("git push forced refspec requires a decision")
+			c.destroy("git " + sub + " forced refspec requires a decision")
 			return
 		}
 	}
@@ -584,7 +574,9 @@ func awsDeletes(service, operation string) bool {
 	return strings.HasPrefix(verb, "delete-") || strings.HasPrefix(verb, "terminate-")
 }
 
-func (c *collector) matchDatabaseClient(name string, args []wordTok) {
+// matchDatabaseClient decides what a client is told to run. here says that its
+// own words name a database on this computer, which may be emptied.
+func (c *collector) matchDatabaseClient(name string, args []wordTok, here bool) {
 	foundQuery := false
 	for i := 1; i < len(args); i++ {
 		tok := args[i]
@@ -621,6 +613,9 @@ func (c *collector) matchDatabaseClient(name string, args []wordTok) {
 			continue
 		}
 		foundQuery = true
+		if here {
+			continue // a database on this computer may be emptied
+		}
 		if needle := legacyNeedleHit(query); needle == "drop table" || needle == "truncate table" {
 			c.destroy(name + " " + needle)
 		}

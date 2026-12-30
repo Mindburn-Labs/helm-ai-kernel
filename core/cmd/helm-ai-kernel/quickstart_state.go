@@ -294,7 +294,7 @@ func validateExistingQuickstartDataDirOwnership(dataDir string) (legacy bool, em
 	if len(entries) == 0 {
 		return false, true, nil
 	}
-	return false, false, fmt.Errorf("refusing to initialize existing data directory %q without a valid HELM quickstart ownership marker: %w", dataDir, err)
+	return false, false, fmt.Errorf("refusing to initialize existing data directory %q without a valid Kernel quickstart ownership marker: %w", dataDir, err)
 }
 
 // validateQuickstartDataDirOwnership accepts either the current marker or the

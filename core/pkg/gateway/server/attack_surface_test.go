@@ -150,6 +150,9 @@ var attackSurface = map[string]exposure{
 	},
 	adminAPI + "ListEffectTypes":      {can: "read the catalog, which is the same for every tenant"},
 	"HTTP admin.TeamCounterHandler()": {can: readsEverything},
+	"HTTP admin.AgentWalletHandler(*agentWallet)": {
+		can: "read which account the gateway pays from for any tenant, which the chain shows anyway, and the wallet contract's public code",
+	},
 
 	// The activity trail: observations, never authority.
 	trailAPI + "GetCoverage":         {can: readsEverything},

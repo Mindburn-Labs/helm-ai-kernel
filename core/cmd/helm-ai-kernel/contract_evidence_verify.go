@@ -473,10 +473,14 @@ func receiptRequiresEvidenceArtifact(receipt *contracts.Receipt) bool {
 // bundle, which verifier.SignedObjects finds for `helm-ai-kernel verify` too,
 // so the two do not disagree about what a file holds.
 func checkEvidenceReceiptSignatures(result *evidenceVerification, bundle *evidenceBundle, receipts []*contracts.Receipt, svc *Services) {
-	embedded, unread := embeddedEvidenceReceipts(bundle)
+	embedded, provenance, unread := embeddedEvidenceReceipts(bundle)
+	note := verifier.ProvenanceNotChecked(provenance, "this route")
+	if note != "" {
+		note = "; " + note
+	}
 	if len(embedded) > maxEmbeddedEvidenceReceipts {
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictFailed,
-			"the bundle holds too many signed objects to check, so no signature was checked",
+			"the bundle holds too many signed objects to check, so no signature was checked"+note,
 			fmt.Sprintf("the bundle holds %d signed objects inside other objects or as attestations, and the limit is %d", len(embedded), maxEmbeddedEvidenceReceipts))
 		return
 	}
@@ -503,6 +507,12 @@ func checkEvidenceReceiptSignatures(result *evidenceVerification, bundle *eviden
 	failed = append(failed, unread...)
 	total := len(receipts) + len(unread)
 	for _, object := range embedded {
+		if object.document == nil || verifier.DeclaresEnvelope(object.document) {
+			total++
+			failed = append(failed, fmt.Sprintf("a DSSE envelope in %s was not verified: this route does not check its signature. "+
+				"Check the record of a coding agent's calls with `helm-ai-kernel workstation verify-calls --journal <file>`", object.file))
+			continue
+		}
 		if !verifier.DeclaresOwnSignature(object.document) {
 			// Only witnesses signed it, and this route has no witness keys. Its
 			// members follow the rules `verify` applies to it all the same.
@@ -525,15 +535,15 @@ func checkEvidenceReceiptSignatures(result *evidenceVerification, bundle *eviden
 	switch {
 	case len(failed) > 0:
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictFailed,
-			fmt.Sprintf("%d of %d receipts have a missing or invalid signature", len(failed), total),
+			fmt.Sprintf("%d of %d receipts have a missing or invalid signature, or one that was not checked", len(failed), total)+note,
 			firstEvidenceErrors(append(failed, unverifiable...))...)
 	case len(unverifiable) > 0:
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictUnverifiable,
-			fmt.Sprintf("%d of %d receipts were not checked or do not verify under the runtime trust anchor", len(unverifiable), total),
+			fmt.Sprintf("%d of %d receipts were not checked or do not verify under the runtime trust anchor", len(unverifiable), total)+note,
 			firstEvidenceErrors(unverifiable)...)
 	default:
 		result.add(evidenceCheckReceiptSignatures, receiptverify.VerdictVerified,
-			fmt.Sprintf("all %d receipt signatures verify under the runtime trust anchor", total))
+			fmt.Sprintf("all %d receipt signatures verify under the runtime trust anchor", total)+note)
 	}
 }
 
@@ -555,19 +565,29 @@ func firstEvidenceErrors(errs []string) []string {
 }
 
 // embeddedEvidenceReceipt is a signed object that is not a receipt file of its
-// own, with the file it is in.
+// own, with the file it is in. document is nil for the envelope of an attestation
+// that is searched and not parsed (verifier.AttestationHoldsEnvelope).
 type embeddedEvidenceReceipt struct {
 	file     string
 	document map[string]any
 }
 
 // embeddedEvidenceReceipts returns the signed objects inside the receipt files
-// of a bundle and in its attestations, and an error for each file it cannot
-// read.
-func embeddedEvidenceReceipts(bundle *evidenceBundle) (found []embeddedEvidenceReceipt, unread []string) {
+// of a bundle and in its attestations, the receipt files that say they are a
+// DSSE envelope, the build provenance that is only named
+// (verifier.IsUncheckedProvenance), and an error for each file it cannot read.
+func embeddedEvidenceReceipts(bundle *evidenceBundle) (found []embeddedEvidenceReceipt, provenance, unread []string) {
 	for name, data := range bundle.Files {
-		isReceipt := verifier.IsReceiptFile(name, data)
-		if !isReceipt && !verifier.IsAttestationFile(name) {
+		isReceipt, holdsEnvelope := verifier.IsReceiptFile(name, data), verifier.AttestationHoldsEnvelope(name, data)
+		if !isReceipt && !holdsEnvelope && !verifier.IsAttestationFile(name) {
+			continue
+		}
+		if verifier.IsUncheckedProvenance(name, data) {
+			provenance = append(provenance, name)
+			continue
+		}
+		if holdsEnvelope {
+			found = append(found, embeddedEvidenceReceipt{file: name})
 			continue
 		}
 		readAs := name
@@ -580,14 +600,16 @@ func embeddedEvidenceReceipts(bundle *evidenceBundle) (found []embeddedEvidenceR
 			unread = append(unread, fmt.Sprintf("%s is not read, so a signature in it was not checked: %v", name, err))
 			continue
 		}
-		if whole != nil && !isReceipt {
+		// A receipt that is a file of its own is among the receipts already.
+		if whole != nil && (!isReceipt || verifier.DeclaresEnvelope(whole)) {
 			found = append(found, embeddedEvidenceReceipt{name, whole})
 		}
 		for _, document := range inner {
 			found = append(found, embeddedEvidenceReceipt{name, document})
 		}
 	}
-	return found, unread
+	sort.Strings(provenance)
+	return found, provenance, unread
 }
 
 // receiptOfDocument parses an object verifier.SignedObjects found as the parser

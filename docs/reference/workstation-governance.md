@@ -74,13 +74,23 @@ The hook and `workstation enforce` refuse a call that reaches:
   and any file in it;
 - a seed passed with `--signing-seed-file`;
 - the policy profile passed with `--policy-profile`;
+- the `rules` and `approvals` directories of a data directory: a person's rules
+  and their answers;
 - the data directory named as a whole, as a recursive copy or archive would.
-  Other content of the data directory, such as `receipts/`, stays readable.
 
-The refusal is `TRUST_MATERIAL_ACCESS_DENIED`. No policy profile allows it, and
-it does not depend on the tool: a shell read, an encoder, a pager, a copy, an
-archive, an input redirect, a write or delete, `Read`, `Grep`, `Glob`, `Write`,
-`Edit`, an MCP tool and a tool the hook does not classify are refused alike.
+The `receipts` directory, with the record of every call in `receipts/calls/`, is
+not in this list: an agent may read it, also as a whole, and may not change it
+(see below).
+
+It also refuses a command that runs this program to sign, to change the
+installed hook, to turn a rule on or off, to answer a call that waits, or to
+start the console.
+
+The refusal is `TRUST_MATERIAL_ACCESS_DENIED`, and no policy profile allows it.
+For what the list above names it does not depend on the tool: a shell read, an
+encoder, a pager, a copy, an archive, an input redirect, a write or delete,
+`Read`, `Grep`, `Glob`, `Write`, `Edit`, an MCP tool and a tool the hook does not
+classify are refused alike.
 A path is compared after `~` and `$HOME` expansion, resolution against the
 working directory and any `cd` inside the command, and resolution of symbolic
 links before their following `..` segments. Comparisons ignore case. This also
@@ -159,7 +169,7 @@ of expansion together, with each glob outside the grammar counting as one
 alternative. A call past it is refused with `TRUST_MATERIAL_ACCESS_DENIED`
 under every profile and a reason that says its globs are too large to expand.
 The hook also stops classifying a call after 10 seconds and refuses it the
-same way, well before the 30 second timeout setup installs; the classifier
+same way, well before the timeout that setup gives the client; the classifier
 then ends its work on the call. The refusal says that the time ran out and that
 nothing was found against the call: on a busy machine, run it again. A call whose classifier panics is refused the
 same way, with a signed receipt.
@@ -195,6 +205,260 @@ persist a denial receipt results in an explicit hook denial. HELM does not
 substitute an unsigned or fabricated receipt. If it cannot write the hook
 denial protocol at all, it returns the client blocking status instead of a
 successful hook exit.
+
+## A person's rules
+
+A person writes rules for their coding agents, and the pre-tool hook obeys them.
+`workstation enforce` and the policy profile do not read them.
+
+```json
+{
+  "kind": "never",
+  "words": "never push to main",
+  "any": [{"program": "git", "args_all": ["push"], "args_any": ["main"]}]
+}
+```
+
+Say it in a sentence, and HELM writes the rule:
+
+```bash
+helm-ai-kernel rules draft "never push to main"
+helm-ai-kernel rules on "never push to main"
+```
+
+`draft` shows what the rule means and what it would have done to the recorded
+calls, and turns nothing on. A word that did not get into the rule is named. The
+sentence is read on this computer, in English and without a model;
+`helm-ai-kernel console` can ask a model of your choice.
+
+What you want to keep decides which calls the rule is about:
+
+| You write | The rule is about |
+| --- | --- |
+| `never delete a volume on Railway` | `railway volume delete`, `railway api`, and a `curl` to Railway's address with the `volumeDelete` mutation |
+| `never delete a bucket` | the delete commands of the storage programs, such as `aws s3 rb` and `gsutil rm` |
+| `never delete my home folder` | `rm -rf ~`, `$HOME` and `/Users/<name>` or `/home/<name>`, and not a file inside it |
+| `never delete anything in my home folder` | every delete below it |
+| `never delete our customers` | nothing yet: HELM asks for the command or the address |
+
+A rule is JSON, so you can also write it yourself:
+
+```bash
+helm-ai-kernel rules check --rule never-push-main.json
+helm-ai-kernel rules try --rule never-push-main.json --calls calls.ndjson
+helm-ai-kernel rules on --rule never-push-main.json
+helm-ai-kernel rules list
+```
+
+`check` says what the rule means. That sentence is made from the structure and
+not from `words`, so it is what you agree to. `try` judges recorded calls, one
+hook payload in JSON on each line, with the code the hook uses and writes
+nothing. `on` and `off` ask you to type `APPROVE` in a terminal.
+
+| Kind | What happens to a call the rule is about |
+| --- | --- |
+| `never` | It is refused with `RULE_NEVER`. |
+| `ask` | It waits for your yes (`RULE_ASK`, outcome `WAITING`). |
+| `allow` | It runs where HELM blocks it by default, for want of a right in the policy profile. |
+
+`never` wins over `ask`, and `ask` over `allow`. The policy still decides every
+call: a call that it refuses, and that no `allow` rule gives the right to, stays
+refused and does not wait for a yes.
+
+### What a rule is about
+
+`any` holds up to 24 descriptions of calls; one that fits is enough. In one
+description every condition that is given has to hold:
+
+| Member | It holds when |
+| --- | --- |
+| `tool` | the client's tool has this name: `Bash`, `WebFetch`, `mcp__github__*` |
+| `workspaces` | the call is made in one of these directories, or below it |
+| `program` | the call runs this program, also inside `sh -c`, `env`, `sudo`, a pipeline or a substitution |
+| `args_all`, `args_any` | each of these, or one of these, is an argument of that program |
+| `hosts` | the call names one of these destinations: `example.com`, `*.example.com` |
+| `paths` | the call names one of these files. `dir/*` is what stands in a folder, `dir/.` the folder as a whole |
+
+`*` stands for any run of characters. For `git push` the branches that the push
+updates count as arguments, so a rule about `main` also covers `HEAD:main`,
+`--all` and a push that names no branch. `git send-pack` and `git http-push` are
+the same act and are read the same way.
+
+`gh pr merge` and `glab mr merge` change a branch without naming it, so a rule
+about pushes to `main` cannot tell which merge it is about. `rules draft` and the
+console offer the merge as a second part of the rule. `never merge into main`
+covers every merge with these commands.
+
+A command that deletes what it finds, such as `find . -delete`, `fd -x rm` or
+`git clean`, and a search that hands its files to a program count for each file
+in `paths` that they can reach.
+
+A `never` or `ask` rule also covers a call in which a deciding part is computed
+when it runs, such as `git push origin "$BRANCH"`. The agent is then told to
+write that part out. The hook also reads the script file which a call runs, and
+Python and JavaScript, in a file or typed on the command line: the commands such
+code starts, the addresses it opens and the files it names count for a rule.
+An `allow` rule covers only what is written out, and a shell
+call only when every command in it is covered. It opens no secret, none of the
+Kernel's own files, no destination the hook cannot name, and nothing in a call
+that the hook could not read in full. The receipt of a call that an `allow` rule
+lets through names the rule and the rule set.
+
+### Calls that wait
+
+```bash
+helm-ai-kernel rules waiting
+helm-ai-kernel rules yes --call <call-id>
+helm-ai-kernel rules no --call <call-id>
+```
+
+While the console is open, the hook of Claude Code and Codex holds such a call for
+up to two minutes: say yes, and the agent goes on by itself. When nobody answers,
+the agent goes on without the call, and a yes given later waits for it: tell the
+agent to try again.
+
+A yes lets one call run once, unchanged, within 15 minutes. It answers the `ask`
+rule only: a `never` rule and the policy still decide. A no holds for a day,
+whatever changes around the call. The question that you see and your answer are
+both signed with the workstation key
+([question](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/protocols/json-schemas/workstation/call_question.v1.schema.json),
+[answer](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/protocols/json-schemas/workstation/call_approval.v1.schema.json)).
+Answers that have ended stay readable in `<data-dir>/approvals/`.
+
+What an answer is bound to, and what the hook compares when the agent makes the
+call again:
+
+| Part of the call | When it is another one, or cannot be read | |
+| --- | --- | --- |
+| | **a yes** | **a no** |
+| Client, session, directory, tool and input. For a shell call the input holds the command | is not for that call | is not for that call |
+| Files that HELM read to judge the call: the script, what it loads, `package.json`, the `Makefile`, and what these run, as far as HELM follows them (see below) | falls, HELM asks again | stays |
+| Files that the call names, on the line or in such a script: `-f a.yaml`, `@body.json`, `node deploy.js`, a program at a path, a name in a program such as `./cfg.json` | falls, HELM asks again | stays |
+| Files behind a variable, a pattern or a list: `"$HOME/act.sh"`, `*.yaml`, `{a,b}.yaml`, `a.yaml,b.yaml` | falls when one changes, comes or goes, HELM asks again | stays |
+| The files in a folder that the call names, such as `-f k8s/` | stays, and HELM tells you so before you answer | stays |
+| Whether every file is covered | falls when every file was covered and one that is not appears; HELM asks again with the notice | stays |
+| The rules that ask about the call | falls, HELM asks again | stays, also when every rule is off |
+| Other rules | stays, and a `never` rule that is about the call refuses it | stays |
+| The question that you saw | nothing is signed, and you see the new one | nothing is signed, and you see the new one |
+| An earlier no | a yes counts only when it was given after you saw the no | |
+| The signature of the question or the answer | does not count | the call waits again |
+| The name that the client gives the call (`tool_use_id`) | is used up by the first call | holds for each call |
+| Time | ends after 15 minutes | ends after a day |
+
+When a client has two hooks of HELM, one of the user and one of the project, it
+asks both about one call. One yes serves both, because the client gives them the
+same name for the call, and no other call.
+
+Where HELM sees that a yes does not cover every file that the call names, the
+console and `helm-ai-kernel rules waiting` say so before you answer: "Your yes covers the
+command, not every file it uses." This is so when a name shows only when the call
+runs, as with `"$(cat list)"` or a variable that the call does not set, for a
+folder, a database, a log (also `.jsonl`), a pipe and `**`, for a file or a folder
+that HELM may not look into, as behind `sudo`, for a Makefile that includes
+another, has rules for many names, starts programs while it is read
+(`$(shell ...)`), sets its own `SHELL` or is larger than 1 MB, for a tool of an
+MCP server that is given what looks like a file name, a command line or a folder,
+and for more than 4,096 files, 64 MB in one of them or 512 MB together. HELM reads
+the names as they are written. It can miss one that a program puts together
+itself, such as with `os.path.join` in Python, or leaves short, such as
+`require('./cfg')`. The call can also open files that it does not
+name at all: the modules of `python3 -m` or the folder that `terraform apply`
+works in. A yes is not bound to those either. The files are compared right before
+the call runs, so something else that runs on your computer can still exchange
+one in the moment after that.
+
+A call whose payload can be read in two ways, such as one with the same member
+twice or with half of a character, is refused before any rule is asked.
+
+### Allow what HELM blocks by default
+
+Open the stopped call in the console and press `Allow this`. HELM writes the
+narrowest rule for it, such as `rm -rf` on this one folder, shows what else that
+rule would let through, and turns it on when you confirm. The same command with
+another folder, with `sudo` or behind a `cd` stays blocked. In the terminal:
+
+```bash
+helm-ai-kernel rules on "allow rm -rf on /work/shop/node_modules"
+```
+
+### An exception to an `ask` rule
+
+An `ask` rule can hold up to 16 exceptions in `except`: commands that it does not
+ask about.
+
+```json
+{
+  "kind": "ask",
+  "words": "ask me before a push",
+  "any": [{"program": "git", "args_all": ["push"]}],
+  "except": [{"workspace": "/work/shop", "program": "git", "args": ["push", "origin", "feature/*"]}]
+}
+```
+
+An exception is one command with exactly these arguments in this order, each
+written out, in this directory or below it, and in no wrapper such as `sudo`.
+`*` stands for any run of characters without `..`, and never for an argument that
+could be an option. What a push updates besides its words has to fit too, so
+`feature/a:main` is no `feature/*`. A program that runs what it is given, such as
+`sh` or `python3`, cannot be an exception.
+
+The console drafts an exception after you said yes three times to calls of one
+kind, tries it on the recorded calls and turns it on when you confirm it. It
+drafts none that would let through a call you said no to. An exception compares
+the words of a command. It does not see that an earlier call gave `origin`
+another address, or what a pipe hands to the command; a rule about those has to
+say so.
+
+### When the rules cannot be trusted
+
+The rules stand in `<data-dir>/rules/current.json`, signed with the workstation
+key ([schema](https://github.com/Mindburn-Labs/helm-ai-kernel/blob/main/protocols/json-schemas/workstation/rule_set.v1.schema.json)).
+Every record of a call names the rule set that was in force. When the file is
+missing, unreadable, signed by another key or older than the set that the last
+record names, the hook refuses every call with `RULE_SET_UNAVAILABLE`.
+`helm-ai-kernel rules list` says what is wrong. `rules on --last` turns the last
+sound rules on again, and `rules off --all` starts without rules.
+
+A hook that is killed while it writes can leave a part of the last record. HELM
+never takes such a part for a record. It moves it to a file beside the journal
+that ends with `.torn`, and `workstation verify-calls` names that file. Where
+rules are on, calls are refused until you have looked and used one of the two
+commands above. They also set a journal aside whose last record is damaged, and
+delete nothing.
+
+### What rules do not stop
+
+The hook and the agent run as the same operating-system user. The hook refuses
+an agent's call that names the rules, or that runs the commands above, but a
+program with your rights can still imitate you: it can type the confirmation,
+sign with the key, or remove the rules together with the record of calls.
+
+A rule is compared with what a call says, not with what it causes. Still open to
+an agent under a rule against `git push` to `main`:
+
+- a `Makefile` target, a package script or a compiled program that runs the push;
+- a script or a program that puts the command, the address or the file name
+  together when it runs;
+- a file that a script writes with a redirect, for a rule about `paths`;
+- a delete by other means than the rule names, for a rule about `rm`:
+  `shutil.rmtree` in Python, `trash`, `mv` to another place or `rsync --delete`;
+- another way to the same end: `gh pr merge` until you add it, `gh api`,
+  `gh repo sync`, `git svn dcommit`, a call to the host's API or an MCP tool;
+- the program under another name, through a copy, a link, or an alias or function
+  that a shell start file defines.
+
+What stops these is where the push arrives and what it needs to get there. Turn
+on branch protection for the branch at the host, or let the
+[gateway](../EXECUTION_SECURITY_MODEL.md) hold the push credential, so that
+the agent has none of its own.
+
+A destination that the call does not name, such as a git remote or a package
+registry, is not compared with `hosts`. A file that a program opens by itself, or
+that a search or a copy of its folder takes along, is not always seen by `paths`.
+A tool whose calls the client does not send to the hook, such as Claude Code's
+`WebSearch` and `Task`, is not stopped; `rules check` says so when a rule names
+one. A trial reads script files as they are now, not as they were when the call
+was recorded.
 
 ## Enforcement bridge
 
@@ -245,7 +509,7 @@ A network decision is made per destination. The hook and `enforce` read the dest
 - Git `clone --bundle-uri` is undetermined: the reply can be a bundle list, and git downloads every bundle it names, on any host, with redirects disabled. A curl `file:` URL with a glob (`{a,b}`, `[1-3]`) is undetermined, because curl expands it into several local files. A relative search root (`Grep`, `Glob` and Hermes search `path`) is resolved as the filesystem resolves it, through a symlink before `..`.
 - For a command without an option table (rsync, tar and any other), the value attached to a long option (`--files-from=FILE`, `--file=FILE`, `--output=FILE`) is checked as a path against protected material, whatever the option means and also after `--`. In a shell word the value may use `$HOME`; its own wildcard characters are read as text, as the shell passes them. A separate value is a word of its own and is checked as one.
 - `git clone --template`, `-c init.templateDir=` and `GIT_TEMPLATE_DIR` are undetermined, for local and remote repositories: a template's hooks are copied into the clone and `post-checkout` runs before the clone returns.
-- A word after `git` that is not one of git's own commands may be a program named `git-WORD` or an alias, so what runs is not known: the command is undetermined when a `-c alias.WORD=...` on the command line defines it, when it names an address, or when an assignment moves git's configuration (`HOME`, `XDG_CONFIG_HOME`, the `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` variables, `GIT_EXEC_PATH`). An alias named like one of git's own commands is ignored, as git ignores it. An alias in the configuration git already reads is operator configuration and is not read.
+- A word after `git` that is not one of git's own commands may be a program named `git-WORD` or an alias, so what runs is not known: the command is undetermined when a `-c alias.WORD=...` on the command line defines it, when it names an address, or when an assignment moves git's configuration (`HOME`, `XDG_CONFIG_HOME`, the `GIT_CONFIG`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM`, `GIT_CONFIG_COUNT` and `GIT_CONFIG_PARAMETERS` variables, `GIT_EXEC_PATH`). An alias named like one of git's own commands is ignored, as git ignores it. A shell command that `git config alias.WORD` sets is judged as if it were typed. An alias that is already in git's configuration is not read.
 - A curl or wget command that names no destination of its own is still undetermined when an assignment moves the configuration it reads (`CURL_HOME`, `WGETRC`, `SYSTEM_WGETRC`, `HOME`, `XDG_CONFIG_HOME`): a `.curlrc` or wgetrc can add a URL. `curl -q` or `--disable` written out as the first argument, and the wget option `--no-config`, read no configuration file and are not affected. A proxy variable on such a curl or wget command is not a destination.
 - An argument of curl, wget, the ssh family, rsync, netcat, telnet or `openssl s_client`/`s_time` with a part computed at run time makes the command undetermined, also when the text before that part begins with `-`.
 - A download saved under a name the client takes from the URL is checked under that name: curl `-O`/`--remote-name`/`--remote-name-all`, and wget without `-O` (with `-P`), including the percent-decoded name, wget's query suffix and `index.html`, and the suffix `--adjust-extension` adds. With curl `--output-dir`, those names and every `-o`/`--output` name are checked below each directory the command gives. Curl `--cert`/`--proxy-cert` `file[:password]` values are checked as the file. A file name the scanner cannot derive is undetermined: a glob in curl `--upload-file` or in a `--remote-name` URL (unless the one transfer sets `--globoff`), `#N` in curl `--output`, and wget `--content-disposition`, `--force-directories`, `--protocol-directories`, `--restrict-file-names` and `--warc-file`. Curl `-J`/`--remote-header-name` stays supported: curl does not write over an existing file under a name the server chose. Ordinary downloads and uploads remain supported.
@@ -272,6 +536,19 @@ forms, including chained and wrapped commands. It routes recognized force-push,
 database-drop, Terraform-destroy, and S3-removal forms through the signed
 decision path. Where a selected destructive invocation cannot be resolved
 statically, it also routes to a decision rather than silently allowing it.
+These forced pushes are decided: `git push` with `--force`, `+ref`, `--mirror` or
+`--prune`, `git send-pack` and `git http-push`, also as programs of their own,
+`hub push`, `gh repo sync --force`, and `gh api` with `force=true` on a branch.
+The programs that `git` and `tar` are told to start are judged as if they were
+typed: a pager, an editor, `core.fsmonitor`, a filter, a diff or merge tool given
+with `git -c`, `git config` or a variable, `git rebase -x` and the like, and tar's
+`--checkpoint-action`, `--to-command`, `-I` and `-F`. A setting that is not on
+git's own list of settings is judged as a program too. A file or folder with
+settings, hooks or tools (`GIT_CONFIG_GLOBAL`, `core.hooksPath`, `--template`) is
+refused, and so are options that only the shell knows. What a repository keeps in
+its own `.git` is not looked at, and the same holds for another repository that a
+call points git to, with `git -C`, `--git-dir`, `GIT_DIR` or `GIT_COMMON_DIR`: a
+pager or a hook that is set there runs.
 This remains a selected-effect guardrail, not a complete OS sandbox or a claim
 to recognize every destructive tool, alias, or `eval` payload.
 
@@ -313,6 +590,74 @@ anonymous volumes `docker rm -v` removes, `podman pod rm`,
 programs `nerdctl` and `podman-remote`, a command started by a program the guard
 does not know (`firejail`, `systemd-run`, `docker run`), and a variable that the
 shell splits into further options.
+
+### Whose database it is
+
+When HELM sees that a call empties a database, it looks for the server the call
+reaches. A database on this computer may be emptied: the call passes. One on
+another computer is refused, and the refusal names the server and the place in
+the code:
+
+```text
+"npm test" empties the database on db.shop.example
+(src/testing/clean.js, line 5: TRUNCATE orders, customers)
+```
+
+When an example env file of the project names a database on this computer, the
+refusal also gives the agent the command to run with it. That command is decided
+like any other.
+
+`DROP TABLE`, `TRUNCATE TABLE` and `DROP DATABASE` typed to `psql` or `mysql`, and
+`dropdb`, pass when the command or the environment names this computer, as in
+`psql -h localhost -c "DROP TABLE users"`. Without an address they are refused.
+They are also refused when the same line starts something that can lead a port elsewhere,
+such as `ssh -L` or `kubectl port-forward`. A search for the words
+(`grep -rn "DROP TABLE" migrations/`) passes.
+
+What is looked at:
+
+| Call | What empties |
+| --- | --- |
+| Migration tools | `prisma migrate reset`, `prisma db push --force-reset` and `--accept-data-loss`, `drizzle-kit push --force` and `drop`, `artisan migrate:fresh`, `migrate:refresh`, `migrate:reset` and `db:wipe`, the `db:drop`, `db:reset`, `db:purge`, `db:truncate_all`, `db:schema:load`, `db:migrate:reset`, `db:setup` and `db:seed:replant` tasks of Rails, `manage.py flush` and `reset_db`, and the drop and reset commands of TypeORM, Sequelize, Knex, Alembic, dbmate, goose, migrate, sqlx, Diesel, Flyway, Liquibase, Ecto, Flask, MikroORM, Payload, Atlas and `dotnet ef`; `mysqladmin drop`, `pg_restore --clean`, `mongorestore --drop` |
+| Clients | `TRUNCATE`, `DROP` and `DELETE` without a condition given to `psql`, `mysql`, `mongosh`, `clickhouse-client` and others, `dropDatabase()`, `FLUSHALL` and `FLUSHDB`; also through `docker exec` and `kubectl exec`. A condition that every row meets (`WHERE true`) is none |
+| Database hosts | the same statements given to `wrangler d1 execute --remote`, `turso db shell`, `heroku pg:psql`, `supabase db query --linked`, `bq query` and `aws rds-data`, typed as an argument or in the file that `--file` names; `firebase firestore:delete` of whole collections and `firebase database:remove` |
+| Commands that run elsewhere | any of these written out word by word after `heroku run`, `fly ssh console` or `kubectl exec` |
+| Test runs | what the tests and the files of the project they load do: such SQL, and the calls of the usual libraries (`deleteMany()`, `drop_all()`, `sync({ force: true })`, `RefreshDatabase`, `DatabaseCleaner`) |
+| Programs | the same in the text of the file that is run |
+
+`npm test`, `npm run <name>` (also with `pnpm`, `yarn`, `bun` and `composer`) and
+`make <target>` are followed to the commands in `package.json` and the
+`Makefile`. Tests are read in JavaScript, TypeScript, Python, Ruby, PHP and Go.
+
+The server is looked up in the command, in the
+agent's environment, in the env files the command or the code names, for tests in
+`.env.test.local` and `.env.test`, then in `.env.local`, `.env.development` and
+`.env`, up to the root of the repository. After these come the settings of
+Prisma, Drizzle, Knex, Sequelize, Rails, Alembic and Ecto. The first one that
+holds the variable is used. HELM keeps and shows the name of the server, not the
+address with its password.
+
+On this computer are `localhost`, loopback addresses, sockets, names that end in
+`.localhost`, `.test`, `.docker.internal` or `.orb.local`, and the services that a
+compose file of the project names. Any other name without a dot can be a computer
+in your network, so it counts as another one. `docker exec` is this computer,
+`kubectl exec` is not. Deletes at a database host
+(`supabase db reset --linked`, `heroku pg:reset`, `turso db destroy`, `pscale` and
+`neon` deletes) are refused.
+
+When no address is found, a command that says it empties a database is refused,
+and a test run passes. An address that a call computes, such as
+`DATABASE_URL=$(...)`, is refused. So is one that a secret store sets when the
+call runs (`doppler run`, `infisical run`, `op run`, `railway run`), unless the
+command behind it names a database on this computer. A test run behind
+`doppler run` or `infisical run` is decided by the project's own env files, unless
+the command asks for settings named `prd`, `prod`, `production` or `live`.
+A port that was forwarded earlier is this computer to HELM, and so is
+`host.docker.internal`, by which a container calls the computer that it runs on.
+`npx prisma migrate reset --force` passes when the `.env` file names this
+computer; HELM reads the name and does not look at what answers there. One call reads up to 400 files and 8 MiB of code
+for this. Another build tool that starts the tests (`turbo`, `nx`, `just`) is not
+followed.
 
 ### Script files
 
@@ -396,8 +741,9 @@ An interpreter that is given a folder is judged by the file it starts there
 (`__main__.py`, `index.js` or the `main` of `package.json`), and `run-parts` by
 the scripts of its folder. `make` (also `make -C <folder>`), `npm run` (also
 `npm --prefix <folder> run`) and `go run` with a folder or package are decided as
-the commands they are: HELM does not read the Makefile, the package script or the
-Go package they start.
+the commands they are: the Makefile and the package script are read only for
+[what empties a database](#whose-database-it-is), and the Go package is not.
+`node --test` without a file is decided like `npm test`.
 
 A script is also refused for a delete it would not reach: in a function nobody
 calls, after `exit`, or in a branch the arguments rule out.
@@ -534,11 +880,11 @@ Local coding-agent hooks (`setup claude-code`, `codex`, `hermes`, `deepseek`)
 are an **observed-only** integration, not an enforced boundary. The hook sees
 only the tool calls the client chooses to send it and classifies command text,
 which cannot be made sound against every shell construct. It records what the
-agent attempted, signs a receipt for each classified decision, and denies the
+agent attempted, signs a record of every call it is asked about, and denies the
 cases it recognizes, including anything it cannot evaluate statically. Treat it
 as defense in depth. Enforcement for these clients comes from HELM holding the
 credential or the egress path, for example through HELM-served MCP tools, not
-from the hook.
+from the hook. This also holds for [a person's rules](#a-persons-rules).
 
 A hook that crashes, times out or cannot start decides nothing.
 [Claude Code](../INTEGRATIONS/claude-code.md#when-the-hook-itself-fails) and

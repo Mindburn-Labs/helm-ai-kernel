@@ -226,6 +226,10 @@ func (c *collector) alternatives(name string) []shellValue {
 	case "IFS":
 		return []shellValue{{absent: true}}
 	}
+	if value, set := c.work.environ[name]; set {
+		// The shell of the agent can have another value than the hook.
+		return []shellValue{{absent: true}, {words: []string{readable.Replace(value)}}}
+	}
 	return []shellValue{{absent: true}}
 }
 
@@ -329,6 +333,7 @@ func (c *collector) eachWorld(node syntax.Node, read func()) {
 		return
 	}
 	every := worlds <= maxAlternatives
+	c.work.loose = c.work.loose || !every
 	if !every {
 		worlds = widest
 	}
@@ -374,8 +379,14 @@ func (c *collector) shellConfig() (config *expand.Config, globbed *bool) {
 			}
 			return markUnknown, nil
 		},
-		ReadDir2: func(string) ([]fs.DirEntry, error) { *globbed = true; return nil, nil },
-		ExtGlob:  true,
+		ReadDir2: func(dir string) ([]fs.DirEntry, error) {
+			if c.work.naming && c.work.spend(statementWork) {
+				return os.ReadDir(dir)
+			}
+			*globbed = true
+			return nil, nil
+		},
+		ExtGlob: true,
 	}, globbed
 }
 
@@ -396,6 +407,7 @@ func (c *collector) expandWord(word *syntax.Word) (args []wordTok) {
 			return []wordTok{unknown}
 		}
 	}
+	c.work.loose = c.work.loose || c.work.naming && written.glob && strings.Contains(written.text, "**")
 	config, globbed := c.shellConfig()
 	for field, err := range expand.FieldsSeq(config, &syntax.Word{Parts: c.expandable(word.Parts)}) {
 		if err != nil || len(field) > maxValueBytes || !c.work.spend(len(field)+64) {

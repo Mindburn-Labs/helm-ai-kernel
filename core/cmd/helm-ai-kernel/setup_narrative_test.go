@@ -35,11 +35,15 @@ func TestSetupNarrativeShowsResolvedStepsAndCompletion(t *testing.T) {
 	if strings.Contains(chrome, "mcp=true hook=true") {
 		t.Fatalf("still emits the raw boolean status line:\n%s", chrome)
 	}
-	if !strings.Contains(chrome, "Setup complete") || !strings.Contains(chrome, "open /hooks and approve the HELM hook") {
+	if !strings.Contains(chrome, "Setup complete") || !strings.Contains(chrome, "open /hooks and approve the Kernel hook") {
 		t.Fatalf("no completion card with an activation next-step:\n%s", chrome)
 	}
 	if strings.Contains(chrome, "setup repair codex") {
 		t.Fatalf("healthy install must not prescribe repair:\n%s", chrome)
+	}
+	// It is said once, with short paths, and ends where the person goes next.
+	if stdout.Len() > 0 || strings.Count(chrome, "\n") > 22 || strings.Contains(chrome, workspace+"/") || !strings.Contains(chrome, "helm-ai-kernel console") {
+		t.Fatalf("a long story, %d lines, and on stdout %q:\n%s", strings.Count(chrome, "\n"), stdout.String(), chrome)
 	}
 }
 

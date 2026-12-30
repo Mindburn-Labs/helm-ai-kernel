@@ -134,27 +134,9 @@ func (c *collector) judgeQueryInput(client string) {
 }
 
 // judgeGitCommand judges the command that git runs itself in the subcommand
-// sub: for each submodule, for each commit or for each step of a search.
+// sub: for each submodule or for each step of a search.
 func (c *collector) judgeGitCommand(sub string, args []wordTok, depth int) {
-	run := func(words []wordTok) {
-		if len(words) == 0 {
-			return
-		}
-		via := "git " + sub
-		if len(words) > 1 {
-			c.scoped(func() { c.classifyTokens(words, via, depth+1) })
-			return
-		}
-		if c.script != nil {
-			c.scoped(func() { c.classifyRunText(via, words[0].markedText(), via, depth) })
-			return
-		}
-		if words[0].dynamic {
-			c.decide(via + " with a command that cannot be resolved statically (fail-closed)")
-			return
-		}
-		c.scoped(func() { c.classifyString(words[0].text, via, depth+1) })
-	}
+	run := func(words []wordTok) { c.judgeStarted(words, "git "+sub, depth) }
 	switch sub {
 	case "submodule":
 		at := slices.IndexFunc(args, func(tok wordTok) bool { return tok.text == "foreach" })
@@ -169,19 +151,6 @@ func (c *collector) judgeGitCommand(sub string, args []wordTok, depth int) {
 	case "bisect":
 		if len(args) > 1 && args[0].text == "run" {
 			run(args[1:])
-		}
-	case "rebase":
-		for i, tok := range args {
-			value, joined := strings.CutPrefix(tok.markedText(), "--exec=")
-			if !joined {
-				value, joined = strings.CutPrefix(tok.markedText(), "-x")
-			}
-			switch {
-			case (tok.text == "--exec" || tok.text == "-x") && i+1 < len(args):
-				run(args[i+1 : i+2])
-			case joined && value != "":
-				run([]wordTok{tokenOf(value)})
-			}
 		}
 	}
 }

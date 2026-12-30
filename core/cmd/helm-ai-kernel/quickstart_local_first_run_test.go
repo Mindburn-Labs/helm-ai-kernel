@@ -519,7 +519,7 @@ func TestPrepareQuickstartRefusesToClaimExistingDataDirectory(t *testing.T) {
 		DataDir: dataDir,
 		Profile: "mcp",
 	})
-	if err == nil || !strings.Contains(err.Error(), "without a valid HELM quickstart ownership marker") {
+	if err == nil || !strings.Contains(err.Error(), "without a valid Kernel quickstart ownership marker") {
 		t.Fatalf("prepare existing directory error = %v", err)
 	}
 	if _, err := os.Stat(sentinel); err != nil {

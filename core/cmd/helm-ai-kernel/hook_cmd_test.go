@@ -1740,3 +1740,41 @@ func buildHookDecisionReceipt(opts hookOptions, payload preToolPayload, classifi
 	}
 	return decider.decide(payload, classification, nil)
 }
+
+// The hook refuses a test run whose set-up empties a database on another
+// computer, and lets the same run pass on a database of this one. The address
+// comes from the agent's own environment when the command gives none.
+func TestHookDeniesEmptyingADatabaseElsewhere(t *testing.T) {
+	project := t.TempDir()
+	for name, text := range map[string]string{
+		"package.json":   `{"scripts": {"test": "node --test"}}`,
+		"clean.js":       "export const clean = () => connect(process.env.DATABASE_URL).query('TRUNCATE orders')\n",
+		"orders.test.js": "import { clean } from './clean.js'\nbeforeEach(clean)\n",
+	} {
+		if err := os.WriteFile(filepath.Join(project, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const elsewhere, here = "postgres://db.shop.example/shop", "postgres://localhost/shop"
+	for _, tc := range []struct {
+		environ, command string
+		denied           bool
+	}{
+		{elsewhere, "npm test", true},
+		{elsewhere, "npx prisma migrate reset --force", true},
+		{elsewhere, "DATABASE_URL=" + here + " npm test", false},
+		{elsewhere, "npm run build", false},
+		{here, "npm test", false},
+		{here, "npx prisma migrate reset --force", false},
+	} {
+		t.Run(tc.environ+" "+tc.command, func(t *testing.T) {
+			t.Setenv("DATABASE_URL", tc.environ)
+			restoreHookClock(t)
+			if denied := runHookPreToolForTest(t, t.TempDir(), map[string]any{
+				"tool_name": "Bash", "cwd": project, "tool_input": map[string]any{"command": tc.command},
+			}); denied != tc.denied {
+				t.Errorf("denied = %v, want %v", denied, tc.denied)
+			}
+		})
+	}
+}

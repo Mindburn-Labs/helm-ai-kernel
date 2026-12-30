@@ -1,0 +1,134 @@
+# The settings of git that start no program and name no file with one, as
+# "git help --config" of 2.56.1 lists them, by section. "*" is any name.
+# What a section holds, a part of it holds too, as http.<url>.
+add: ignoreerrors
+advice: addembeddedrepo addemptypathspec addignoredfile ambiguousfetchrefspec amworkdir checkoutambiguousremotebranchname commitbeforemerge defaultbranchname detachedhead diverging fetchremoteheadwarn fetchshowforcedupdates forcedeletebranch graftfiledeprecated ignoredhook implicitidentity mergeconflict nestedtag objectnamewarning pushalreadyexists pushfetchfirst pushneedsforce pushnonfastforward pushnonffcurrent pushnonffmatching pushrefneedsupdate pushrepolookslikeref pushunqualifiedrefname pushupdaterejected rebasetodoerror refsyntax resetnorefresh resolveconflict rmhints sequencerinuse setupstreamfailure skippedcherrypicks sparseindexexpanded statusaheadbehindwarning statushints statusuoption submodulealternateerrorstrategydie submodulemergeconflict submodulesnotupdated suggestdetachinghead updatesparsepath waitingforeditor worktreeaddorphan
+am: keepcr messageid threeway
+apply: ignorewhitespace whitespace
+attr: tree
+author: email name
+bitmappseudomerge.*: decay maxmerges pattern samplerate stablesize stablethreshold threshold
+blame: blankboundary coloring date ignorerevsfile markignoredlines markunblamablelines showemail showroot
+branch: autosetupmerge autosetuprebase sort
+branch.*: deletemerged description merge mergeoptions pushremote rebase remote
+bundle: *
+checkout: defaultremote guess thresholdforparallelism workers
+clean: requireforce
+clone: defaultremotename filtersubmodules rejectshallow
+color: advice branch diff grep interactive pager push remote showbranch status transport ui
+color.advice: hint
+color.blame: highlightrecent repeatedlines
+color.branch: current local plain remote reset upstream worktree
+color.decorate: branch grafted head remotebranch stash tag
+color.diff: commit context contextbold contextdimmed frag func meta new newbold newdimmed newmoved newmovedalternative newmovedalternativedimmed newmoveddimmed old oldbold olddimmed oldmoved oldmovedalternative oldmovedalternativedimmed oldmoveddimmed plain whitespace
+color.grep: column context filename function linenumber match matchcontext matchselected selected separator
+color.interactive: error header help plain prompt reset
+color.push: error
+color.remote: error hint success warning
+color.status: added branch changed header localbranch nobranch remotebranch unmerged untracked updated
+color.transport: rejected
+column: branch clean status tag ui
+commit: cleanup gpgsign status template verbose
+commitgraph: changedpaths changedpathsversion generationversion maxnewfilters readchangedpaths
+committer: email name
+completion: commands
+core: abbrev alternaterefsprefixes attributesfile autocrlf bare bigfilethreshold checkroundtripencoding checkstat commentchar commentstring commitgraph compression configlocktimeout createobject deltabasecachelimit eol excludesfile filemode filesreflocktimeout fsmonitorhookversion fsync fsyncmethod fsyncobjectfiles hidedotfiles ignorecase ignorestat lockfilepid logallrefupdates loosecompression maxtreedepth multipackindex notesref packedgitlimit packedgitwindowsize packedrefstimeout precomposeunicode prefersymlinkrefs preloadindex protecthfs protectntfs quotepath repositoryformatversion safecrlf sharedrepository sparsecheckout sparsecheckoutcone splitindex symlinks trustctime unsetenvvars untrackedcache usereplacerefs warnambiguousrefs whitespace worktree
+credential: interactive protectprotocol sanitizeprompt usehttppath username
+credentialcache: ignoresighup
+credentialstore: locktimeoutms
+diff: algorithm autorefreshindex colormoved colormovedws context dirstat dstprefix ignoresubmodules indentheuristic interhunkcontext mnemonicprefix noprefix orderfile relative renamelimit renames srcprefix statgraphwidth statnamewidth submodule suppressblankempty trustexitcode wordregex wserrorhighlight
+diff.*: binary cachetextconv trustexitcode wordregex xfuncname
+difftool: guidefault prompt trustexitcode
+extensions: *
+fastimport: unpacklimit
+feature: *
+fetch: all bundlecreationtoken bundleuri followremotehead fsckobjects negotiationalgorithm output parallel prune prunetags recursesubmodules showforcedupdates unpacklimit writecommitgraph
+fetch.fsck: *
+format: attach cc commitlistformat coverfromdescription coverletter encodeemailheaders filenamemaxlength forceinbodyfrom from headers mboxrd noprefix notes numbered outputdirectory pretty signature signaturefile signoff subjectprefix suffix thread to useautobase
+fsck: baddate baddateoverflow bademail badfilemode badgpgsig badheadercontinuation badheadtarget badname badobjectsha1 badpackedrefentry badpackedrefheader badparentsha1 badrefcontent badreferentname badreffiletype badrefname badrefoid badreftabletablename badtagname badtimezone badtree badtreesha1 badtype duplicateentries emptyname emptypackedrefsfile extraheaderentry fullpathname gitattributesblob gitattributeslarge gitattributeslinelength gitattributesmissing gitattributessymlink gitignoresymlink gitmodulesblob gitmoduleslarge gitmodulesmissing gitmodulesname gitmodulesparse gitmodulespath gitmodulessymlink gitmodulesupdate gitmodulesurl hasdot hasdotdot hasdotgit largepathname mailmapsymlink missingauthor missingcommitter missingemail missingnamebeforeemail missingobject missingspacebeforedate missingspacebeforeemail missingtag missingtagentry missingtaggerentry missingtree missingtype missingtypeentry multipleauthors nulincommit nulinheader nullsha1 packedrefentrynotterminated packedrefunsorted refmissingnewline skiplist symlinkref symreftargetisnotaref trailingrefcontent treenotsorted unknowntype unterminatedheader zeropaddeddate zeropaddedfilemode
+fsmonitor: allowremote socketdir
+gc: aggressivedepth aggressivewindow auto autodetach autopacklimit bigpackthreshold cruftpacks logexpiry maxcruftsize packrefs pruneexpire reflogexpire reflogexpireunreachable repackfilter repackfilterto rerereresolved rerereunresolved worktreepruneexpire writecommitgraph
+gc.*: reflogexpire reflogexpireunreachable
+gitcvs: allbinary commitmsgannotation dbname dbpass dbtablenameprefix dbuser enabled logfile usecrlfattr
+gitweb: avatar blame category description grep highlight owner patches pickaxe remote_heads showsizes snapshot url
+gpg: format mintrustlevel
+gpg.ssh: allowedsignersfile revocationfile
+grep: column extendedregexp fallbacktonoindex fullname linenumber patterntype threads
+gui: blamehistoryctx commitmsgwidth copyblamethreshold diffcontext displayuntracked encoding fastcopyblame gcwarning matchtrackingbranch newbranchtemplate pruneduringfetch spellingdictionary trustmtime
+guitool.*: argprompt confirm needsfile noconsole norescan prompt revprompt revunmerged title
+help: autocorrect format htmlpath
+hook: jobs
+hook.*: enabled event jobs parallel
+http: cookiefile curloptresolve delegation emptyauth extraheader followredirects keepalivecount keepaliveidle keepaliveinterval lowspeedlimit lowspeedtime maxrequests maxretries maxretrytime minsessions noepsv pinnedpubkey postbuffer proactiveauth proxy proxyauthmethod proxysslcainfo proxysslcert proxysslcertpasswordprotected proxysslkey retryafter savecookies schannelcheckrevoke schannelusesslcainfo sslbackend sslcainfo sslcapath sslcert sslcertpasswordprotected sslcerttype sslcipherlist sslkey sslkeytype ssltry sslverify sslversion useragent version
+i18n: commitencoding logoutputencoding
+imap: authmethod folder host pass port preformattedhtml sslverify user
+index: maxpathlen recordendofindexentries recordoffsettable skiphash sparse threads version
+init: defaultbranch defaultobjectformat defaultrefformat defaultsubmodulepathconfig
+instaweb: local port
+interactive: singlekey
+log: abbrevcommit date decorate diffmerges excludedecoration follow graphcolors graphindent initialdecorationset mailmap showroot showsignature
+lsrefs: unborn
+mailinfo: scissors
+mailmap: blob file
+maintenance: auto autodetach strategy
+maintenance.*: enabled schedule
+maintenance.commit-graph: auto
+maintenance.geometric-repack: auto splitfactor
+maintenance.incremental-repack: auto
+maintenance.loose-objects: auto batchsize
+maintenance.reflog-expire: auto
+maintenance.rerere-gc: auto
+maintenance.worktree-prune: auto
+merge: autostash branchdesc conflictstyle defaulttoupstream directoryrenames ff log renamelimit renames renormalize stat suppressdest verbosity verifysignatures
+merge.*: name recursive
+mergetool: guidefault hideresolved keepbackup keeptemporaries prompt writetotemp
+mergetool.*: hideresolved layout trustexitcode
+mergetool.meld: hasoutput useautomerge
+notes: displayref mergestrategy rewritemode rewriteref
+notes.*: mergestrategy
+notes.rewrite: *
+pack: allowpackreuse compression deltacachelimit deltacachesize depth indexversion island islandcore packsizelimit preferbitmaptips readreverseindex threads usebitmapboundarytraversal usebitmaps usepathwalk usesparse window windowmemory writebitmaphashcache writebitmaplookuptable writereverseindex
+pretty: *
+promisor: acceptfromserver acceptfromserverurl advertise checkfields quiet sendfields storefields
+protocol: allow version
+protocol.*: allow
+pull: autostash ff octopus rebase twohead
+push: autosetupremote default followtags gpgsign negotiate pushoption recursesubmodules usebitmaps useforceifincludes
+rebase: abbreviatecommands autosquash autostash backend forkpoint instructionformat maxlabellength missingcommitscheck rebasemerges reschedulefailedexec stat updaterefs
+receive: advertiseatomic advertisepushoptions autogc certnonceseed certnonceslop denycurrentbranch denydeletecurrent denydeletes denynonfastforwards fsckobjects hiderefs keepalive maxinputsize procreceiverefs shallowupdate unpacklimit updateserverinfo
+receive.fsck: baddate baddateoverflow bademail badfilemode badgpgsig badheadercontinuation badheadtarget badname badobjectsha1 badpackedrefentry badpackedrefheader badparentsha1 badrefcontent badreferentname badreffiletype badrefname badrefoid badreftabletablename badtagname badtimezone badtree badtreesha1 badtype duplicateentries emptyname emptypackedrefsfile extraheaderentry fullpathname gitattributesblob gitattributeslarge gitattributeslinelength gitattributesmissing gitattributessymlink gitignoresymlink gitmodulesblob gitmoduleslarge gitmodulesmissing gitmodulesname gitmodulesparse gitmodulespath gitmodulessymlink gitmodulesupdate gitmodulesurl hasdot hasdotdot hasdotgit largepathname mailmapsymlink missingauthor missingcommitter missingemail missingnamebeforeemail missingobject missingspacebeforedate missingspacebeforeemail missingtag missingtagentry missingtaggerentry missingtree missingtype missingtypeentry multipleauthors nulincommit nulinheader nullsha1 packedrefentrynotterminated packedrefunsorted refmissingnewline skiplist symlinkref symreftargetisnotaref trailingrefcontent treenotsorted unknowntype unterminatedheader zeropaddeddate zeropaddedfilemode
+reftable: blocksize geometricfactor indexobjects locktimeout restartinterval
+remote: pushdefault
+remote.*: advertisedas fetch followremotehead mirror negotiationinclude negotiationrestrict partialclonefilter promisor proxy proxyauthmethod prune prunetags push pushurl serveroption skipdefaultupdate skipfetchall tagopt url
+remotes: *
+repack: cruftdepth cruftthreads cruftwindow cruftwindowmemory midxmustcontaincruft midxnewlayerthreshold midxsplitfactor packkeptobjects updateserverinfo usedeltabaseoffset usedeltaislands writebitmaps
+replay: refaction
+rerere: autoupdate enabled
+revert: reference
+safe: barerepository directory
+sendemail: aliasesfile aliasfiletype annotate bcc cc chainreplyto confirm envelopesender forbidsendmailvariables from identity imapsentfolder mailmap multiedit outlookidfix signedoffbycc smtpbatchsize smtpdomain smtpencryption smtppass smtprelogindelay smtpserveroption smtpserverport smtpsslcertpath smtpsslclientcert smtpsslclientkey smtpuser suppresscc suppressfrom thread to transferencoding useimaponly validate xmailer
+sendemail.mailmap: blob file
+showbranch: default
+sideband: allowcontrolcharacters
+sparse: expectfilesoutsideofpatterns
+splitindex: maxpercentchange sharedindexexpire
+ssh: variant
+stash: index showincludeuntracked showpatch showstat
+status: aheadbehind branch comparebranches displaycommentprefix relativepaths renamelimit renames short showstash showuntrackedfiles submodulesummary
+submodule: active alternateerrorstrategy alternatelocation fetchjobs propagatebranches recurse
+submodule.*: active branch fetchrecursesubmodules gitdir ignore url
+tag: forcesignannotated gpgsign sort
+tar: umask
+trace2: configparams destinationdebug envvars eventbrief eventnesting eventtarget maxfiles normalbrief normaltarget perfbrief perftarget
+trailer: ifexists ifmissing separators where
+trailer.*: ifexists ifmissing key where
+transfer: advertiseobjectinfo advertisesid bundleuri credentialsinurl fsckobjects hiderefs unpacklimit
+uploadarchive: allowunreachable
+uploadpack: allowanysha1inwant allowfilter allowreachablesha1inwant allowrefinwant allowtipsha1inwant hiderefs keepalive
+uploadpackfilter: allow
+uploadpackfilter.*: allow
+uploadpackfilter.tree: maxdepth
+url.*: insteadof pushinsteadof
+user: email name signingkey useconfigonly
+versionsort: suffix
+worktree: guessremote userelativepaths

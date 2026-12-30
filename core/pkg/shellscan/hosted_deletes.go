@@ -2,6 +2,7 @@ package shellscan
 
 import (
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -196,7 +197,8 @@ func (c *collector) matchGH(args []wordTok) {
 			return
 		}
 		_, deletes := ghDeleteActions[word]
-		if deletes = deletes && depth > 0; deletes || depth == 0 && word == "api" {
+		syncs := path == "repo" && word == "sync"
+		if deletes = deletes && depth > 0; deletes || syncs || depth == 0 && word == "api" {
 			rest := slices.Clone(args)
 			for _, used := range slices.Backward(words[:depth+1]) {
 				rest = slices.Delete(rest, used, used+1)
@@ -206,6 +208,10 @@ func (c *collector) matchGH(args []wordTok) {
 			case line.inert():
 			case deletes:
 				c.destroy("gh " + path + " " + word)
+			case syncs:
+				if line.switchedOn("force") {
+					c.destroy("gh repo sync with --force overwrites a branch")
+				}
 			default:
 				c.matchGHAPI(line, rest)
 			}
@@ -218,12 +224,18 @@ func (c *collector) matchGH(args []wordTok) {
 	}
 }
 
+// forcedRef is the field of an update of a branch that forces it.
+var forcedRef = regexp.MustCompile(`^(?:-[Ff]=?|--(?:raw-)?field=)?force=true$`)
+
 func (c *collector) matchGHAPI(line commandLine, args []wordTok) {
 	// -X=DELETE is DELETE, and gh sends the method in upper case.
 	method := strings.ToUpper(strings.TrimPrefix(line.options["method"], "="))
 	switch {
 	case method == "DELETE":
 		c.destroy("gh api with method DELETE")
+	case method == "PATCH" && slices.ContainsFunc(line.operands, func(word string) bool { return strings.Contains(word, "/git/refs/") }) &&
+		slices.ContainsFunc(commandTokens(args), func(word string) bool { return forcedRef.MatchString(word) }):
+		c.destroy("gh api moves a branch with force=true, which is a forced push")
 	case isComputed(method):
 		c.decide("gh api with a method that cannot be resolved statically (fail-closed)")
 	case line.unresolved && !onlyEndpointComputed(args):

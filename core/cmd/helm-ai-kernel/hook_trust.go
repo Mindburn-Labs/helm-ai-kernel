@@ -57,6 +57,20 @@ func newHookScriptTrust(dataDir string, payload preToolPayload) shellscan.Script
 		return nil
 	}
 	snapshot, known := hookSessionBaseline(dataDir, strings.TrimSpace(payload.SessionID), payload.CWD)
+	return hookScriptTrustSince(dataDir, snapshot, known)
+}
+
+// keptHookScriptTrust is what the hook knows of the scripts of a session that
+// is on record. It keeps nothing itself.
+func keptHookScriptTrust(dataDir, sessionID string) shellscan.ScriptTrust {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	snapshot, _ := readHookSession(dataDir, hookSessionKey(strings.TrimSpace(sessionID)))
+	return hookScriptTrustSince(dataDir, snapshot, snapshot.Commit != "")
+}
+
+func hookScriptTrustSince(dataDir string, snapshot gitsnapshot.Snapshot, known bool) shellscan.ScriptTrust {
 	var files *gitsnapshot.Files
 	opened := false
 	return func(file string, content []byte, cwd string) (string, bool) {
@@ -86,10 +100,9 @@ func hookSessionBaseline(dataDir, sessionID, cwd string) (snapshot gitsnapshot.S
 		return snapshot, false
 	}
 	key := hookSessionKey(sessionID)
-	record := filepath.Join(dataDir, filepath.FromSlash(hookSessionRecords), key+".json")
-	read := func() bool {
-		raw, err := os.ReadFile(record) //nolint:gosec // G304: a file of the hook's own data directory, named by a digest.
-		return err == nil && json.Unmarshal(raw, &snapshot) == nil
+	read := func() (found bool) {
+		snapshot, found = readHookSession(dataDir, key)
+		return found
 	}
 	if read() {
 		return snapshot, snapshot.Commit != ""
@@ -111,10 +124,22 @@ func hookSessionBaseline(dataDir, sessionID, cwd string) (snapshot gitsnapshot.S
 	if snapshot, err = gitsnapshot.Head(cwd); err != nil {
 		snapshot = gitsnapshot.Snapshot{} // kept as such: the session has no baseline
 	}
-	if err := writeHookTrust(record, snapshot); err != nil {
+	if err := writeHookTrust(hookSessionRecord(dataDir, key), snapshot); err != nil {
 		return gitsnapshot.Snapshot{}, false
 	}
 	return snapshot, snapshot.Commit != ""
+}
+
+func hookSessionRecord(dataDir, key string) string {
+	return filepath.Join(dataDir, filepath.FromSlash(hookSessionRecords), key+".json")
+}
+
+func readHookSession(dataDir, key string) (snapshot gitsnapshot.Snapshot, found bool) {
+	raw, err := os.ReadFile(hookSessionRecord(dataDir, key)) //nolint:gosec // G304: a file of the hook's own data directory, named by a digest.
+	if err == nil {
+		err = json.Unmarshal(raw, &snapshot)
+	}
+	return snapshot, err == nil
 }
 
 // writeHookTrust writes a file under its name only once it is complete, and
@@ -215,7 +240,7 @@ func runHookApproveCmd(args []string, stdout, stderr io.Writer) int {
 	dataDir, repository := defaultSetupDataDir(), ""
 	flags := flag.NewFlagSet("hook approve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&dataDir, "data-dir", dataDir, "Directory for HELM local state")
+	flags.StringVar(&dataDir, "data-dir", dataDir, "Directory for Kernel local state")
 	flags.StringVar(&repository, "in", "", "The repository or folder the scripts may run in")
 	if err := flags.Parse(args); err != nil {
 		return 2
@@ -255,7 +280,7 @@ func runHookApproveCmd(args []string, stdout, stderr io.Writer) int {
 		})
 		fmt.Fprintf(stdout, "%s\n  sha256 %s\n", file, digest)
 	}
-	fmt.Fprintf(stdout, "Agents may then run this content in %s without HELM judging what it does.\nType yes to approve: ", repository)
+	fmt.Fprintf(stdout, "Agents may then run this content in %s without the Kernel judging what it does.\nType yes to approve: ", repository)
 	answer, _ := bufio.NewReader(io.LimitReader(input, 64)).ReadString('\n')
 	if strings.TrimSpace(answer) != "yes" {
 		fmt.Fprintln(stderr, "hook approve: nothing was approved")

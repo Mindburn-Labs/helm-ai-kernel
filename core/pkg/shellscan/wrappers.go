@@ -2,6 +2,7 @@ package shellscan
 
 import (
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -178,8 +179,11 @@ func (c *collector) classifyInterpreter(name string, args []wordTok, via string,
 	fromInput := func() {
 		if c.script != nil && !asksVersion(args) {
 			c.readInput(name, func(text string) { c.judgeInline(name, tokenOf(text)) })
-		} else if c.script == nil && c.work.recordNamed != "" {
-			c.guardTyped(name, c.work.typed)
+		} else if c.script == nil {
+			if c.work.recordNamed != "" {
+				c.guardTyped(name, c.work.typed)
+			}
+			c.seeTyped(name, c.work.typed) // the line holds what it feeds in
 		}
 		c.decide(name + " reads interpreter source from standard input (fail-closed)")
 	}
@@ -215,7 +219,9 @@ func (c *collector) classifyInterpreter(name string, args []wordTok, via string,
 			return // the arguments of the program that was read
 		}
 		if tok.dynamic {
-			c.decideOrRefuseScript(name + " interpreter invocation with a dynamic argument (fail-closed)")
+			if c.script == nil || !runsNodeTests(name, args[:i]) { // a script may pass on which tests to run
+				c.decideOrRefuseScript(name + " interpreter invocation with a dynamic argument (fail-closed)")
+			}
 			return
 		}
 		if tok.text == "-" {
@@ -368,6 +374,9 @@ func (c *collector) classifyInterpreter(name string, args []wordTok, via string,
 	}
 	switch {
 	case !passed || likely == 0 && c.script.fed != nil:
+		if runsNodeTests(name, args) {
+			return // it looks for the tests of the project itself
+		}
 		fromInput()
 	case likely > 0:
 		c.classifyInterpreterScript(name, args, likely, via, depth)
@@ -394,6 +403,17 @@ func checksOnly(spec interpreterSpec, args []wordTok) bool {
 
 func (c *collector) classifyInterpreterScript(name string, args []wordTok, scriptIndex int, via string, depth int) {
 	script := args[scriptIndex]
+	testsRun := runsNodeTests(name, args[:scriptIndex])
+	if script.glob && !script.dynamic && testsRun {
+		// The tests a pattern names are files of the project like any other.
+		files, _ := filepath.Glob(c.normalizedPath(script.text))
+		for _, file := range files {
+			c.judgeScript(wordTok{text: file}, "js", nil, scriptNamed, via, depth)
+		}
+		if len(files) > 0 {
+			return
+		}
+	}
 	if script.dynamic {
 		c.decide(name + " interpreter invocation with a dynamic argument (fail-closed)")
 		return
@@ -414,8 +434,13 @@ func (c *collector) classifyInterpreterScript(name string, args []wordTok, scrip
 	c.record(Command{Name: name, Tokens: tokens, Prefix: Prefix(tokens), Via: via})
 }
 
+// runsNodeTests reports "node --test", which finds the tests by itself.
+func runsNodeTests(name string, args []wordTok) bool {
+	return languageOf(name) == "js" && slices.ContainsFunc(args, func(tok wordTok) bool { return tok.text == "--test" })
+}
+
 func isNodePreloadFlag(name, flag string) bool {
-	return (name == "node" || name == "nodejs") && (flag == "--require" || flag == "--loader" || flag == "--experimental-loader")
+	return (name == "node" || name == "nodejs") && (flag == "--require" || flag == "--import" || flag == "--loader" || flag == "--experimental-loader")
 }
 
 func isNodePreloadShortFlag(name string, flag byte) bool {
@@ -434,6 +459,7 @@ func (c *collector) judgePreload(value wordTok, via string, depth int) {
 func (c *collector) judgeInline(name string, source wordTok) {
 	if c.script == nil {
 		c.guardTyped(name, source.text)
+		c.seeTyped(name, source.text)
 		return
 	}
 	program := source.markedText()
@@ -461,6 +487,19 @@ func (c *collector) guardTyped(name, program string) {
 	}
 	if lang != "sh" && c.work.spend(searchWork*len(program)) {
 		c.guardProgram(lang, []byte(program), nil, false)
+	}
+}
+
+// seeTyped keeps what such a program is seen to run and to name, for a reader of
+// Seen. It decides nothing.
+func (c *collector) seeTyped(name, program string) {
+	lang := languageOf(name)
+	if lang == "" {
+		lang = "python"
+	}
+	if lang != "sh" && c.work.spend(searchWork*len(program)) {
+		c.seeStrings(lang, "", []byte(program))
+		_, _ = c.programCommands(lang, "", []byte(program), false)
 	}
 }
 

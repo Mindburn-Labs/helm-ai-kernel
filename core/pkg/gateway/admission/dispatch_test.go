@@ -50,6 +50,11 @@ func TestClaimRefusal(t *testing.T) {
 		"a mandate past its window": {func(in *claimInput) {
 			in.Chain = []mandates.Mandate{{Terms: mandates.Terms{ValidFrom: now.Add(-2 * time.Hour), ValidUntil: now}}}
 		}, contracts.ReasonMandateOutsideValidity},
+		// A permit ends with its mandate, and the mandate is the reason given.
+		"a permit that ended with its mandate": {func(in *claimInput) {
+			in.Expired = true
+			in.Chain = []mandates.Mandate{{Terms: mandates.Terms{ValidFrom: now.Add(-2 * time.Hour), ValidUntil: now}}}
+		}, contracts.ReasonMandateOutsideValidity},
 		"a mandate not yet valid": {func(in *claimInput) {
 			in.Chain = []mandates.Mandate{{Terms: mandates.Terms{ValidFrom: now.Add(time.Second), ValidUntil: now.Add(time.Hour)}}}
 		}, contracts.ReasonMandateOutsideValidity},

@@ -17,7 +17,7 @@ import (
 
 func runWorkstationCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "Usage: helm-ai-kernel workstation <import|view|decide|enforce|verify-decision|operator|list|denied|memory|loops|evidence|capture> [flags]")
+		_, _ = fmt.Fprintln(stderr, "Usage: helm-ai-kernel workstation <import|view|decide|enforce|verify-decision|verify-calls|operator|list|denied|memory|loops|evidence|capture> [flags]")
 		return 2
 	}
 	switch args[0] {
@@ -31,6 +31,8 @@ func runWorkstationCmd(args []string, stdout, stderr io.Writer) int {
 		return runWorkstationEnforceCmd(args[1:], stdout, stderr)
 	case "verify-decision":
 		return runWorkstationVerifyDecisionCmd(args[1:], stdout, stderr)
+	case "verify-calls":
+		return runWorkstationVerifyCallsCmd(args[1:], stdout, stderr)
 	case "operator":
 		return runWorkstationOperatorCmd("all", args[1:], stdout, stderr)
 	case "list":
@@ -47,7 +49,7 @@ func runWorkstationCmd(args []string, stdout, stderr io.Writer) int {
 		return runWorkstationCaptureCmd(args[1:], stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "Unknown workstation command: %s\n", args[0])
-		_, _ = fmt.Fprintln(stderr, "Usage: helm-ai-kernel workstation <import|view|decide|enforce|verify-decision|operator|list|denied|memory|loops|evidence|capture> [flags]")
+		_, _ = fmt.Fprintln(stderr, "Usage: helm-ai-kernel workstation <import|view|decide|enforce|verify-decision|verify-calls|operator|list|denied|memory|loops|evidence|capture> [flags]")
 		return 2
 	}
 }

@@ -33,6 +33,7 @@ type hookOptions struct {
 	SigningSeedFile     string
 	JSON                bool
 	ExplicitAllow       bool
+	Hold                time.Duration
 }
 
 // hookAllowExitCode is the yes of `hook pre-tool --explicit-allow`. A program
@@ -86,25 +87,41 @@ var (
 	hookReceiptGrace = 5 * time.Second
 )
 
+// A call that waits for a person is held while the console is open, so that
+// their yes lets the agent go on at once. setup gives the clients that take a
+// longer timeout --hold; hookHold is for a hook without it, and ends while the
+// call can still be judged again before the hookDeadline.
+var (
+	hookHold     = 12 * time.Second
+	hookHoldPoll = 100 * time.Millisecond
+)
+
 // runHookPreToolCmd answers for the hook, or refuses the call when the hook
 // has not answered in time. The answer is held back until it is complete, so a
 // late one cannot mix with the refusal.
 func runHookPreToolCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var out, errOut bytes.Buffer
-	done, receipts := make(chan int, 1), new(hookReceipts)
+	done, receipts := make(chan int, 1), &hookReceipts{holding: make(chan time.Duration), started: time.Now()}
 	go func() { done <- answerPreToolCall(args, stdin, &out, &errOut, receipts) }()
-	select {
-	case code := <-done:
-		_, _ = errOut.WriteTo(stderr)
-		if _, err := out.WriteTo(stdout); err != nil {
-			fmt.Fprintf(stderr, "hook pre-tool: emit denial: %v\n", err)
+	deadline := time.NewTimer(hookDeadline)
+	defer deadline.Stop()
+	for {
+		select {
+		case code := <-done:
+			_, _ = errOut.WriteTo(stderr)
+			if _, err := out.WriteTo(stdout); err != nil {
+				fmt.Fprintf(stderr, "hook pre-tool: emit denial: %v\n", err)
+				return 2
+			}
+			return code
+		case hold := <-receipts.holding:
+			// The person has the call now. The hook's own time starts anew after it.
+			deadline.Reset(hold + hookDeadline)
+		case <-deadline.C:
+			receipts.refuse(stderr)
+			fmt.Fprintf(stderr, "The Kernel blocked this action: its hook did not answer within %s. The time ran out; nothing was found against the call. Run it again when the machine is less busy.\n", hookDeadline)
 			return 2
 		}
-		return code
-	case <-time.After(hookDeadline):
-		receipts.refuse()
-		fmt.Fprintf(stderr, "HELM blocked this action: its hook did not answer within %s. The time ran out; nothing was found against the call. Run it again when the machine is less busy.\n", hookDeadline)
-		return 2
 	}
 }
 
@@ -113,11 +130,12 @@ func answerPreToolCall(args []string, stdin io.Reader, stdout, stderr io.Writer,
 	fs := flag.NewFlagSet("hook pre-tool", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&opts.Client, "client", "", "Client name: claude-code, codex, hermes, or deepseek")
-	fs.StringVar(&opts.DataDir, "data-dir", opts.DataDir, "Directory for HELM local state")
+	fs.StringVar(&opts.DataDir, "data-dir", opts.DataDir, "Directory for Kernel local state")
 	fs.StringVar(&opts.PolicyProfile, "policy-profile", "", "Policy profile JSON path")
 	fs.StringVar(&opts.PolicyProfileSHA256, "policy-profile-sha256", "", "Approved SHA-256 digest for the policy profile")
 	fs.StringVar(&opts.SigningSeedFile, "signing-seed-file", "", "Path to 0600 file containing a 32-byte Ed25519 seed as hex")
 	fs.BoolVar(&opts.ExplicitAllow, "explicit-allow", false, "Answer with the exit code alone: 90 allows, 2 refuses with the reason on stderr")
+	fs.DurationVar(&opts.Hold, "hold", 0, "How long to hold a call that waits for a person while the console is open; the client's timeout must be 30s longer")
 	fs.BoolVar(&opts.JSON, "json", false, "Reserved for structured diagnostics")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -133,28 +151,40 @@ func answerPreToolCall(args []string, stdin io.Reader, stdout, stderr io.Writer,
 			opts.DataDir = abs
 		}
 	}
+	receipts.begin(opts)
 	payload, err := decodePreToolPayload(stdin)
-	var classifications []hookClassification
+	receipts.name(payload)
 	var oversized *hookOversizedPayload
 	switch {
 	case errors.As(err, &oversized):
 		payload = preToolPayload{ToolName: oversized.tool, ToolInput: map[string]any{}}
-		classifications = []hookClassification{oversizedToolCallClassification(oversized)}
+		receipts.name(payload)
 	case err != nil:
 		fmt.Fprintf(stderr, "hook pre-tool: %v\n", err)
+		receipts.recordRefusal(hookReasonPayloadUnreadable, stderr)
 		return 2
-	default:
+	}
+	return answerCall(opts, payload, oversized, receipts, stdout, stderr)
+}
+
+// answerCall judges one call and answers for it.
+func answerCall(opts hookOptions, payload preToolPayload, oversized *hookOversizedPayload, receipts *hookReceipts, stdout, stderr io.Writer) int {
+	if oversized == nil {
 		payload.scripts = newHookScriptTrust(opts.DataDir, payload)
 		payload.ownServer = func() bool { return ownMCPServer(opts, payload) }
-		classifications = classifyBeforeDeadline(payload, workstationPathGuard(opts.DataDir, opts.SigningSeedFile, opts.PolicyProfile))
 	}
-	if len(classifications) == 0 {
+	judged, err := newHookJudge(opts).call(payload, oversized)
+	receipts.judged(judged)
+	if code, handled := refuseByRules(opts, payload, judged, err, receipts, stdout, stderr); handled {
+		return code
+	}
+	if len(judged.classifications) == 0 {
 		// An unclassified call is successful progress, so it breaks any
 		// consecutive-denial run without changing the fail-closed policy path.
 		recordHookDoomLoopOutcome(opts, payload, hookClassification{}, false, stderr)
-		return opts.allowed()
+		return passCallWithoutRule(opts, payload, receipts, stdout, stderr)
 	}
-	return decideHookCall(opts, payload, classifications, receipts, stdout, stderr)
+	return decideHookCall(opts, payload, judged, receipts, stdout, stderr)
 }
 
 // hookClassificationDeadline bounds how long the hook classifies one call,
@@ -177,7 +207,7 @@ func classifyBeforeDeadline(payload preToolPayload, guard *shellscan.PathGuard) 
 	go func() {
 		defer func() {
 			if failure := recover(); failure != nil {
-				done <- trustMaterialClassification(strings.TrimSpace(payload.ToolName), "classification panic", fmt.Sprintf("a call the hook could not classify (the classifier panicked: %v), taken as reaching HELM signing or trust material", failure), nil)
+				done <- trustMaterialClassification(strings.TrimSpace(payload.ToolName), "classification panic", fmt.Sprintf("a call the hook could not classify (the classifier panicked: %v), taken as reaching Kernel signing or trust material", failure), nil)
 			}
 		}()
 		done <- classify(payload, guard)
@@ -196,6 +226,6 @@ func classifyBeforeDeadline(payload preToolPayload, guard *shellscan.PathGuard) 
 }
 
 func printHookUsage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: helm-ai-kernel hook pre-tool --client <claude-code|codex|hermes|deepseek> [--data-dir DIR] [--policy-profile PATH --policy-profile-sha256 SHA256] [--signing-seed-file PATH] [--explicit-allow]")
+	fmt.Fprintln(w, "Usage: helm-ai-kernel hook pre-tool --client <claude-code|codex|hermes|deepseek> [--data-dir DIR] [--policy-profile PATH --policy-profile-sha256 SHA256] [--signing-seed-file PATH] [--hold DURATION] [--explicit-allow]")
 	fmt.Fprintln(w, "       helm-ai-kernel hook approve --in DIR [--data-dir DIR] SHA256:PATH...   (the owner, in a terminal)")
 }

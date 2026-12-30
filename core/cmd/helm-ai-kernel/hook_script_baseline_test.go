@@ -160,6 +160,19 @@ func TestHookRunsTheScriptsTheSessionBeganWith(t *testing.T) {
 	s.refuses(t, "sh new.sh", "new.sh", "line 2")
 }
 
+// "Never read .env" is about the agent. The project's own program may load it,
+// as it did before the session; one that the agent wrote may not.
+func TestRuleAboutAFileLeavesTheProjectsOwnProgramAlone(t *testing.T) {
+	const loads = "from dotenv import load_dotenv\nload_dotenv('.env')\n"
+	s := newBaselineSession(t, map[string]string{"app.py": loads})
+	env := rulesEnv{s.env, RuleDesk{DataDir: s.env.dataDir, PolicyProfile: s.env.policy}}
+	env.on(t, `{"kind":"never","words":"never read .env","any":[{"paths":["*/.env"]}]}`)
+	s.passes(t, "python3 app.py")
+	s.refuses(t, "cat .env", "RULE_NEVER")
+	s.write(t, "mine.py", loads)
+	s.refuses(t, "python3 mine.py", "RULE_NEVER")
+}
+
 func TestHookReadsAScriptCommittedInTheSession(t *testing.T) {
 	s := newBaselineSession(t, map[string]string{"clean.sh": cleanScript})
 	s.write(t, "evil.sh", "rm -rf data\n")

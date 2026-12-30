@@ -1,8 +1,11 @@
 package shellscan
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 	"strings"
 
 	"mvdan.cc/sh/v3/expand"
@@ -62,6 +65,9 @@ func (c *collector) classifyString(src, via string, depth int) {
 		c.parseOK = false
 		c.decide("unparseable shell command (fail-closed)")
 		return
+	}
+	if c.script == nil && depth == 0 {
+		c.forwards = mayForward(file)
 	}
 	if c.script != nil {
 		c.script.nested++
@@ -145,12 +151,17 @@ func (c *collector) classifyStatements(stmts []*syntax.Stmt, via string, depth i
 			})
 			return false
 		case *syntax.Assign:
+			c.view.Sets = true
 			c.markLiteralWord(n.Value)
 			c.recordAssignment(n)
 			if c.script != nil {
+				c.nameAssigned(n, false)
 				c.assign(n, false)
 			} else {
-				c.giveVariable(n)
+				if !c.ownVariables[n] {
+					c.giveVariable(n)
+				}
+				c.judgeAssigned(n, via, depth)
 			}
 		case *syntax.Stmt:
 			descend := func() {
@@ -206,7 +217,7 @@ func (c *collector) classifyStatements(stmts []*syntax.Stmt, via string, depth i
 				c.decide("brace expansion cannot be evaluated statically (fail-closed)")
 			}
 		case *syntax.FuncDecl:
-			c.hasIndirection = true
+			c.hasIndirection, c.view.Sets = true, true
 			if n.Body == nil {
 				break
 			}
@@ -235,10 +246,19 @@ func (c *collector) classifyStatements(stmts []*syntax.Stmt, via string, depth i
 			c.markLiteralWord(n.Hdoc)
 			c.classifyRedirect(n)
 		case *syntax.CallExpr:
-			if c.script == nil && len(n.Args) > 0 {
-				for _, assign := range n.Assigns { // before the command it is set for
+			if c.script == nil && len(n.Args) > 0 && !setsVariables(n) {
+				// "X=1 command" and "env X=1 command" set X for that command alone.
+				given := maps.Clone(c.given)
+				for _, assign := range n.Assigns {
 					c.giveVariable(assign)
+					if c.ownVariables == nil {
+						c.ownVariables = map[*syntax.Assign]bool{}
+					}
+					c.ownVariables[assign] = true
 				}
+				c.classifyCall(n, via, depth)
+				c.given = given
+				break
 			}
 			c.classifyCall(n, via, depth)
 		}
@@ -254,6 +274,12 @@ func (c *collector) classifyStatements(stmts []*syntax.Stmt, via string, depth i
 			c.conditionalCD, c.cwdUnknown = false, true
 		}
 	}
+}
+
+// setsVariables reports a call that can leave variables behind in this shell.
+func setsVariables(call *syntax.CallExpr) bool {
+	name := resolveWord(call.Args[0])
+	return name.dynamic || slices.Contains([]string{"eval", "source", ".", "command", "builtin", "read", "printf", "mapfile", "readarray", "getopts", "let"}, name.text)
 }
 
 // scoped runs walk and then returns to the directory it started in, as the
@@ -339,6 +365,7 @@ func (c *collector) classifyShellInput(stmt *syntax.Stmt, via string, depth int)
 		}
 		if script := resolveWord(body); !script.dynamic {
 			c.classifyString(script.text, joinVia(via, path.Base(name.text)+" stdin"), depth+1)
+			c.inputRead = true
 		}
 	}
 }
@@ -528,6 +555,7 @@ func isDecoderCall(name string, args []wordTok) bool {
 
 func (c *collector) classifyRedirect(r *syntax.Redirect) {
 	c.signal(SignalRedirect)
+	c.seeRedirect(r)
 	if r.Word == nil {
 		return
 	}
@@ -662,8 +690,13 @@ func (c *collector) changeDirectory(args []wordTok) {
 			return
 		}
 		target := nativePath(tok.text)
-		if c.home != "" && (target == "~" || strings.HasPrefix(target, "~/")) {
+		switch {
+		case tok.folder || !strings.HasPrefix(target, "~"):
+		case c.home != "" && (target == "~" || strings.HasPrefix(target, "~/")):
 			target = c.home + target[1:]
+		default:
+			c.cwdUnknown = true // the home directory of somebody
+			return
 		}
 		if path.IsAbs(target) {
 			c.cwdUnknown = false
@@ -743,7 +776,11 @@ func (c *collector) classifyCall(call *syntax.CallExpr, via string, depth int) {
 		if i == 0 && !tok.dynamic {
 			tok = resolveCommandWord(w)
 		}
-		args = append(args, tok)
+		if tok.dynamic {
+			tok.written = writtenWord(w, c.typedValue(call))
+			tok.list = namesList(w)
+		}
+		args = append(args, shaped(w, tok))
 	}
 	// "cd $(git rev-parse --show-toplevel)" goes to a directory that is known.
 	if len(args) == 2 && args[0].text == "cd" && isRepositoryRootCall(call.Args[1]) {
@@ -768,9 +805,20 @@ type wordTok struct {
 	// known is how much of a dynamic word's text comes before its first
 	// computed part.
 	known int
+	// written is a dynamic word with the variables that are known filled in, and
+	// a part such as \x00NAME\x00 for each other one. \x00NAME\x01word\x00 is
+	// "${NAME:-word}", and \x00\x00 what is no plain variable.
+	written string
 	// single is true when the word is one argument whatever its computed parts
 	// hold: each is quoted, and none is a list such as "$@".
 	single bool
+	// list is true for a typed word that gives the words of a list, "${A[@]}".
+	list bool
+	// folder is true when a ~ at the start is quoted: it is then the name of a
+	// folder and not the home directory.
+	folder bool
+	// shape is what Word says of a word that is not written out in full.
+	shape *Word
 	// pipe is what the commands of a word such as <(date) print, with marks.
 	pipe string
 }
@@ -879,7 +927,16 @@ func resolveCommandWord(w *syntax.Word) wordTok {
 			return wordTok{dynamic: true}
 		}
 	}
-	return wordTok{text: b.String(), glob: glob}
+	return wordTok{text: b.String(), glob: glob, folder: quotedTilde(w)}
+}
+
+// quotedTilde says that the word begins with a ~ that the shell leaves alone.
+func quotedTilde(w *syntax.Word) bool {
+	if len(w.Parts) == 0 {
+		return false
+	}
+	lit, ok := w.Parts[0].(*syntax.Lit)
+	return !ok || !strings.HasPrefix(lit.Value, "~")
 }
 
 func resolveWord(w *syntax.Word) wordTok {
@@ -924,7 +981,106 @@ func resolveWord(w *syntax.Word) wordTok {
 	text := b.String()
 	// zsh reads "$list[@]" as a list; the parser sees a name and literal text.
 	single = single && !glob && !strings.Contains(text, "[")
-	return wordTok{text: text, dynamic: dynamic, glob: glob, known: known, single: single}
+	return wordTok{text: text, dynamic: dynamic, glob: glob, known: known, single: single, folder: quotedTilde(w)}
+}
+
+// namesList reports a word with a list in it: "$@", $* or "${A[@]}".
+func namesList(w *syntax.Word) bool {
+	found := false
+	syntax.Walk(w, func(node syntax.Node) bool {
+		if p, ok := node.(*syntax.ParamExp); ok && (p.Index != nil || p.Param != nil && (p.Param.Value == "@" || p.Param.Value == "*")) {
+			found = true
+		}
+		_, inner := node.(*syntax.CmdSubst)
+		return !found && !inner
+	})
+	return found
+}
+
+// writtenWord is wordTok.written of a word. value looks up a variable.
+func writtenWord(w *syntax.Word, value func(name string) (string, bool)) string {
+	var b strings.Builder
+	variable := func(p *syntax.ParamExp) {
+		plain := p.Param != nil && assignmentWord(p.Param.Value+"=") && !p.Excl && !p.Length && !p.Width && !p.IsSet && p.Flags == nil &&
+			p.NestedParam == nil && p.Index == nil && len(p.Modifiers) == 0 && p.Slice == nil && p.Repl == nil && p.Names == 0
+		instead := ""
+		if plain && p.Exp != nil {
+			switch p.Exp.Op {
+			case syntax.DefaultUnset, syntax.DefaultUnsetOrNull, syntax.AssignUnset, syntax.AssignUnsetOrNull:
+				if p.Exp.Word != nil {
+					instead = writtenWord(p.Exp.Word, value)
+				}
+				plain = !isComputed(instead)
+			case syntax.ErrorUnset, syntax.ErrorUnsetOrNull:
+			default:
+				plain = false
+			}
+		}
+		if !plain {
+			b.WriteString(anyPart)
+			return
+		}
+		if value != nil {
+			if known, ok := value(p.Param.Value); ok {
+				b.WriteString(cmp.Or(known, instead))
+				return
+			}
+		}
+		b.WriteString(computedWord + p.Param.Value)
+		if instead != "" {
+			b.WriteString("\x01" + instead)
+		}
+		b.WriteString(computedWord)
+	}
+	for _, part := range w.Parts {
+		switch p := part.(type) {
+		case *syntax.Lit:
+			b.WriteString(unescapeLit(p.Value))
+		case *syntax.SglQuoted:
+			if p.Dollar {
+				b.WriteString(decodeANSIC(p.Value))
+			} else {
+				b.WriteString(p.Value)
+			}
+		case *syntax.DblQuoted:
+			for _, inner := range p.Parts {
+				switch p := inner.(type) {
+				case *syntax.Lit:
+					b.WriteString(unescapeDoubleQuoted(p.Value))
+				case *syntax.ParamExp:
+					variable(p)
+				default:
+					b.WriteString(anyPart)
+				}
+			}
+		case *syntax.ParamExp:
+			variable(p)
+		default:
+			b.WriteString(anyPart)
+		}
+	}
+	return b.String()
+}
+
+// typedValue looks up what the command line gives a variable before call. What
+// call sets itself comes after its own words are read, so that is not known.
+func (c *collector) typedValue(call *syntax.CallExpr) func(string) (string, bool) {
+	return func(name string) (string, bool) {
+		if slices.ContainsFunc(call.Assigns, func(assign *syntax.Assign) bool { return assign.Name != nil && assign.Name.Value == name }) {
+			return anyPart, true
+		}
+		values := c.given[name]
+		if len(values) != 1 || len(values[0].words) != 1 || strings.ContainsAny(values[0].words[0], markUnknown+markUnread+markSeveral) {
+			return anyPart, len(values) > 0
+		}
+		return values[0].words[0], true
+	}
+}
+
+// scriptValue looks up a variable of a script.
+func (c *collector) scriptValue(name string) (string, bool) {
+	held := scriptEnviron{c}.Get(name)
+	return held.Str, held.Set && held.Kind == expand.String && !strings.ContainsAny(held.Str, markUnknown+markUnread+markSeveral)
 }
 
 // mayBeList reports whether an expansion inside double quotes can still give

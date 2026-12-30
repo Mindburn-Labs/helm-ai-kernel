@@ -69,7 +69,7 @@ tests run and pass, and deleting the control makes its removal tests fail. A
 `build` entry is held by CI gates that block pull requests. Everything else
 is `observed-only` or `unmanaged`, with the reason.
 
-99 controls: 63 enforced (1 of them by CI gates), 20 observed-only, 16 unmanaged (15 of them retired invariants).
+102 controls: 64 enforced (1 of them by CI gates), 22 observed-only, 16 unmanaged (15 of them retired invariants).
 
 | Id | Control | Status | Why it is not enforced |
 | --- | --- | --- | --- |
@@ -172,6 +172,9 @@ is `observed-only` or `unmanaged`, with the reason.
 | CTL-069 | Verify the timestamp and retained S3 version of an archived EvidencePack | enforced | — |
 | CTL-073 | Gateway connected accounts | enforced | — |
 | CTL-074 | Gateway publishes a site's public page | enforced | — |
+| CTL-075 | An agent pays from an owner's on-chain wallet | enforced | — |
+| CTL-076 | A person's rules in the coding-agent hook | observed-only | The client decides which calls reach the hook, and reading command text cannot be sound, as for CTL-035. The hook and the agent run as the same operating-system user, so a program with that user's rights can imitate the person. The removal tests named here fail without the rule evaluation, the spending of a yes, the check of the rule set or the guard of its files, but no removal proof can cover the claim about each client's command line as a whole. |
+| CTL-077 | The Kernel console answers its own page alone | observed-only | The console and the coding agent run as the same operating-system user. A program with that user's rights can read the page's key out of the browser or sign with the workstation key without the console, so the key keeps out other pages and other users, not such a program. |
 
 ---
 

@@ -10,6 +10,7 @@
         "release-workflow-contract",
         "scorecard-workflow-contract",
         "presentation-hygiene",
+        "model-names",
         "tracked-file-hygiene",
         "go-lint",
         "build",
@@ -56,6 +57,7 @@
         "release-workflow-contract",
         "scorecard-workflow-contract",
         "presentation-hygiene",
+        "model-names",
         "tracked-file-hygiene",
         "unfinished-markers",
         "go-lint",
@@ -116,6 +118,7 @@
         "version-drift",
         "release-workflow-contract",
         "presentation-hygiene",
+        "model-names",
         "tracked-file-hygiene",
         "go-lint",
         "build",
@@ -341,6 +344,16 @@
         "BEST_PRACTICES.md",
         "scripts/ci/quality-gates.json",
         "scripts/ci/scorecard_workflow_contract_test.py"
+      ]
+    },
+    {
+      "id": "model-names",
+      "title": "No retired model names",
+      "description": "Refuses a model whose maker has named its last day in examples, docs and code.",
+      "command": "python3 scripts/ci/check_model_names.py",
+      "timeout_seconds": 60,
+      "paths": [
+        "**"
       ]
     },
     {

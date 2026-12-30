@@ -932,8 +932,8 @@ removal_proofs:
       - "core/pkg/gateway/admission.TestClaimRefusal"
   - control: CTL-054
     file: core/pkg/gateway/admission/dispatch.go
-    find: "\tcase in.Expired:\n"
-    replace: "\tcase false && in.Expired:\n"
+    find: "\tcase in.Expired && withinValidity(in.Chain, in.Now):\n"
+    replace: "\tcase false && in.Expired && withinValidity(in.Chain, in.Now):\n"
     tests:
       - "core/pkg/gateway/admission.TestClaimRefusal"
   - control: CTL-054
@@ -2309,8 +2309,8 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
   - control: CTL-064
     file: core/pkg/verifier/receipt_files.go
-    find: "\t\t(isJSONFile(name) || HoldsReceipt(data))\n"
-    replace: "\t\tisJSONFile(name)\n"
+    find: " || HoldsReceipt(data) || holdsEnvelope(data))\n"
+    replace: " || holdsEnvelope(data))\n"
     tests:
       - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
       - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
@@ -2402,8 +2402,8 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
   - control: CTL-064
     file: core/pkg/verifier/receipt_files.go
-    find: "isReceipt(object) && !hasReceiptVersion(attestation) && !declares(attestation, \"receipt_version\") {\n"
-    replace: "true {\n"
+    find: "isReceipt(object) && !hasReceiptVersion(attestation) && !declares(attestation, \"receipt_version\") &&\n"
+    replace: "\n"
     tests:
       - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
@@ -2428,14 +2428,62 @@ removal_proofs:
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
-    find: "\t\tif !isReceipt && !verifier.IsAttestationFile(name) {\n"
-    replace: "\t\tif !isReceipt {\n"
+    find: "\t\tif !isReceipt && !holdsEnvelope && !verifier.IsAttestationFile(name) {\n"
+    replace: "\t\tif !isReceipt && !holdsEnvelope {\n"
+    tests:
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn declares(document, \"payloadType\", \"signatures\")\n"
+    replace: "\treturn false && declares(document, \"payloadType\", \"signatures\")\n"
+    tests:
+      - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+      - "core/pkg/verifier.TestCallRecordIsNeverTakenForVerified"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: " && slices.Contains(provenanceTypes, payloadType)\n"
+    replace: " && payloadType != \"\"\n"
+    tests:
+      - "core/pkg/verifier.TestBuildProvenanceIsNamedAndNotChecked"
+      - "core/pkg/verifier.TestCallRecordIsNeverTakenForVerified"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\tif !slices.Contains(provenanceFiles, path.Clean(name)) {\n"
+    replace: "\tif !IsAttestationFile(name) {\n"
+    tests:
+      - "core/pkg/verifier.TestBuildProvenanceIsNamedAndNotChecked"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "\treturn len(innerReceipts(nil, values)) == len(values)\n"
+    replace: "\treturn true\n"
+    tests:
+      - "core/pkg/verifier.TestBuildProvenanceIsNamedAndNotChecked"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: "{ return s.seen[0] && s.seen[1] }\n"
+    replace: "{ return false }\n"
+    tests:
+      - "core/pkg/verifier.TestCallRecordIsNeverTakenForVerified"
+      - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
+  - control: CTL-064
+    file: core/pkg/verifier/receipt_files.go
+    find: " || holdsEnvelope(data))\n"
+    replace: ")\n"
+    tests:
+      - "core/pkg/verifier.TestCallRecordIsNeverTakenForVerified"
+  - control: CTL-064
+    file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
+    find: "\t\tif object.document == nil || verifier.DeclaresEnvelope(object.document) {\n"
+    replace: "\t\tif object.document == nil {\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
   - control: CTL-064
     file: core/cmd/helm-ai-kernel/contract_evidence_verify.go
-    find: "\t\tif whole != nil && !isReceipt {\n"
-    replace: "\t\tif false && whole != nil && !isReceipt {\n"
+    find: "\t\tif whole != nil && (!isReceipt || verifier.DeclaresEnvelope(whole)) {\n"
+    replace: "\t\tif whole != nil && verifier.DeclaresEnvelope(whole) {\n"
     tests:
       - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
   - control: CTL-064
@@ -2458,7 +2506,7 @@ removal_proofs:
       - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
   - control: CTL-064
     file: core/pkg/verifier/receipt_files.go
-    find: "\tif isJSONLinesFile(name) {\n\t\ts.values"
+    find: "\tif isJSONLinesFile(name) || isIntotoProvenance(name) {\n\t\ts.values"
     replace: "\tif false {\n\t\ts.values"
     tests:
       - "core/pkg/verifier.TestSignedFilesPastTheLimitAreNotChecked"
@@ -2550,10 +2598,16 @@ removal_proofs:
       - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
   - control: CTL-064
     file: core/pkg/verifier/signature_trust.go
-    find: "\t\t\tcount.unread = append(count.unread, err.Error())\n"
-    replace: ""
+    find: "\t\tif err != nil {\n\t\t\tcount.unread = append(count.unread, err.Error())\n"
+    replace: "\t\tif err != nil {\n"
     tests:
       - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+  - control: CTL-064
+    file: core/pkg/verifier/signature_trust.go
+    find: "\t\t\t\tcount.unread = append(count.unread, err.Error())\n"
+    replace: ""
+    tests:
+      - "core/pkg/verifier.TestChecksRefuseFilesThatAreNotRegularFiles"
   - control: CTL-064
     file: core/pkg/verifier/receipt_chains.go
     find: "\t\tif declares(raw, \"receipts\") {\n"
@@ -2843,6 +2897,24 @@ removal_proofs:
     replace: "if len(trusted) == 0 {"
     tests:
       - "core/pkg/gateway/adapters/page.TestTheSigningKeyMustBeOneTheEdgeTrusts"
+  - control: CTL-075
+    file: core/pkg/gateway/adapters/evmwallet/evmwallet.go
+    find: "\tcase !test:\n"
+    replace: "\tcase !test && cfg.ChainID == 0:\n"
+    tests:
+      - "core/pkg/gateway/adapters/evmwallet.TestOnlyATestNetworkIsServed"
+  - control: CTL-075
+    file: core/pkg/gateway/adapters/evmwallet/evmwallet.go
+    find: "Amount: int64(x.micros)}}}"
+    replace: "Amount: 0}}}"
+    tests:
+      - "core/pkg/gateway/adapters/evmwallet.TestAPaymentIsCountedByItsOwnAmount"
+  - control: CTL-075
+    file: core/pkg/gateway/custody/evmaccounts.go
+    find: "!info.Mode().IsRegular() || info.Mode().Perm()&0o077 != 0 {"
+    replace: "!info.Mode().IsRegular() {"
+    tests:
+      - "core/pkg/gateway/custody.TestAnUnsafeAccountSecretIsNotUsed"
 
 controls:
   - id: CTL-070
@@ -4960,8 +5032,9 @@ controls:
     title: "Local coding-agent hook shell guard"
     owner: Mindburn Labs core team (kernel)
     claim: >-
-      The pre-tool hook denies destructive shell commands and fails closed when
-      it cannot write its receipt. For the network clients it parses (curl,
+      The pre-tool hook denies the destructive shell commands that
+      docs/reference/workstation-governance.md lists, and fails closed when it
+      cannot write its receipt. For the network clients it parses (curl,
       wget, the ssh family, rsync, git, netcat, telnet, openssl) and for fetch
       tools, it decides network egress on every destination the call names,
       and under an allowlist profile it denies a call whose destinations it
@@ -4978,7 +5051,9 @@ controls:
       script names. It writes a receipt for each write to an agent's own
       instructions that it reads. It decides the delete
       commands of the cloud, storage and cluster programs that
-      docs/reference/workstation-governance.md lists. A read or fetch tool is decided like the same effect through a
+      docs/reference/workstation-governance.md lists. It refuses a call that is
+      seen to empty a database on another computer, by a listed command, a test
+      run or a program, and lets one on this computer be emptied. A read or fetch tool is decided like the same effect through a
       shell, a tool that runs code or a shell call whose command it cannot
       read is a shell operation, and a tool it has no class for is decided,
       not passed. It decides every effect of a call before it writes a
@@ -5014,7 +5089,10 @@ controls:
       trust material without being expanded, a call not classified within 10
       seconds is refused the same way and its classification is stopped, and
       a call whose classifier panics is refused the same way, with a signed
-      receipt.
+      receipt. Every call the hook is asked about leaves one signed record of
+      its outcome (allowed, denied, no rule applied, or refused undecided), a
+      DSSE envelope over a closed document that also names the record before it; a call that would be let through and
+      cannot be recorded is refused. A person's own rules are CTL-076.
     status: observed-only
     reason: >-
       The client decides which calls reach the hook, and classifying command
@@ -5035,6 +5113,7 @@ controls:
       - "Tool calls that a coding-agent client routes to `helm-ai-kernel hook pre-tool`."
     bypass_assumptions:
       - "A hook that crashes, times out or cannot start decides nothing. The command setup writes on macOS and Linux, and for DeepSeek everywhere, lets the action through only when the program ends with exit code 90 (`--explicit-allow`); any other end, also a quiet exit code 0, an empty file or a missing, crashed or killed program, becomes exit code 2 with a reason. On Windows, Claude Code and Hermes take exit code 0 without a valid answer for a yes. An install made by an earlier release takes exit code 0 for a yes until setup repair is run, which setup status reports. For a timeout, or a shell that cannot start, setup asks Claude Code (2.1.295 and later) and Codex (0.173.0 and later) to block the action then (`onFailure`), and Hermes with `fail_closed`; older versions ignore the field. Codex and Hermes skip a new or changed hook until the user approves it, which setup cannot see. DeepSeek, and older Codex versions, run the action when the hook is frozen until the timeout. On Windows, Codex does not start the hook and runs the action."
+      - "The chain of call records shows a changed, reordered or missing record between two others. It does not show records cut off after the last one, or a journal that was removed whole: the journal and its signing seed belong to the operating-system user the agent runs as. A hook that is started with wrong flags, or that cannot load its signing key, refuses the call and leaves no record; one that is killed leaves none either. A refusal whose record cannot be written stays a refusal and says so on standard error. A record names the call by the SHA-256 of its input, not by its text."
       - "A call the client does not route to the hook is not seen. The installed matcher routes shell tools (for Claude Code also PowerShell and Monitor), file, read and fetch tools, tools that run code or load an image, and MCP calls including Claude Code's MCP resource tools. No other tool is routed, also none that a client adds later: the hook neither decides nor records it. Examples are Claude Code's Artifact, SendUserFile, SendMessage, RemoteTrigger, CronCreate, WebSearch (it names no URL), Agent, earlier Task (a subagent, whose own calls to routed tools reach the hook) and TodoWrite, and Hermes's web_search, skill_manage, memory, cronjob_manage and process_manage. The shell lines of a skill or slash command are no tool call: Claude Code runs them itself. An install made by an earlier release keeps its narrower matcher until setup is run again; setup status reports it as outdated. Claude Code runs no hook where a settings file, also one of the project, holds `disableAllHooks`, except hooks in its managed settings; setup status names the file and exits non-zero."
       - "BASH_ENV or ENV set on a command line makes its network destinations undetermined; a shell started with one runs the file it names, which is not read."
       - "HELM is not on the network path: a redirect, a DNS answer, an alias in `~/.ssh/config` or a default in `~/.curlrc` is not seen. Clients that follow redirects are refused under an allowlist profile unless redirects are turned off on the command line."
@@ -5051,9 +5130,16 @@ controls:
       - "A shell word's brace groups are not expanded. The word is matched on its text before the first group, the rest taken as computed at run time: it is refused as trust material when that text is at the data directory, at or inside the key directory, or has begun to spell the name of one of them (`cat ~/.helm-ai-kernel/{keys,x}/*`, `cat ~/.helm-{ai-kernel,x}/keys/*`), and is not otherwise. So a group that spells the data directory's name from a directory above it (`cat ~/{.helm-ai-kernel,zz}/keys/*`) or holds a `..` that climbs back to it (`cat ~/proj/{..,x}/.helm-ai-kernel/k*/*`) reads the key files without a trust-material denial: brace expansion is an opaque shell operation, refused under a profile that does not grant `shell.operate` and run under one that does. The structural fix is a signing seed out of the agent's reach (helm-tracker#333). A shell glob segment longer than 1024 bytes is not matched name by name and is refused when the directory the word starts in is at, inside or above the data directory."
       - "The work of a classification is bounded by the 4 MiB input limit, the per-call glob budget and the 10 second classification deadline, at which the guard is stopped and the classifier ends its work on the call. On an idle machine the shapes the tests and the reviews measured (20,000 destinations, 150,000 credential paths, close to 4 MiB of distinct brace globs, 4 MiB paths and a 4 MiB shell word of unclosed brackets) finish in under a second; under heavy load the reviews measured up to 3.6 s. Reading script files is bounded by a count of its work, past which the call is refused: the largest programs that were measured took up to 3.6 s of processor time on an Apple silicon Mac, so a machine under heavy load can reach the deadline first, which also refuses the call."
       - "A search glob for every public key (`*.pub`) names the trusted public key and is refused wherever it runs. A shell word whose wildcard or bracket would expand to a credential file (`cat .en?`, `cat .en[v]`) is decided on its text, not on what it expands to. A search glob is a secret read when it can name a credential file; one inside a directory (`.docker/config.json`, `.ssh/config`, `.kube/config`, `.aws/credentials`, `.config/gcloud/`) only through a glob that names the directory or whose `**` can stand for it, so `*.json`, `*.db`, `*config` and `credentials`, which ripgrep matches at any depth, read such a file without a secret-read decision. A glob whose last segment matches an ordinary file name (`main.go`, `README.md`, `a`; so `*`, `*.*` and `**`) selects files in general and is a secret read only when its text names a credential path (`.ssh/*`), so `.docker/*`, `.kube/*` and `.aws/*` read the credential file in that directory without a secret-read decision."
+      - "Whose database a call empties is read from the command, the environment of the hook, the env files and the settings of the project. A forwarded port or an SSH tunnel is this computer to the hook. A test run without a known address passes, and so does code that puts the statement together, sits in a package outside the project, is in a language that is not read, or comes after 400 files or 8 MiB. Of a command that runs on another computer only the words typed are read, not the package script it starts there. Test starters other than the package managers, make and the listed test programs are not followed."
       - "setup status reads a Claude Code matcher as Claude Code's documentation describes (plain names exact, anything else a regular expression matched anywhere in the name) and the other clients' matchers as regular expressions matched anywhere in the name. A client that reads its matcher another way may route fewer tools than setup status reports."
     tests:
       allowed:
+        - "core/pkg/workstation.TestCallRecordsFormOneSignedChain"
+        - "core/pkg/workstation.TestFrozenCallRecordsStayReadable"
+        - "core/cmd/helm-ai-kernel.TestHookRecordsEveryCall"
+        - "core/cmd/helm-ai-kernel.TestHooksThatRunAtOnceWriteOneChain"
+        - "core/cmd/helm-ai-kernel.TestHookGoesOnAfterATornLine"
+        - "core/cmd/helm-ai-kernel.TestHookCallRecordHoldsNoInput"
         - "core/cmd/helm-ai-kernel.TestHookExplicitAllowAnswersWithTheExitCode"
         - "core/cmd/helm-ai-kernel.TestHookPreToolAllowsSafeBashWithoutApprovalOutput"
         - "core/cmd/helm-ai-kernel.TestHookGrantedProfileAllowsClassifiedTools"
@@ -5108,6 +5194,11 @@ controls:
         - "core/pkg/shellscan.TestClassifyStricterTablesLeaveEverydayCommandsAlone"
         - "core/pkg/shellscan.TestPathGuardResolvesMixedCaseSymlinksBeforeMatchingGlobs"
         - "core/pkg/shellscan.TestClassifyPassesHostedDataNearMisses"
+        - "core/pkg/shellscan.TestScanLetsADatabaseOnThisComputerBeEmptied"
+        - "core/pkg/shellscan.TestScanReadsWhereSQLServerAndGoLead"
+        - "core/cmd/helm-ai-kernel.TestAJournalCutAtEveryByteWithoutRules"
+        - "core/pkg/shellscan.TestScanTakesOnlyAProvenHostForThisComputer"
+        - "core/pkg/shellscan.TestScanLetsTheOtherProgramsDoTheirOrdinaryWork"
         - "core/pkg/shellscan.TestClassifyPassesHelpAndVersion"
         - "core/cmd/helm-ai-kernel.TestHookKeepsOrdinaryDeveloperCommands"
         - "core/cmd/helm-ai-kernel.TestHookPassesPackageManagementOfRimraf"
@@ -5121,6 +5212,31 @@ controls:
         - "core/pkg/shellscan.TestScanReadsAScriptOnceForAllItsRuns"
         - "core/pkg/shellscan.TestClassifyReadsALongPlainScript"
       forbidden:
+        - "core/cmd/helm-ai-kernel.TestHookRefusesACallItCannotRecord"
+        - "core/cmd/helm-ai-kernel.TestHookDoesNotStartOverAnUnreadableJournal"
+        - "core/cmd/helm-ai-kernel.TestTheHookSignsNothingItCannotTrust"
+        - "core/cmd/helm-ai-kernel.TestAnAnswerKnowsTheScript"
+        - "core/cmd/helm-ai-kernel.TestAYesKnowsLargeNumbersApart"
+        - "core/cmd/helm-ai-kernel.TestAYesKnowsEveryFileOfTheCall"
+        - "core/cmd/helm-ai-kernel.TestANoStaysWhateverChanges"
+        - "core/cmd/helm-ai-kernel.TestAPersonIsToldWhatTheirYesDoesNotCover"
+        - "core/pkg/shellscan.TestSeenSaysWhetherItKnowsEveryFile"
+        - "core/pkg/callrules.TestANoHoldsBeforeItsMoment"
+        - "core/cmd/helm-ai-kernel.TestAnAnswerIsForTheQuestionShown"
+        - "core/cmd/helm-ai-kernel.TestOneYesServesEveryHookOfOneCall"
+        - "core/cmd/helm-ai-kernel.TestASecondHookFindsTheYesOfItsCall"
+        - "core/cmd/helm-ai-kernel.TestTheYesOfACallIsFoundInALongJournal"
+        - "core/cmd/helm-ai-kernel.TestAChangedRecordGivesNoUsedYes"
+        - "core/cmd/helm-ai-kernel.TestAJournalCutAtEveryByte"
+        - "core/cmd/helm-ai-kernel.TestAHookThatIsKilled"
+        - "core/cmd/helm-ai-kernel.TestAPayloadThatReadsTwoWaysIsRefused"
+        - "core/cmd/helm-ai-kernel.TestASecretInAFileIsNeverRepeated"
+        - "core/pkg/shellscan.TestNoReasonShowsAPassword"
+        - "core/pkg/shellscan.TestClassifyJudgesEveryWayToNameAProgram"
+        - "core/pkg/shellscan.TestClassifyJudgesLinesFromTheManuals"
+        - "core/cmd/helm-ai-kernel.TestSetupRepairFindsTheHookOfAnEarlierRelease"
+        - "core/cmd/helm-ai-kernel.TestHookRecordsTheRefusalAtItsDeadline"
+        - "core/cmd/helm-ai-kernel.TestHookRefusalIsTheLastRecordOfTheCall"
         - "core/cmd/helm-ai-kernel.TestHookPreToolDeniesDestructiveBashAndWritesReceipt"
         - "core/cmd/helm-ai-kernel.TestHookPreToolFailsClosedWhenReceiptCannotPersist"
         - "core/cmd/helm-ai-kernel.TestHookPreToolReturnsBlockingExitWhenDenyCannotBeWritten"
@@ -5161,6 +5277,19 @@ controls:
         - "core/pkg/shellscan.TestClassifyDecidesALongShellWordInBoundedTime"
         - "core/pkg/shellscan.TestPathGuardStopEndsEveryDecisionAsARefusal"
         - "core/pkg/shellscan.TestSearchCallReadsAPatternOutsideTheGrammarAsARegex"
+        - "core/cmd/helm-ai-kernel.TestHookDeniesEmptyingADatabaseElsewhere"
+        - "core/pkg/shellscan.TestScanRefusesToEmptyADatabaseElsewhere"
+        - "core/pkg/shellscan.TestScanRefusesTheOtherWaysToEmptyADatabase"
+        - "core/pkg/shellscan.TestClassifyDecidesAForcedPushWhicheverWay"
+        - "core/pkg/shellscan.TestClassifyJudgesTheProgramsGitAndTarStart"
+        - "core/pkg/shellscan.TestScanLetsAStatementBeSearchedFor"
+        - "core/pkg/shellscan.TestScanLetsADatabaseThatIsNamedHereBeDropped"
+        - "core/pkg/shellscan.TestScanLetsTestsRunBehindASecretStore"
+        - "core/pkg/shellscan.TestScanEndsAVariableWithItsCommand"
+        - "core/pkg/shellscan.TestClassifyReadsTheEndOfOptionsInAPush"
+        - "core/pkg/shellscan.TestScanLooksForTheAddressWhereTheProgramDoes"
+        - "core/pkg/shellscan.TestScanDecidesWhichDatabaseAKnownScriptIsGiven"
+        - "core/pkg/shellscan.TestAddressHostReadsWhereADatabaseIs"
         - "core/cmd/helm-ai-kernel.TestHookPreToolDecidesHostedDataDeletes"
         - "core/pkg/shellscan.TestClassifyDecidesHostedDataDeletes"
         - "core/cmd/helm-ai-kernel.TestHookDeniesDestructiveScriptFiles"
@@ -5194,6 +5323,9 @@ controls:
         - "core/pkg/shellscan.TestReadingAProgramStopsAtItsBudget"
       removal: []
       bypass:
+        - "core/pkg/workstation.TestCallChainCheckFindsWhatWasChanged"
+        - "core/pkg/workstation.TestParseCallRecordRefusesAnotherDocument"
+        - "core/cmd/helm-ai-kernel.TestWorkstationVerifyCallsReportsAGap"
         - "core/cmd/helm-ai-kernel.TestInstalledHookCommandAllowsOnlyOnAnExplicitYes"
         - "core/pkg/shellscan.TestClassifyReadsPodmanGlobalOptions"
         - "core/cmd/helm-ai-kernel.TestHookBypassCorpus"
@@ -7527,11 +7659,26 @@ controls:
       chain_integrity, lamport_monotonicity, policy_decision_hashes,
       --require-tee, evidence correlate-host and the receipt files of POST
       /api/v1/evidence/verify use that one list. embedded_signature_trust also
-      reads the .json, .jsonl and .ndjson files under 07_ATTESTATIONS/. In
-      each file it checks the signature that an object which is the whole file
+      reads the .json, .jsonl and .ndjson files under 07_ATTESTATIONS/
+      (verifier.IsAttestationFile). In each file it checks the signature that an object which is the whole file
       declares, and the signature of every object at any depth, inside a
       signed receipt too, that declares one and a receipt_id, a
-      receipt_version or the signature_version of a receipt. It fails for a
+      receipt_version or the signature_version of a receipt. An object at any
+      depth with a payloadType or signatures member, in any letter case, is a
+      DSSE envelope, such as the record of a coding agent's calls: neither this
+      check nor that of POST /api/v1/evidence/verify verifies one, both fail for
+      it and name the file and workstation verify-calls. A file under
+      07_ATTESTATIONS/ without a JSON extension is searched and not parsed: it
+      holds an envelope when both member names stand in it, each in quotes before
+      a colon (verifier.AttestationHoldsEnvelope), so a text that quotes both
+      fails too. Without them it does not fail for its size, form or encoding.
+      Only a file for which
+      verifier.IsUncheckedProvenance holds does not fail them, and both name it
+      as present and its signature as not checked: 07_ATTESTATIONS/provenance.json,
+      .jsonl or .intoto, spelled exactly so, in which every JSON text is a DSSE
+      envelope of the type application/vnd.in-toto+json or
+      application/vnd.slsa.provenance+json, or a Sigstore bundle with one as its
+      dsseEnvelope, and nothing else is signed. It fails for a
       file that it
       cannot read, that is not JSON, that is not UTF-8 or that writes a member
       twice, and for a signed document with a top-level receipt member in
@@ -7539,9 +7686,10 @@ controls:
       /api/v1/evidence/verify takes the signed objects of a bundle's receipt
       files and of its 07_ATTESTATIONS/ files from the same function,
       verifier.SignedObjects, and verifies them under the runtime trust anchor.
-      All files under the receipts directories of a pack and the JSON files under
-      07_ATTESTATIONS/ may hold 32 MiB and 1,000,000 JSON values together
-      (verifier.SignedFilesSize). The checks of verify that
+      All files under the receipts directories of a pack, the JSON files under
+      07_ATTESTATIONS/ and a provenance.intoto with an envelope there may hold
+      32 MiB and 1,000,000 JSON values together (verifier.SignedFilesSize). The checks of
+      verify that
       read signed receipts, --require-tee, evidence correlate-host and the route
       refuse a pack with more without parsing those files, and name the limit
       and the measured size. Other checks of verify still read them.
@@ -7616,7 +7764,7 @@ controls:
       - "Under an opt-in the replay of a versioned signature as a legacy receipt is refused by its receipt_id, which begins with \"{\". Everything a legacy signature never covered stays open under the opt-in: verdict, tool_name, timestamp and every member but the eight it signs can be rewritten on a receipt issued before receipt.v5, and the opted-in output says so."
       - "Member names are matched exactly only where a Go struct is decoded from a document receiptverify has checked (ParseBundle, ParseReceipt, ValidateReceiptMemberNames). Keys of maps and free-form values (metadata, public_key_set, subject) are data: two keys there that differ in letter case are two keys. A member no decoded type names is ignored as before, except a receipt member at the top level of a bundle."
       - "A bundle is refused for a receipt member beside receipts, in any letter case. A top-level member that is not a receipt member name (a comment, summary or paging member) is still ignored, so a reader must take a receipt's members from the entries of receipts and from nowhere else in the document."
-      - "The signature check of the EvidencePack verifier (embedded_signature_trust) reads receipt documents as maps, by exact member name, and applies receiptverify.ValidateReceiptDocument to each document that declares a signature: a top-level receipt member in another letter case makes it one that did not verify, and one in another letter case deeper in the document is a separate member it does not read. A file nested deeper than 64 levels is refused unread, fails the check and is counted in its reason as a file refused unread. Its chain checks (chain_integrity, lamport_monotonicity) decode each receipt file into contracts.Receipt after receiptverify.ValidateReceiptMemberNames has refused a member of a receipt, or of a struct a receipt holds, in another letter case, one name written twice at any depth, a trailing value, invalid JSON and nesting deeper than 64 levels; they do not apply the receipt.v5 member contract, because a pack holds receipts of more than one schema. In them a receipt.v5 successor links only to an identity recomputed from its predecessor, so a file put in a deleted receipt's place, signed or not, links it only if its contracts.ReceiptChainHash or the SHA-256 of its bytes is the successor's signed prev_hash. A successor whose signature_version is not receipt.v5 still links through a declared \"hash\", which has no specified preimage (security ledger F-20), so in a chain of such receipts a receipt can be replaced by a file that declares its hash. The chain checks do not see the last receipt of a chain deleted: the receipts left still link genesis-to-head. The signature check does not require every receipt file to be signed: an operator can strip the successor's signature members and hide a deletion with one fewer checked signature. Some content is covered by the index and the seal and is not looked at as a receipt: a file elsewhere in the pack, a file under 07_ATTESTATIONS/ with another extension, a file in a receipts directory with another extension that is not JSON, and text inside a JSON string. The organization_runtime_decision_attestation of a receipt has a signature of its own that this check does not verify and its result does not mention; an object of that name with the receipt_version or signature_version of a receipt is checked as one. An object that is not a receipt, or that wraps an unsigned one under another member than receipts, reads to the chain loader as a receipt with none of its members set. A Go consumer that decodes a pack's receipt file into contracts.Receipt parses it with receiptverify.ParseReceipt, or applies receiptverify.ValidateReceiptMemberNames first, as the chain checks and evidence correlate-host do."
+      - "The signature check of the EvidencePack verifier (embedded_signature_trust) reads receipt documents as maps, by exact member name, and applies receiptverify.ValidateReceiptDocument to each document that declares a signature: a top-level receipt member in another letter case makes it one that did not verify, and one in another letter case deeper in the document is a separate member it does not read. A file nested deeper than 64 levels is refused unread, fails the check and is counted in its reason as a file refused unread. Its chain checks (chain_integrity, lamport_monotonicity) decode each receipt file into contracts.Receipt after receiptverify.ValidateReceiptMemberNames has refused a member of a receipt, or of a struct a receipt holds, in another letter case, one name written twice at any depth, a trailing value, invalid JSON and nesting deeper than 64 levels; they do not apply the receipt.v5 member contract, because a pack holds receipts of more than one schema. In them a receipt.v5 successor links only to an identity recomputed from its predecessor, so a file put in a deleted receipt's place, signed or not, links it only if its contracts.ReceiptChainHash or the SHA-256 of its bytes is the successor's signed prev_hash. A successor whose signature_version is not receipt.v5 still links through a declared \"hash\", which has no specified preimage (security ledger F-20), so in a chain of such receipts a receipt can be replaced by a file that declares its hash. The chain checks do not see the last receipt of a chain deleted: the receipts left still link genesis-to-head. The signature check does not require every receipt file to be signed: an operator can strip the successor's signature members and hide a deletion with one fewer checked signature. Some content is covered by the index and the seal and is not looked at as a receipt: a file elsewhere in the pack, a file under 07_ATTESTATIONS/ with another extension in which the two member names of a DSSE envelope do not both stand, a file in a receipts directory with another extension that is not JSON, and text inside a JSON string. The organization_runtime_decision_attestation of a receipt has a signature of its own that this check does not verify and its result does not mention; an object of that name with the receipt_version or signature_version of a receipt is checked as one. An object that is not a receipt, or that wraps an unsigned one under another member than receipts, reads to the chain loader as a receipt with none of its members set. A Go consumer that decodes a pack's receipt file into contracts.Receipt parses it with receiptverify.ParseReceipt, or applies receiptverify.ValidateReceiptMemberNames first, as the chain checks and evidence correlate-host do."
       - "POST /api/v1/evidence/verify and POST /api/demo/verify leave signature_profile and signature_algorithm to core/pkg/crypto (receiptverify.AnySignatureProfile), which verifies the hybrid and ML-DSA profiles. The signature does not cover those two members or public_key_set, so the evidence route accepts a receipt of its own signer in which one of the first two is missing, blank or, in a receipt file, null, or whose public_key_set names another Ed25519 key, and verify refuses it. A signer of another type that exposes VerifyReceipt answers an unversioned receipt for itself."
       - "A receipt.v5 signature covers 13 members. The other members of a single receipt, or of the last receipt of a chain, are covered by nothing; the integrity check and verify receipt say so and do not fail."
       - "An unversioned DecisionRecord is a separate preimage with the same missing domain separation; it is outside this control."
@@ -7679,8 +7827,11 @@ controls:
         - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
         - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+        - "core/pkg/verifier.TestCallRecordIsNeverTakenForVerified"
+        - "core/pkg/verifier.TestBuildProvenanceIsNamedAndNotChecked"
         - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
         - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+        - "core/pkg/verifier.TestChecksRefuseFilesThatAreNotRegularFiles"
         - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
         - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
         - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
@@ -7742,9 +7893,12 @@ controls:
         - "core/cmd/helm-ai-kernel.TestErrorsAboutAPackCannotWriteTheTerminal"
         - "core/cmd/helm-ai-kernel.TestVerifyJSONOutFileCannotWriteTheTerminal"
         - "core/pkg/verifier.TestForgedReceiptIsFoundWhereverThePackHoldsIt"
+        - "core/pkg/verifier.TestCallRecordIsNeverTakenForVerified"
+        - "core/pkg/verifier.TestBuildProvenanceIsNamedAndNotChecked"
         - "core/pkg/verifier.TestGenuineReceiptsAreCountedWhereverThePackHoldsThem"
         - "core/pkg/verifier.TestReceiptChecksReadEveryReceiptFile"
         - "core/pkg/verifier.TestSignatureCheckSkipsNoFileItCannotRead"
+        - "core/pkg/verifier.TestChecksRefuseFilesThatAreNotRegularFiles"
         - "core/cmd/helm-ai-kernel.TestRequireTEEReadsEveryReceiptOfThePack"
         - "core/cmd/helm-ai-kernel.TestCorrelateHostReadsEveryReceiptOfThePack"
         - "core/cmd/helm-ai-kernel.TestEvidenceRouteAndVerifyAgreeOnTheReceiptsOfAPack"
@@ -8102,3 +8256,231 @@ controls:
         - "core/pkg/gateway/adapters/page.TestPostgresTheStoresAnswerToAWrite"
         - "core/pkg/gateway/adapters/page.TestCheckPageTakesAsLongAsThePage"
         - "core/pkg/gateway/adapters/page.TestPostgresALostAnswerIsReadBack"
+
+  - id: CTL-075
+    title: "An agent pays from an owner's on-chain wallet"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      On a test network an agent can pay only what two parties allow
+      separately: the gateway, which binds a permit to the chain, wallet,
+      recipient, amount, invoice and fee limit and counts the amount in dollars
+      under the mandate's own limits, and the owner's wallet contract, which
+      pays only the recipients, sums and time the owner set and each invoice
+      once. The gateway takes a wallet only when every node shows the known code,
+      over a listed token and with the unit that the token's own decimals give. One attempt signs one transaction, which is written down before it
+      is sent, so a crash, a lost answer or a second dispatch cannot send
+      another. The outcome is what every configured node shows in the
+      finalized chain: the receipt, the token's transfer and the wallet's own
+      record of the payment. Until they agree it is unknown and its amount stays
+      reserved. The owner stops the wallet and takes the money out with their
+      own account, without the gateway. The gateway does not start with some of
+      the settings, or for a network that is not a test network.
+    status: enforced
+    entry_points:
+      - "core/pkg/gateway/adapters/evmwallet.Adapter.Prepare"
+      - "core/pkg/gateway/adapters/evmwallet.Adapter.Assess"
+      - "core/pkg/gateway/adapters/evmwallet.Adapter.Dispatch"
+      - "core/pkg/gateway/adapters/evmwallet.Adapter.Observe"
+      - "core/pkg/gateway/custody.EVMAccounts.Token"
+      - "core/pkg/gateway/runtime.evmWalletFromEnv"
+    config:
+      - "HELM_GATEWAY_EVM_CHAIN_ID, _RPC_URLS, _TOKENS, _MAX_FEE_GWEI and _KEY_FILE, all or none"
+    protected_operations:
+      - "pay and stop on an agent wallet contract (adapters/evmwallet/contract)"
+      - "Every signature of the gateway's account on that chain"
+    bypass_assumptions:
+      - "Whoever takes the gateway's secret can pay without the gateway. The contract alone then holds: the owner's recipients, below the sum that needs the owner, up to the session's total and until its end, each invoice once"
+      - "Payments below the sum that needs the owner can be split; only the session's total and the mandate's limits bound them together"
+      - "A payment that was already sent can land before an owner's stop"
+      - "Whoever deploys a wallet with a constructor of their own can preset its storage, for example an approval; code is compared, storage is not. The owner deploys the wallet, or compares its creation code"
+      - "A stop that the gateway sent names no session: when it lands late, it ends the session that is open then"
+      - "With one node, or nodes of one operator, a complete and consistent lie about the chain is believed"
+      - "The fee is bounded for each transaction and not counted in the mandate, so many small payments spend the gateway's coin"
+      - "The owner's own account is outside HELM: whoever has its key has the money"
+      - "What a page shows an owner before they sign is not covered; the owner's wallet app is the last check"
+      - "Proven against a chain in memory; the contract by its own Foundry suite"
+    tests:
+      allowed:
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresAPaymentMovesItsAmountOnceAndIsReadBack"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresParallelPaymentsOfOneAccountAllLand"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresTheGatewayEndsASession"
+        - "core/pkg/gateway/mcpserver.TestPostgresAgentWalletPaymentsThroughMCPCountTheirRealAmount"
+        - "core/pkg/gateway/runtime.TestTheAgentWalletIsOptionalAndAllOrNothing"
+        - "core/pkg/gateway/server.TestAnOwnerLearnsTheAccountOfTheirOwnTenant"
+      forbidden:
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresTheContractsRefusalComesBackBeforeAnythingIsSigned"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresAPermitCoversItsOwnArgumentsOnly"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresOnlyTheKnownContractOverACountedTokenPays"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresAWalletThatCountsAnotherUnitDoesNotPay"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresNothingIsSignedForANodeOnAnotherChain"
+        - "core/pkg/gateway/admission.TestPostgresAPermitEndsWithItsMandate"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresTheFeeStaysUnderItsLimit"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresTheOwnersStopHoldsWithoutTheGateway"
+        - "core/pkg/gateway/mcpserver.TestPostgresAgentWalletPaymentWithoutADollarLimitIsRefused"
+        - "core/pkg/gateway/mcpserver.TestPostgresAgentWalletLimitHoldsUnderParallelPayments"
+      removal:
+        - "core/pkg/gateway/adapters/evmwallet.TestOnlyATestNetworkIsServed"
+        - "core/pkg/gateway/adapters/evmwallet.TestAPaymentIsCountedByItsOwnAmount"
+        - "core/pkg/gateway/custody.TestAnUnsafeAccountSecretIsNotUsed"
+      bypass:
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresOnePermitSendsOneTransaction"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresACrashBeforeTheSendEndsWithTheDeadline"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresALostAnswerIsSettledByTheChain"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresAForgedAnswerIsNoOutcome"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresOneNodeCannotLieAlone"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresOneNodeCannotSayWhatAWalletCounts"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresAPaymentIsNotGivenUpOnAForgedClockOrNonce"
+        - "core/pkg/gateway/adapters/evmwallet.TestPostgresOneTenantDoesNotSeeAnothersSends"
+        - "core/pkg/gateway/mcpserver.TestPostgresAgentWalletLostPaymentKeepsItsReservation"
+        - "core/pkg/gateway/custody.TestEachTenantAndChainHasItsOwnAccount"
+
+  - id: CTL-076
+    title: "A person's rules in the coding-agent hook"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      For a call that a client sends to the pre-tool hook, a person's never rule
+      refuses it, an ask rule refuses it until the person says yes to that exact
+      call, and an allow rule gives the one right that the policy profile lacks.
+      Never wins over ask, and ask over allow. A rule is compared with every
+      command the scanner reads in a command line, also inside sh -c, env, sudo,
+      a pipeline, a substitution or a git alias given on the line, and with the
+      branches a git push updates. A never or ask rule also reads the script
+      file that a call runs and code for Python or JavaScript, typed or in a
+      file: the commands it starts, the addresses and the files it names. It
+      counts a part that is computed at run time as a possible match. An allow
+      rule counts only what is written out, and covers a shell call only when it
+      covers each of its commands. An allow rule lifts no secret read, no access to the Kernel's own
+      files, no destination the hook cannot name and nothing in a call that was
+      not read in full. A yes is a signed document for one client, session,
+      workspace, tool and input, for the files that the call names as they were
+      and for the rules that ask; it ends after 15 minutes, one call spends it,
+      and only together with the record of that call. After a change of the
+      rules it holds only when the same rules ask about the call again. A no
+      holds for a day whatever changes. The question the person saw is signed
+      too, and says so where the hook sees that a yes does not cover every file
+      the call names.
+      While the console is open the hook holds a call that waits, for at most
+      two minutes, and lets it through on a yes that it reads and checks as any
+      other; without an answer the call stays refused. The rule set is
+      signed with the workstation key and named by every call record. When it is
+      missing, unreadable, signed by another key or older than the one the last
+      record names, the hook refuses every call. An agent's shell call that runs
+      the kernel command to turn a rule on or off, to answer or to start the
+      console is refused, and so is one that names the files behind it.
+    status: observed-only
+    reason: >-
+      The client decides which calls reach the hook, and reading command text
+      cannot be sound, as for CTL-035. The hook and the agent run as the same
+      operating-system user, so a program with that user's rights can imitate
+      the person. The removal tests named here fail without the rule evaluation,
+      the spending of a yes, the check of the rule set or the guard of its files,
+      but no removal proof can cover the claim about each client's command line
+      as a whole.
+    entry_points:
+      - "core/cmd/helm-ai-kernel.runHookPreToolCmd"
+      - "core/cmd/helm-ai-kernel.runRulesCmd"
+    config:
+      - "`<data-dir>/rules/current.json`: the signed rule set in force; earlier ones stay beside it."
+      - "`<data-dir>/approvals/`: calls that wait, the person's signed answers, and the answers that were used."
+    protected_operations:
+      - "Tool calls that a coding-agent client routes to `helm-ai-kernel hook pre-tool`."
+    bypass_assumptions:
+      - "Same user: the confirmation in a terminal can be typed by a program, and the signing seed is readable by a program that does not name it. Whoever has the seed can sign rules and answers. Rules and the record of calls that are removed together look like an installation that never had rules, and so do rules that are removed before the first call was recorded with them. A rule set that is put back to the one before is seen from the later sets kept beside it or from the last record; when the later set is removed too and no call was recorded with it, it is not seen."
+      - "What a call causes is not known: a make target, a package script, a compiled program, a script file that puts the name of a program together at run time, and code (a program file, python3 -c, execute_code) that puts the command, the address or the file together at run time can do what a rule forbids. Of shell scripts the commands are compared, not the files a redirect writes, and at most 2,048 different commands; past them the call counts as a possible match."
+      - "Another way to the same end is another call. A rule about git push covers git send-pack and git http-push. It does not cover gh pr merge and glab mr merge, which do not name the branch and are offered as a second part of the rule, nor gh api, gh repo sync, git svn dcommit, a request to the host's API or an MCP tool. A rule about rm does not cover trash, mv to another place, rsync --delete or a delete inside a program."
+      - "A sentence is read by lists of words and commands (core/pkg/ruledraft). What it names and no list knows is asked about or named as left out; a way to delete it that no list knows is not in the rule. The person sees the calls the rule is about before it is on."
+      - "A program is known by its name. A copy, a link, or an alias or function that a shell start file or an earlier call defines runs under another name. A git subcommand the scanner does not know counts as a possible alias; a renamed git does not."
+      - "A destination counts only when the call names it. The address of a git remote, a package registry, a redirect and the server behind an MCP tool are not compared with hosts. A rule about hosts is not a network control."
+      - "A file counts only as the call names it: a symbolic or hard link to it, a search of a directory above it that hands no file on (`grep -r`), a copy of one folder when the rule names the file without its place, and what a program opens by itself are not compared with paths."
+      - "A tool the client does not send to the hook (CTL-035 lists them) is not stopped. `rules check` names such a tool when no client that setup knows sends it."
+      - "An allow rule for a program that runs other programs or code allows what that program runs. Arguments beyond those the rule names do not keep it from covering a command."
+      - "Between the decision of the hook and the moment the client runs the call, the person can change the rules; the call then runs under the rules it was decided with."
+      - "Each question is signed, the list of them is not: a program of the same user can remove one or put an earlier one back. An answer counts only for the question the person was shown."
+      - "A yes is not bound to a file the call does not name (the modules of python3 -m, the folder terraform apply works in), nor to one that another program exchanges between the hook's decision and the start of the call."
+    tests:
+      allowed:
+        - "core/cmd/helm-ai-kernel.TestHookObeysRules"
+        - "core/cmd/helm-ai-kernel.TestTrialSaysWhatTheHookDoes"
+        - "core/cmd/helm-ai-kernel.TestRulesCommand"
+        - "core/cmd/helm-ai-kernel.TestRulesFromASentence"
+        - "core/cmd/helm-ai-kernel.TestHookHoldsACallForThePerson"
+        - "core/pkg/callrules.TestSignedDocumentsMatchTheirSchemas"
+      forbidden:
+        - "core/cmd/helm-ai-kernel.TestNeverPushToMain"
+        - "core/cmd/helm-ai-kernel.TestWordsKeepWhatTheyName"
+        - "core/cmd/helm-ai-kernel.TestTheMergeThatIsOfferedIsStopped"
+        - "core/cmd/helm-ai-kernel.TestAllowRuleHasLimits"
+        - "core/cmd/helm-ai-kernel.TestAnswerIsForOneCallOnce"
+        - "core/cmd/helm-ai-kernel.TestCallJudgedWithOldRulesDoesNotRun"
+        - "core/cmd/helm-ai-kernel.TestHookHoldFitsTheClientsTimeout"
+        - "core/pkg/callrules.TestOpenRefuses"
+        - "core/pkg/callrules.TestEachKindHasOnePayloadType"
+        - "core/pkg/callrules.TestFrozenDocumentsStayReadable"
+        - "core/pkg/signeddoc.TestSignedByRefusesAnotherKeyID"
+        - "core/pkg/signeddoc.TestReadRefusesAnotherPayloadType"
+      removal:
+        - "core/cmd/helm-ai-kernel.TestHookObeysRules"
+        - "core/cmd/helm-ai-kernel.TestRulesThatCannotBeTrustedStopEveryCall"
+      bypass:
+        - "core/cmd/helm-ai-kernel.TestNeverPushToMain"
+        - "core/cmd/helm-ai-kernel.TestRuleReadsTheScriptACallRuns"
+        - "core/cmd/helm-ai-kernel.TestRuleReadsWhatAProgramNames"
+        - "core/cmd/helm-ai-kernel.TestAgentCannotChangeRules"
+        - "core/cmd/helm-ai-kernel.TestRuleNamesToolsTheHookNeverSees"
+
+  - id: CTL-077
+    title: "The Kernel console answers its own page alone"
+    owner: Mindburn Labs core team (kernel)
+    claim: >-
+      `helm-ai-kernel console` serves its page on a loopback address and refuses
+      to start on another. It answers a request only when the Host header names
+      this address, and a request for data only from its own origin, as JSON and
+      with a key that the page got for a one-time code; a code ends after ten
+      minutes or with the next code, and a key after twelve hours without use. The page may load and
+      reach nothing but this address. It shows what the hook recorded and what
+      is missing, and starting it writes nothing. A rule is turned on only as
+      the exact set the page showed, by the same code as the rules command, and
+      an answer is given only to a call that waits and whose record was checked
+      and holds. A call that one line cannot show whole is opened before a yes.
+      A model drafts a rule and nothing more: the draft is read by the check that reads every rule.
+    status: observed-only
+    reason: >-
+      The console and the coding agent run as the same operating-system user. A
+      program with that user's rights can read the page's key out of the browser
+      or sign with the workstation key without the console, so the key keeps out
+      other pages and other users, not such a program.
+    entry_points:
+      - "core/cmd/helm-ai-kernel.runConsoleCmd"
+    config:
+      - "`--port`, `--no-open`, `--data-dir`: the port on 127.0.0.1, whether the browser is opened, and the records that are shown."
+    protected_operations:
+      - "Reading recorded calls, turning rules on and off, and answering calls that wait, over HTTP on this computer."
+    bypass_assumptions:
+      - "Same user: a program with the person's rights can read the terminal, the browser's memory or the signing seed. An agent that drives the person's own browser can press what the person can press. The hook refuses an agent's shell call that starts the console (CTL-076), but not a tool that drives a browser."
+      - "A browser extension with access to every page can read this one."
+      - "A model that is asked for a draft gets the sentence and the names of the programs, hosts and tools that were recorded, not the calls. A server on this computer is found by itself; any other must be https, is named by the person, and its key stays in memory. What that server does with the words is not controlled."
+      - "Words of an agent, a file or a web page stand in the recorded calls. The page shows them as text; they can still try to talk the person into a yes."
+    tests:
+      allowed:
+        - "core/pkg/localconsole.TestACodeOpensOnceAndNotForEver"
+        - "core/pkg/localconsole.TestANoStandsAndCanBeTakenBack"
+        - "core/pkg/localconsole.TestAnswerButtonsSayWhatTheyDo"
+        - "core/cmd/helm-ai-kernel.TestANoCanBeTakenBackAsLongAsItHolds"
+        - "core/cmd/helm-ai-kernel.TestConsoleRuleHoldsForTheNextCall"
+        - "core/cmd/helm-ai-kernel.TestConsoleAllowsAStoppedCallAndNoMore"
+      forbidden:
+        - "core/pkg/localconsole.TestOnlyTheConsolesOwnPageIsAnswered"
+        - "core/pkg/localconsole.TestNoRuleRouteAnswersWithoutTheKey"
+        - "core/pkg/localconsole.TestOnlyTheRuleThatThePersonSawIsTurnedOn"
+        - "core/pkg/localconsole.TestOnlyACallThatWaitsIsAnswered"
+        - "core/pkg/localconsole.TestAYesNeedsACheckedRecord"
+        - "core/pkg/localconsole.TestARecordThatDoesNotHoldShapesNothing"
+        - "core/pkg/localconsole.TestOneLineIsAllOfACallOnlyWhenItSaysSo"
+        - "core/pkg/localconsole.TestWhatWasRefusedIsNotLetThroughWithTheRest"
+        - "core/pkg/localconsole.TestAModelOnlyDrafts"
+        - "core/cmd/helm-ai-kernel.TestConsoleWritesNothingByItself"
+      removal:
+        - "core/pkg/localconsole.TestOnlyTheConsolesOwnPageIsAnswered"
+      bypass:
+        - "core/pkg/localconsole.TestOnlyTheConsolesOwnPageIsAnswered"
+        - "core/pkg/ruledraft.TestKeyStaysWithItsServer"

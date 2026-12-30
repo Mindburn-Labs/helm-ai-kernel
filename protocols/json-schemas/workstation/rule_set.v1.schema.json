@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.helm.mindburn.run/workstation/rule_set.v1.schema.json",
+  "title": "HELM Workstation Rule Set v1",
+  "description": "helm.workstation.rule-set.v1: every rule that a person has turned on for their coding agents. It is the payload of a DSSE envelope whose payloadType is application/vnd.helm.workstation.rule-set.v1+json, signed over the exact RFC 8785 bytes with the workstation key. A change makes a new set that names the one before it; an empty set says that everything was turned off. Every member is present.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rule_set_version", "seq", "previous_sha256", "changed_at", "rules"],
+  "properties": {
+    "rule_set_version": { "const": "helm.workstation.rule-set.v1" },
+    "seq": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "previous_sha256": {
+      "type": "string",
+      "pattern": "^(|sha256:[0-9a-f]{64})$",
+      "description": "SHA-256 of the payload bytes of the set before this one; empty for the first."
+    },
+    "changed_at": { "type": "string", "format": "date-time", "description": "RFC 3339 UTC." },
+    "rules": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/rule" } }
+  },
+  "$defs": {
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "words", "any", "except"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^rule_[0-9a-f]{16}$" },
+        "kind": {
+          "enum": ["never", "ask", "allow"],
+          "description": "never: the call does not run. ask: it does not run until a person says yes to this exact call. allow: what the policy profile refuses for want of permission runs. never wins over ask, ask over allow."
+        },
+        "words": { "type": "string", "maxLength": 600, "description": "What the person wrote. It decides nothing." },
+        "any": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 24,
+          "description": "The calls the rule is about: one matching entry is enough.",
+          "items": { "$ref": "#/$defs/match" }
+        },
+        "except": {
+          "type": "array",
+          "maxItems": 16,
+          "description": "Commands that an ask rule does not ask about; empty for every other kind.",
+          "items": { "$ref": "#/$defs/except" }
+        }
+      }
+    },
+    "match": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Every condition that is given must hold; an empty one says nothing. In a pattern * stands for any run of characters.",
+      "required": ["tool", "workspaces", "program", "args_all", "args_any", "hosts", "paths"],
+      "properties": {
+        "tool": { "type": "string", "maxLength": 128 },
+        "workspaces": { "$ref": "#/$defs/patterns" },
+        "program": { "type": "string", "maxLength": 64 },
+        "args_all": { "$ref": "#/$defs/patterns" },
+        "args_any": { "$ref": "#/$defs/patterns" },
+        "hosts": { "$ref": "#/$defs/patterns" },
+        "paths": { "$ref": "#/$defs/patterns" }
+      }
+    },
+    "except": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "One command: this program with exactly these arguments in this order, each written out, run in the workspace or below it. In an argument * stands for any run of characters.",
+      "required": ["workspace", "program", "args"],
+      "properties": {
+        "workspace": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "program": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "args": { "type": "array", "maxItems": 32, "items": { "type": "string", "maxLength": 256 } }
+      }
+    },
+    "patterns": { "type": "array", "maxItems": 16, "items": { "type": "string", "minLength": 1, "maxLength": 256 } }
+  }
+}

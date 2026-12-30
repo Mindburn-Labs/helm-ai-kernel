@@ -745,12 +745,12 @@ func (m model) viewHome(originY int) string {
 	if fail > 0 {
 		next = "doctor   FAIL findings first"
 	} else if len(m.approvals) > 0 {
-		next = "watch   pending ceremony queue"
+		next = "watch   approvals that wait"
 	} else if !m.watchLoaded {
 		next = "wait   Kernel reachability still loading"
 	}
 	preamble := []string{
-		s.accent.Render("Constitution → Boundary → Permit → Receipt → Proof"),
+		s.accent.Render("See every act of your agents: helm-ai-kernel console"),
 		s.muted.Render(fmt.Sprintf("Doctor  PASS %d  WARN %d  FAIL %d", pass, warn, fail)),
 		s.muted.Render("Queue   " + pendingQueueLabel(len(m.approvals))),
 		s.muted.Render("Next    " + next),
@@ -903,7 +903,7 @@ func (m model) viewWatch() string {
 		b.WriteString("         " + s.muted.Render(RedactSecrets(m.watchErr)) + "\n")
 		b.WriteString("         " + s.muted.Render("Open Doctor. The queue is unavailable until the Kernel answers.") + "\n")
 	} else if len(m.approvals) == 0 {
-		b.WriteString("  " + s.mark("PASS") + "  No pending ceremonies\n")
+		b.WriteString("  " + s.mark("PASS") + "  No pending approvals\n")
 		b.WriteString("         " + s.muted.Render("Empty queue. A click or digit still cannot invent an approval.") + "\n")
 	} else {
 		for i, a := range m.approvals {

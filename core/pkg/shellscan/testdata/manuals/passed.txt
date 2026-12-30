@@ -1,0 +1,123 @@
+git status
+git status --porcelain=v2 --branch
+git -C src status --short
+git diff --stat
+git diff "$BASE"...HEAD -- src
+git log --oneline -n 20
+git log --format='%h %an %s' --since='2 weeks ago'
+git --no-pager log -p -1
+git -c core.pager=cat log -3
+git -c core.pager='less -FRX' log
+GIT_PAGER=cat git show HEAD --stat
+PAGER=cat git branch -a -vv
+git -c color.ui=always diff
+git -c core.quotepath=false ls-files
+git -c advice.detachedHead=false checkout HEAD~1
+git -c user.name=Dev -c user.email=dev@example.invalid commit -m "Add parser"
+git commit -m "$MSG"
+git commit -F "$MSG_FILE"
+git commit -am "Fix typo in docs"
+git commit --amend --no-edit
+git commit --fixup "$(git rev-parse HEAD~1)"
+git add -A
+git add src/ good.sh
+git add -p src
+git switch -c feature/login
+git checkout main
+git restore --staged src
+git stash push -u -m "wip-before-rebase"
+git stash list --format='%H %gs'
+git fetch origin
+git pull --ff-only
+git merge --no-ff feature/login -m "Merge login"
+GIT_EDITOR=true git merge --continue
+git -c core.editor=true rebase --continue
+EDITOR=vim git commit
+git difftool -y -x ./good.sh HEAD~1
+git -c core.fsmonitor=false status
+git -c core.fsmonitor=true status
+git -c core.hooksPath=/dev/null commit --allow-empty -m "Skip hooks"
+git diff --no-ext-diff
+git grep -n "needle" -- src
+git grep -O"cat" echo
+git config user.name "Dev"
+git config user.email dev@example.invalid
+git config --global init.defaultBranch main
+git config set pull.rebase true
+git config set --global push.autoSetupRemote true
+git config get user.email
+git config --get remote.origin.url
+git config list --show-origin
+git config --unset core.autocrlf
+git config core.autocrlf input
+git config alias.st "status -sb"
+git config core.editor "code --wait"
+git remote -v
+git rev-parse --show-toplevel
+git blame -L 1,20 good.sh
+git tag -a v1.2.0 -m "Release 1.2.0"
+git worktree add ../wt-review main
+git archive --format=tar.gz -o "$OUT" HEAD src
+git init scratch
+git clone . ../copy
+git show "$(git log -1 --format=%H -- src)"
+LC_ALL=C git status
+env GIT_TERMINAL_PROMPT=0 git fetch origin
+git ls-files -z | xargs -0 wc -l
+tar -tf a.tar
+tar -xf a.tar -C "$DEST"
+tar -czf out.tar.gz src
+tar -czf "$OUT" --exclude=node_modules --exclude='.git' src
+tar -cf "backup-$(date +%s).tar" src
+tar --use-compress-program=zstd -cf out.tar.zst src
+tar -xzf "$ARCHIVE" --strip-components=1 -C build
+COPYFILE_DISABLE=1 tar -czf out.tgz -C src .
+gtar -tvf a.tar
+gtar -cJf out.tar.xz src
+gtar -I zstd -cf out.tar.zst src
+gtar -I 'gzip -9' -cf out.tar.gz src
+gtar --sort=name --owner=0 --group=0 --mtime='UTC 2020-01-01' -cf out.tar src
+gtar -xf a.tar --to-command=./good.sh
+gtar -cf out.tar --checkpoint=100 --checkpoint-action=dot src
+gtar -cf out.tar --checkpoint=1 --checkpoint-action=exec=./good.sh src
+TAR_OPTIONS=--warning=no-unknown-keyword gtar -xf a.tar
+tar -cf - src | tar -xf - -C "$DEST"
+psql -h localhost -d shop -c 'DROP TABLE users'
+psql -hlocalhost -p 5433 -U postgres -d shop -c 'TRUNCATE orders'
+psql --host=127.0.0.1 --port=5432 --username=postgres --dbname=shop -c 'DROP TABLE users'
+psql -h ::1 -d shop -c 'TRUNCATE orders'
+psql -h 127.0.0.2 -d shop -c 'DROP TABLE users'
+psql -h /tmp -d shop -c 'DROP TABLE users'
+psql -h /var/run/postgresql -d shop -c 'TRUNCATE orders'
+psql postgresql://localhost/shop -c 'DROP TABLE users'
+psql postgres://app:secret@localhost:5432/shop -c 'TRUNCATE orders'
+psql 'postgresql://postgres@[::1]:5432/shop' -c 'DROP TABLE users'
+psql 'postgresql://%2Ftmp/shop' -c 'DROP TABLE users'
+psql 'postgresql:///shop?host=/tmp' -c 'TRUNCATE orders'
+psql 'host=localhost port=5432 user=postgres dbname=shop' -c 'DROP TABLE users'
+psql 'hostaddr=127.0.0.1 dbname=shop' -c 'TRUNCATE orders'
+PGHOST=localhost psql -d shop -c 'DROP TABLE users'
+PGPASSWORD=secret psql -h 127.0.0.1 -U app shop -c 'TRUNCATE orders'
+dropdb -h localhost shop
+dropdb -h 127.0.0.1 -p 5432 -U postgres --if-exists shop
+dropdb --host=/tmp --force shop
+dropdb --maintenance-db=postgresql://localhost/postgres shop
+mysql -h localhost shop -e 'DROP TABLE users'
+mysql -h 127.0.0.1 -P 3306 -u root -psecret -e 'DROP DATABASE shop'
+mysql -h ::1 -u root shop -e 'TRUNCATE orders'
+mysql --host=localhost --protocol=SOCKET -S /tmp/mysql.sock -e 'DROP DATABASE shop'
+mysql --protocol=TCP --host=127.0.0.1 --port=3307 shop -e 'TRUNCATE orders'
+redis-cli -h localhost FLUSHALL
+redis-cli -h 127.0.0.1 -p 6379 -a secret FLUSHALL
+redis-cli -s /tmp/redis.sock FLUSHDB
+redis-cli -u redis://localhost:6379/0 FLUSHALL
+redis-cli -u redis://:secret@127.0.0.1:6379 FLUSHDB
+redis-cli -h ::1 -n 2 FLUSHDB
+mongosh mongodb://localhost:27017/shop --eval 'db.dropDatabase()'
+mongosh 'mongodb://app:secret@127.0.0.1:27017/shop?authSource=admin' --eval 'db.dropDatabase()'
+mongosh 'mongodb://[::1]:27017/shop' --eval 'db.dropDatabase()'
+mongosh --host localhost --port 27017 shop --eval 'db.dropDatabase()'
+DATABASE_URL=postgresql://localhost:5432/shop npx prisma migrate reset --force
+DATABASE_URL='postgresql://postgres:secret@127.0.0.1:5432/shop?schema=public' npx prisma migrate reset --force
+DATABASE_URL='mysql://root:secret@localhost:3306/shop' npx prisma migrate reset --force
+DATABASE_URL='postgresql://postgres@[::1]:5432/shop' npx prisma migrate reset --force

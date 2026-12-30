@@ -15,4 +15,4 @@ openai:
   # HELM acts as a base-URL proxy. Point your OpenAI SDK at HELM
   # and HELM forwards governed calls to the real OpenAI endpoint.
   upstream: https://api.openai.com/v1
-  model: gpt-4o
+  model: gpt-6.2-sol

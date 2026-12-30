@@ -51,6 +51,7 @@ var Tables = []string{
 	"authority_confirmed_passkeys",
 	"authority_page_names",
 	"authority_ended_episodes",
+	"authority_chain_sends",
 }
 
 // migration is one version of the gateway schema.
@@ -169,6 +170,9 @@ var migrations = []migration{
 	}},
 	{33, "find the acts of a work item and the dropped nodes of a plan", func() (string, error) {
 		return withRowSecurity("", "schema/033_work_attempts.sql", nil)
+	}},
+	{34, "one signed chain transaction per attempt", func() (string, error) {
+		return withRowSecurity("", "schema/034_chain_sends.sql", []string{"authority_chain_sends"})
 	}},
 }
 

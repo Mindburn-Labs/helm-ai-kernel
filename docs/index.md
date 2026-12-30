@@ -17,14 +17,16 @@ agent/tool requests action
 -> ESCALATE: action is blocked and a decision receipt is written
 ```
 
-Install, then open the operator surface:
+Install, connect your coding agent, and watch every action live:
 
 ```bash
 brew install mindburn-labs/tap/helm-ai-kernel
-helm-ai-kernel                 # interactive TTY → operator TUI
-HELM_NO_TUI=1 helm-ai-kernel   # text front door (also TERM=dumb / pipes)
-helm-ai-kernel help --all
+helm-ai-kernel setup claude-code
+helm-ai-kernel console
 ```
+
+In a terminal, `helm-ai-kernel` alone opens the operator view, and
+`helm-ai-kernel help --all` lists every command.
 
 Pick a path below.
 
@@ -35,6 +37,8 @@ Pick a path below.
 - [Quickstart](QUICKSTART.md)
 - [HELM proof loop](PROOF_LOOP.md)
 - [Protect local coding agents](quickstart/workstation-governance.md)
+- [Kernel console](reference/cli.md#kernel-console)
+- [Rules in your own words](reference/workstation-governance.md#a-persons-rules)
 - [Scan agent risk](reference/agent-risk-scan.md)
 - [OpenAI proxy](INTEGRATIONS/openai_baseurl.md)
 - [Verify receipts](VERIFICATION.md)

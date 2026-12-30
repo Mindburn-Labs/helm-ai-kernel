@@ -125,11 +125,15 @@ The following names appear in strategy, standard, or roadmap material but are no
 
 ### Product Surfaces
 
-The OSS boundary is headless. It ships the kernel CLI, HTTP APIs, OpenAPI
-schema, Protobuf contracts, SDKs, receipts, conformance fixtures, and deployment
-packaging that an external Console can consume. Browser UI source, design-system
-packages, static viewers, Next/Vite starters, and generated HTML report
-surfaces are outside this repository's trusted computing base.
+The OSS boundary ships the kernel CLI, HTTP APIs, OpenAPI schema, Protobuf
+contracts, SDKs, receipts, conformance fixtures, and deployment packaging that an
+external Console can consume. Its one page is the Kernel console
+(`helm-ai-kernel console`, `core/pkg/localconsole/`): plain files in the binary,
+served on loopback to the person who starts it, with no package manager, build
+step or outside request. It decides nothing and is outside the trusted computing
+base; the hook it reads from and its rule engine are inside. Design-system
+packages, static viewers, Next/Vite starters, and generated HTML report surfaces
+are outside this repository.
 
 ## Removed from TCB (Enterprise)
 

@@ -153,7 +153,7 @@ func TestQuickstartPreviewPreflightsExistingDirectoryAcrossEntryPoints(t *testin
 	if directCode != 1 || setupCode != directCode {
 		t.Fatalf("preview codes direct=%d setup=%d direct stderr=%q setup stderr=%q", directCode, setupCode, directStderr.String(), setupStderr.String())
 	}
-	if directStdout.Len() != 0 || setupStdout.Len() != 0 || directStderr.String() != setupStderr.String() || !strings.Contains(directStderr.String(), "without a valid HELM quickstart ownership marker") {
+	if directStdout.Len() != 0 || setupStdout.Len() != 0 || directStderr.String() != setupStderr.String() || !strings.Contains(directStderr.String(), "without a valid Kernel quickstart ownership marker") {
 		t.Fatalf("preview mismatch direct stdout=%q stderr=%q setup stdout=%q stderr=%q", directStdout.String(), directStderr.String(), setupStdout.String(), setupStderr.String())
 	}
 	if _, err := os.Stat(sentinel); err != nil {

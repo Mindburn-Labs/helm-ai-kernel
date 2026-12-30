@@ -426,20 +426,11 @@ func keyValueText(field KeyValue) string {
 }
 
 func appendWrapped(b *strings.Builder, firstPrefix, continuationPrefix, text string, width int) {
-	lines := wrapText(text, width-visibleWidth(firstPrefix))
+	lines := wrapText(text, width-max(visibleWidth(firstPrefix), visibleWidth(continuationPrefix)))
 	for i, line := range lines {
 		prefix := firstPrefix
 		if i > 0 {
 			prefix = continuationPrefix
-			lineWidth := width - visibleWidth(prefix)
-			if visibleWidth(line) > lineWidth {
-				for _, part := range wrapText(line, lineWidth) {
-					b.WriteString(prefix)
-					b.WriteString(part)
-					b.WriteByte('\n')
-				}
-				continue
-			}
 		}
 		b.WriteString(prefix)
 		b.WriteString(line)
@@ -486,6 +477,10 @@ func splitVisible(value string, width int) (string, string) {
 	runes := []rune(plain)
 	if len(runes) <= width {
 		return value, ""
+	}
+	// A path breaks after a folder, so that its last name stays whole.
+	if at := strings.LastIndexByte(string(runes[:width]), '/') + 1; at > 1 {
+		return plain[:at], plain[at:]
 	}
 	return string(runes[:width]), string(runes[width:])
 }

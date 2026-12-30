@@ -35,7 +35,10 @@ type programRules struct {
 }
 
 const sqlDeletes = `(?i:\b(?:drop\s+(?:table|database|schema)(?:\s+if\s+exists)?|truncate(?:\s+table)?|delete\s+from)` +
-	`\s+["'` + "`" + `\[]?[\w.{}$]+["'` + "`" + `\]]?\s*(?:;|$|["'` + "`" + `)]|\bwhere\b|\bcascade\b))`
+	`\s+["'` + "`" + `\[]?[\w.{}$]+["'` + "`" + `\]]?(?:\s*,\s*["` + "`" + `]?[\w.{}$]+["` + "`" + `]?)*\s*(?:;|$|["'` + "`" + `)]|\bwhere\b|\bcascade\b|\brestart\b))`
+
+// databaseDelete matches what programMatches says of a delete in a database.
+var databaseDelete = regexp.MustCompile(`(?i)^line \d+: uses (?:drop (?:table|database|schema)|truncate|delete from|deleteMany|dropDatabase|drop_(?:all|database|collection|table)|flush(?:all|db)|destroy_all|delete_all)\b`)
 
 var sqlStatementDeletes = regexp.MustCompile(`(?m)` + sqlDeletes)
 
@@ -558,6 +561,7 @@ func (c *collector) judgeTyped(lang string, code []byte) string {
 	if !c.work.spend(searchWork * len(code)) {
 		return ""
 	}
+	c.seeStrings(lang, "", code)
 	commands, _ := c.programCommands(lang, "", code, false)
 	found := append(programMatches(lang, code, true, c.work), commands...)
 	if rules := programLanguages[lang]; len(found) == 0 && rules.imports != nil && c.cwd != "" && !c.cwdUnknown {
@@ -576,8 +580,13 @@ func (c *collector) judgeProgram(lang, file string, args []wordTok, content []by
 	if !c.work.spend(searchWork * len(content)) {
 		return nil
 	}
+	c.seeStrings(lang, path.Dir(file), content)
 	commands, spawns := c.programCommands(lang, path.Dir(file), content, false)
-	found := append(programMatches(lang, content, true, c.work), commands...)
+	matches := programMatches(lang, content, true, c.work)
+	if slices.ContainsFunc(matches, databaseDelete.MatchString) && c.emptiesOwnDatabase(file) {
+		matches = slices.DeleteFunc(matches, databaseDelete.MatchString)
+	}
+	found := append(matches, commands...)
 	rules := programLanguages[lang]
 	if len(found) == 0 && rules.imports != nil {
 		found, spawns = c.judgeImports(lang, file, content, spawns)

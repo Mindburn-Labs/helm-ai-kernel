@@ -83,8 +83,10 @@ func hookToolKindOf(tool string) hookToolKind {
 // default one, what the hook knows of scripts that run unjudged, a seed
 // supplied by flag, and the policy profile. The data
 // directory itself is protected only when named directly, so receipts under
-// it stay readable; they cannot be changed or removed. The command by which
-// the owner approves a script is protected by its words.
+// it stay readable; they cannot be changed or removed. The person's rules and
+// the answers to calls that wait decide what an agent may do, so they are
+// closed like the keys. The command by which the owner approves a script is
+// protected by its words.
 func workstationPathGuard(dataDir, seedFile, policyProfile string) *shellscan.PathGuard {
 	guard := shellscan.NewPathGuard(homeDirOrEmpty())
 	for _, dir := range []string{dataDir, defaultSetupDataDir()} {
@@ -92,6 +94,8 @@ func workstationPathGuard(dataDir, seedFile, policyProfile string) *shellscan.Pa
 			continue
 		}
 		guard.ProtectTree(filepath.Join(dir, workstationSigningKeyDirectory))
+		guard.ProtectTree(filepath.Join(dir, rulesDirectory))
+		guard.ProtectTree(filepath.Join(dir, approvalsDirectory))
 		guard.ProtectTree(filepath.Join(dir, hookTrustDirectory))
 		guard.ProtectTree(filepath.Join(dir, filepath.FromSlash(hookSessionMarks)))
 		guard.ProtectContainer(dir)
@@ -111,7 +115,7 @@ func workstationPathGuard(dataDir, seedFile, policyProfile string) *shellscan.Pa
 // given, says why a call the hook could not read is taken as reaching them.
 func trustMaterialClassification(tool, target, reason string, metadata map[string]string) []hookClassification {
 	if reason == "" {
-		reason = "access to HELM signing or trust material"
+		reason = "access to Kernel signing or trust material"
 	}
 	return []hookClassification{{
 		ShouldDecide:  true,
@@ -136,12 +140,9 @@ const kernelCLIName = "helm-ai-kernel"
 // renamed copy of the binary is not recognised. A computed argument counts as
 // one of them on a command line, and not in a script.
 func signerInvocation(commands []shellscan.Command, typed bool) (string, bool) {
-	names := map[string]bool{kernelCLIName: true}
-	if executable, err := os.Executable(); err == nil {
-		names[filepath.Base(executable)] = true
-	}
+	names := kernelProgramNames()
 	for _, command := range commands {
-		if !names[command.Name] || len(command.Tokens) < 2 {
+		if !names[strings.ToLower(command.Name)] || len(command.Tokens) < 2 {
 			continue
 		}
 		var operands []string
@@ -178,6 +179,14 @@ func signerInvocation(commands []shellscan.Command, typed bool) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func kernelProgramNames() map[string]bool {
+	names := map[string]bool{kernelCLIName: true}
+	if executable, err := os.Executable(); err == nil {
+		names[strings.ToLower(filepath.Base(executable))] = true
+	}
+	return names
 }
 
 // setupDryRunInvocation grants the preview exception only when Go's flag
@@ -240,6 +249,9 @@ func shellClassifications(tool, command string, scan shellscan.Result) []hookCla
 	if ok {
 		return trustMaterialClassification(tool, target, "", metadata)
 	}
+	if target, ok := ruleChangeInvocation(scan.Seen); ok {
+		return trustMaterialClassification(tool, target, "", metadata)
+	}
 	var destinations, secrets []string
 	for _, fact := range scan.EffectFacts {
 		switch fact.Class {
@@ -291,7 +303,7 @@ func shellClassifications(tool, command string, scan shellscan.Result) []hookCla
 
 // hookRecordReason is why a call that changes a receipt is refused. A receipt
 // may be read.
-const hookRecordReason = "change to the decision receipts HELM keeps"
+const hookRecordReason = "change to the decision receipts the Kernel keeps"
 
 // instructionClassification is the decision for a write to a file the agent
 // takes its instructions from, or keeps its memory in. It leaves a receipt and
@@ -323,7 +335,8 @@ func powershellClassifications(tool, command string, payload preToolPayload, gua
 		}
 		return []hookClassification{opaqueShellClassification(command, "the PowerShell command cannot be read: "+problem)}
 	}
-	scan := shellscan.ClassifyAt(posix, payload.CWD, shellscan.WithPathGuard(guard), shellscan.WithScriptTrust(payload.scripts))
+	scan := shellscan.ClassifyAt(posix, payload.CWD, shellscan.WithPathGuard(guard), shellscan.WithScriptTrust(payload.scripts), shellscan.WithDatabases(os.Environ()))
+	payload.keepScan(&scan)
 	return shellClassifications(tool, command, scan)
 }
 

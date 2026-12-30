@@ -14,7 +14,8 @@ const maxNotRunLines = 20
 
 // printVerifyCheckCounts prints how many checks passed, failed and did not
 // run, and names each check that did not run with its reason, so a VERIFIED
-// headline cannot be read as covering checks that had nothing to read.
+// headline cannot be read as covering checks that had nothing to read. It names
+// a build provenance whose signature is not checked, for the same reason.
 func printVerifyCheckCounts(stdout io.Writer, report *verifier.VerifyReport) {
 	counts := report.CheckCounts
 	line := fmt.Sprintf("checks: %d passed, %d failed, ", counts.Passed, counts.Failed)
@@ -26,6 +27,9 @@ func printVerifyCheckCounts(stdout io.Writer, report *verifier.VerifyReport) {
 		line += "; this result covers only the checks that ran"
 	}
 	writeText(stdout, "%s\n", line)
+	if report.UncheckedProvenance != "" {
+		writeText(stdout, "  not checked: %s\n", report.UncheckedProvenance)
+	}
 	printed := 0
 	for _, c := range report.Checks {
 		if c.Status != verifier.CheckNotRun {

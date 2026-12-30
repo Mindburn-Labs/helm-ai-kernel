@@ -18,6 +18,7 @@ import (
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/receiptverify"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/spendproxy"
 	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/verifier"
+	"github.com/Mindburn-Labs/helm-ai-kernel/core/pkg/workstation"
 )
 
 const packManifestPath = "manifest.json"
@@ -134,7 +135,7 @@ func belongsWithReceipts(name string, data []byte) bool {
 		return base == hex.EncodeToString(sum[:])+".blob"
 	case ".jsonl", ".ndjson":
 		for line := range bytes.Lines(data) {
-			if line = bytes.TrimSpace(line); len(line) > 0 && !isReceiptDocument(line) {
+			if line = bytes.TrimSpace(line); len(line) > 0 && !isReceiptDocument(line) && !isCallRecord(line) {
 				return false
 			}
 		}
@@ -147,4 +148,10 @@ func belongsWithReceipts(name string, data []byte) bool {
 // HoldsReceipt alone also holds for JSON that readers can read differently.
 func isReceiptDocument(data []byte) bool {
 	return receiptverify.ValidateJSONStructure(data) == nil && verifier.HoldsReceipt(data)
+}
+
+// isCallRecord holds for a line of the hook's record of calls.
+func isCallRecord(line []byte) bool {
+	_, err := workstation.ParseCallRecord(line)
+	return err == nil
 }

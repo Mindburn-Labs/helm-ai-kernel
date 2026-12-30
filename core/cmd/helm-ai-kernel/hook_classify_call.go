@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"os"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,9 @@ type hookClassification struct {
 	// says what was read.
 	InputTooLarge bool
 	InputRead     *hookOversizedPayload
+	// AllowedBy names the person's allow rules that give the right this effect
+	// needs where the policy profile does not.
+	AllowedBy []string
 	// Instructions marks a write to the agent's own instructions, which is
 	// decided by where the file is seen from the working directory.
 	Instructions bool
@@ -84,7 +88,8 @@ func classifyPreToolPayloads(payload preToolPayload, guard *shellscan.PathGuard)
 		// advisory input only: it decides whether the command reaches the
 		// existing signed decision path; the permit/receipt verdict is still
 		// produced by workstation.Decide, fail-closed as before.
-		scan := shellscan.ClassifyAt(command, payload.CWD, shellscan.WithPathGuard(guard), shellscan.WithScriptTrust(payload.scripts))
+		scan := shellscan.ClassifyAt(command, payload.CWD, shellscan.WithPathGuard(guard), shellscan.WithScriptTrust(payload.scripts), shellscan.WithDatabases(os.Environ()))
+		payload.keepScan(&scan)
 		return shellClassifications(tool, command, scan)
 	}
 	search := newSearchCall(payload)

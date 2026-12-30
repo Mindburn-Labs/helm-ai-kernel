@@ -22,7 +22,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.4.1",
     "@grpc/grpc-js": "^1.14.6",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-v8": "^5.1.2",
     "ts-proto": "^2.11.5",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"

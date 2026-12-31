@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Refund approvals · HELM</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fcfbf8;color:#182721;font:15px/1.5 system-ui,sans-serif;--green:#123d2e;--line:#deded6}
+header{border-bottom:1px solid var(--line);background:#fffefa}
+main,.top{max-width:1180px;width:92%;margin:auto}.top,.flex,nav,.bar{display:flex;align-items:center;gap:12px}.top{height:76px}.grow{flex:1}
+.logo{font:bold 23px system-ui;letter-spacing:4px;color:#123d2e;gap:8px}
+button,input,textarea{font:inherit;color:inherit}button{cursor:pointer;background:white;border:1px solid #c9cfc8;border-radius:8px;padding:9px 16px;font-weight:550;font-size:14px}
+button:hover{border-color:var(--green);box-shadow:0 2px 6px #153a2815}button:active{transform:translateY(1px)}.primary,.selected{background:var(--green);color:white;border-color:var(--green)}
+h1,h2,h3{font-family:Georgia,serif;letter-spacing:-.03em;line-height:1.16}h1{font-size:clamp(34px,4vw,48px);margin:0}h2{font-size:32px;margin:0}h3{font-size:24px;margin:0 0 5px}
+.bar{margin:42px 0 26px}.bar small,small,.muted{color:#627169;font-size:13px;font-weight:450}.dot{width:9px;height:9px;border-radius:50%;background:#359562;display:inline-block;margin-right:6px}
+.rule{background:#fff7ed;border:1px solid #dfbe97;padding:24px;border-radius:12px;gap:22px;margin-bottom:38px}.shield{color:#b85618;border-right:1px solid #dfbe97;padding-right:20px;display:flex}
+.rule p{margin:0;color:#685949}nav{gap:7px;flex-wrap:wrap;margin:20px 0}nav button{padding:7px 16px}
+.table{background:white;border:1px solid var(--line);border-radius:11px;overflow:hidden}table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;font-size:11px;letter-spacing:1.3px;text-transform:uppercase;background:#f6f5f0;color:#5e665f;padding:14px 18px}
+td{padding:16px 18px;border-top:1px solid #e8e9e3}td:last-child{text-align:right}td button{padding:7px 13px}td button+button{margin-left:7px}.reject{color:#ac402c;border-color:#dea691}
+.name{font-weight:600}.name small{display:block;font-size:12px;margin-top:1px}.avatar{display:grid;place-items:center;background:#dcedde;width:36px;height:36px;border-radius:50%;font-size:12px;flex-shrink:0}tr:nth-child(3n+1) .avatar{background:#fde3ce}tr:nth-child(3n+2) .avatar{background:#ece6fb}
+.money{font-variant-numeric:tabular-nums;font-weight:600}.tag{border-radius:20px;background:#def1e4;color:#195c39;padding:5px 11px;font-size:13px;font-weight:550;white-space:nowrap}.Needs{background:#ffead6;color:#994607}.Rejected{background:#ffe5df;color:#9b3227}.Approved{background:#e2edfa;color:#24547e}
+.empty{text-align:center;padding:56px 18px}.empty p{color:#69736c;margin:8px auto 22px;max-width:420px}
+dialog{max-height:92vh;overflow:auto;border:none;border-radius:16px;padding:30px;width:min(480px,94%);color:inherit;box-shadow:0 24px 80px #102e3033}dialog::backdrop{background:#102e2860}dialog h2{margin-bottom:20px}dialog p{color:#55645e}input,textarea{padding:12px;border:1px solid #b6bfb8;width:100%;margin:8px 0;border-radius:8px}textarea,code{font:13px/1.6 monospace;overflow-wrap:anywhere}blockquote{margin:12px 0;padding:12px;background:#f6f5f0;border-left:3px solid #40946d}dialog .flex{margin-top:22px;justify-content:flex-end}footer{margin:22px 0 34px;font-size:13px;color:#657169}
+#notice{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#123d2e;color:white;border-radius:9px;padding:12px 20px;z-index:3}
+@media(max-width:900px){th,td{padding:12px 9px}.source{display:none}.shield{display:none}.rule{padding:18px}.top{height:65px}}
+@media(max-width:720px){.top{gap:8px}.logo{font-size:18px}.logo svg{width:28px}.top button{font-size:12px;padding:7px 10px}.owner{display:none}.bar{margin:28px 0 20px;flex-wrap:wrap}.rule{display:block;margin-bottom:28px}.rule button{margin-top:15px}h3{font-size:22px}nav button{padding:6px 10px;font-size:13px}thead{display:none}table,tbody{display:block}tr{display:grid;grid-template-columns:1fr auto;align-items:center;padding:12px;border-top:1px solid var(--line)}tr:first-child{border:0}td{border:0;padding:6px 0}.money{text-align:right}.time{display:none}.name{overflow-wrap:anywhere}.avatar{display:none}td button{padding:6px 9px}.tag{font-size:12px}.table{overflow:visible}.empty{padding:32px 16px}}
+
+.owner{position:relative}
+#owner-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:2;padding:6px;border:1px solid var(--line);border-radius:8px;background:#fffefa}
+#passkey-setting{width:auto;margin:0}
+button:disabled{opacity:.55;cursor:default}
+</style></head>
+<body><header><div class="top">
+<div class="logo flex"><svg width="37" height="32" viewBox="0 0 40 34" aria-hidden="true"><path fill="#40946d" d="M0 33 20 1 40 33Z"/><path fill="#103f30" d="M13 33 30 17 40 33Z"/><path fill="#24674a" d="M0 33 11 15 21 25 13 33Z"/></svg>HELM</div>
+<div class="grow"></div><small>Sandbox</small><button onclick="connect()">Connect OpenCode</button><div class="owner" id="owner-profile"><button id="owner-button" aria-expanded="false" aria-controls="owner-menu">Owner</button><div id="owner-menu" hidden><button id="security-menu">Security</button></div></div></div></header>
+<main><div class="bar"><h1>Refund approvals</h1><div class="grow"></div><small id="live" role="status">Connecting…</small></div>
+<section class="rule flex"><div class="shield"><svg width="39" height="46" viewBox="0 0 36 42" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M18 2 3 8v11q0 11 15 20 15-9 15-20V8Z"/><path d="m11 20 5 5 10-11"/></svg></div>
+<div class="grow"><h3 id="policy">Loading refund rule…</h3><p id="otherwise"></p></div><button id="edit" class="primary" onclick="edit()">Add rule</button></section>
+<h2>Activity</h2><nav aria-label="Filter refunds" id="filters"></nav>
+<div class="table" id="activity"></div>
+<footer>Sample customer data only. No money moves. HELM verifies each initial decision. Owner decisions stay in this sandbox.</footer>
+</main><dialog id="modal"></dialog><div id="notice" role="status" hidden></div>
+<script>
+const $=id=>document.getElementById(id), modal=$('modal'),money=c=>(c/100).toLocaleString('en-US',{style:'currency',currency:'USD'})
+let state={limit:0,rows:[]},filter='All',last='',timer
+const filterNames=['All','Needs review','Automatic','Approved','Rejected']
+function flash(s){$('notice').textContent=s;$('notice').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('notice').hidden=true,3500)}
+async function api(path,body,signal){
+ const options={signal}
+ if(body!==undefined)Object.assign(options,{method:'POST',headers:{'Content-Type':'application/json','X-Helm-Owner':'1'},body:JSON.stringify(body)})
+ const res=await fetch('/'+path,options)
+ if(res.ok)return res.json()
+ const payload=await res.json().catch(()=>({}))
+ const message={
+  order_unavailable:'This order was already reviewed or is unavailable.',
+  security_changed:'The security settings changed. Refresh and try again.',
+  security_unavailable:'The security settings are unavailable. Try again later.',
+  registration_pending:'Setup is already in progress. Try again after it finishes or expires.',
+  already_registered:'A passkey is already registered.',
+  different_site:'The passkey belongs to a different site. You can disable protection or remove the passkey.',
+  unsupported_origin:'Passkeys are unavailable at this address.',
+  verification_denied:'Passkey verification failed. Try again.',
+  verification_required:'Verify the decision with your passkey.',
+  too_many_attempts:'Too many open attempts. Wait for one to expire and try again.'
+ }[payload.detail]
+ throw Object.assign(Error(message||'Request failed. Check your connection and try again.'),{status:res.status,code:payload.detail})
+}
+
+function passkeySupport(){
+ if(!window.isSecureContext)return {available:false,reason:'Passkeys require a secure browser connection.'}
+ if(!window.PublicKeyCredential||!navigator.credentials?.create||!navigator.credentials?.get)
+  return {available:false,reason:'This browser does not support passkeys.'}
+ return {available:true,reason:null}
+}
+
+const decodeBinary=text=>Uint8Array.from(atob(text.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0))
+const encodeBinary=buffer=>btoa(String.fromCharCode(...new Uint8Array(buffer))).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'')
+const descriptor=entry=>({...entry,id:decodeBinary(entry.id)})
+
+async function browserPasskey(options,create,signal){
+ const support=passkeySupport()
+ if(!support.available)throw Error(support.reason)
+ const parser=create?PublicKeyCredential.parseCreationOptionsFromJSON:PublicKeyCredential.parseRequestOptionsFromJSON
+ const publicKey=parser?parser.call(PublicKeyCredential,options):{
+  ...options,challenge:decodeBinary(options.challenge),
+  ...(create?{user:{...options.user,id:decodeBinary(options.user.id)},excludeCredentials:(options.excludeCredentials||[]).map(descriptor)}
+     :{allowCredentials:(options.allowCredentials||[]).map(descriptor)})
+ }
+ const credential=await (create?navigator.credentials.create({publicKey,signal}):navigator.credentials.get({publicKey,signal}))
+ if(signal?.aborted||!credential)throw new DOMException('Passkey request cancelled','AbortError')
+ const raw=credential.toJSON?.()
+ const response=credential.response
+ const field=name=>raw?.response[name]??(response[name]==null?null:encodeBinary(response[name]))
+ const proof=create?{attestationObject:field('attestationObject'),transports:raw?.response.transports??response.getTransports?.()??[]}
+                    :{authenticatorData:field('authenticatorData'),signature:field('signature'),userHandle:field('userHandle')}
+ return {id:credential.id,rawId:raw?.rawId??encodeBinary(credential.rawId),type:credential.type,
+         response:{clientDataJSON:field('clientDataJSON'),...proof}}
+}
+const createPasskey=(publicKey,signal)=>browserPasskey(publicKey,true,signal)
+const getPasskey=(publicKey,signal)=>browserPasskey(publicKey,false,signal)
+
+const ownerButton=$('owner-button'), ownerMenu=$('owner-menu')
+let securityFlow=null,returnFocus=null
+function ownerMenuOpen(open){
+ ownerMenu.hidden=!open
+ ownerButton.setAttribute('aria-expanded',String(open))
+ if(open)$('security-menu').focus()
+}
+ownerButton.onclick=()=>ownerMenuOpen(ownerMenu.hidden)
+ownerButton.onkeydown=e=>{if(e.key==='ArrowDown'){e.preventDefault();ownerMenuOpen(true)}}
+$('owner-profile').addEventListener('keydown',e=>{
+ if(e.key==='Escape'){ownerMenuOpen(false);ownerButton.focus()}
+})
+document.addEventListener('click',e=>{if(!$('owner-profile').contains(e.target))ownerMenuOpen(false)})
+$('security-menu').onclick=()=>{
+ ownerMenuOpen(false)
+ returnFocus=ownerButton
+ const flow=new AbortController()
+ securityFlow=flow
+ show('Security','<div id="security-content" aria-live="polite">Loading passkey settings…</div>')
+ loadSecurity(flow)
+}
+
+function flowActive(flow){return !flow.signal.aborted&&modal.open&&securityFlow===flow}
+function securityMessage(text){
+ const target=$('security-message')
+ if(target)target.textContent=text
+}
+
+async function loadSecurity(flow,message=''){
+ try{
+  const settings=await api('security',undefined,flow.signal)
+  if(flowActive(flow))renderSecurity(flow,settings,message)
+ }catch(e){
+  if(flowActive(flow))$('security-content').textContent=e.message
+ }
+}
+
+function renderSecurity(flow,settings,message=''){
+ const support=passkeySupport()
+ const reason=settings.reason==='different_site'?'The passkey belongs to a different site.':settings.reason?'Passkeys are unavailable at this address.':support.reason
+ const active=settings.enabled
+ $('security-content').innerHTML=settings.registered
+  ?`<p><b>Passkey registered</b><br><span id="registration-date">${esc(new Date(settings.registered_at*1000).toLocaleString())}</span></p>
+  <label class="flex"><input type="checkbox" id="passkey-setting" ${active?'checked':''} ${!active&&!settings.available?'disabled':''}>Confirm review decisions with passkey</label>
+  <p><button class="reject" id="passkey-remove">Remove</button></p>`
+  :`<p><button class="primary" id="passkey-setup" ${settings.available&&support.available?'':'disabled'}>Set up passkey</button></p>`
+ $('security-content').insertAdjacentHTML('beforeend',`<p id="security-message" role="status">${esc(message||reason||'')}</p>`)
+ if(settings.registered){
+  $('passkey-setting').onchange=e=>{
+   const enabled=e.target.checked
+   e.target.checked=active
+   changeSecurity(flow,settings,'setting',{enabled})
+  }
+  $('passkey-remove').onclick=()=>{
+   $('security-content').innerHTML='<p>Remove the registered passkey and turn off passkey confirmation?</p><div class="flex"><button id="keep-passkey">Keep passkey</button><button class="reject" id="confirm-remove">Remove passkey</button></div><p id="security-message" role="status"></p>'
+   $('keep-passkey').onclick=()=>{renderSecurity(flow,settings);$('passkey-remove').focus()}
+   $('confirm-remove').onclick=()=>changeSecurity(flow,settings,'remove')
+   $('keep-passkey').focus()
+  }
+ }else $('passkey-setup').onclick=()=>setupPasskey(flow,settings)
+}
+
+function lockSecurity(){
+ $('security-content').querySelectorAll('button,input').forEach(element=>element.disabled=true)
+}
+
+async function changeSecurity(flow,settings,action,fields={}){
+ lockSecurity()
+ try{
+  const updated=await api('security/'+action,{revision:settings.revision,...fields},flow.signal)
+  if(flowActive(flow))renderSecurity(flow,updated)
+ }catch(e){if(flowActive(flow))await loadSecurity(flow,e.message)}
+}
+
+function promptWindow(parent){
+ const control=new AbortController()
+ const cancel=()=>control.abort()
+ const deadline=performance.now()+90000
+ const timeout=setTimeout(cancel,90000)
+ parent?.addEventListener('abort',cancel,{once:true})
+ window.addEventListener('pagehide',cancel,{once:true})
+ return {
+  signal:control.signal,
+  options(publicKey){
+   const remaining=Math.floor(deadline-performance.now())
+   if(remaining<=0||control.signal.aborted)throw new DOMException('Passkey request ended','AbortError')
+   return {...publicKey,timeout:Math.min(publicKey.timeout||90000,remaining)}
+  },
+  close(){clearTimeout(timeout);parent?.removeEventListener('abort',cancel);window.removeEventListener('pagehide',cancel)}
+ }
+}
+
+function promptError(error){
+ return error.name==='NotAllowedError'||error.name==='AbortError'?'Passkey request ended. Try again.':error.message
+}
+
+async function setupPasskey(flow,settings){
+ lockSecurity()
+ const prompt=promptWindow(flow.signal)
+ try{
+  const attempt=await api('security/register/begin',{revision:settings.revision},prompt.signal)
+  const credential=await createPasskey(prompt.options(attempt.publicKey),prompt.signal)
+  if(!flowActive(flow)||prompt.signal.aborted)return
+  const updated=await api('security/register/finish',{attempt:attempt.attempt,credential},prompt.signal)
+  if(flowActive(flow))renderSecurity(flow,updated)
+ }catch(e){if(flowActive(flow))await loadSecurity(flow,promptError(e))}
+ finally{prompt.close()}
+}
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;")
+function render(){
+ $('policy').textContent=state.limit?'Automatically approve refunds under '+money(state.limit)+'.':'Every refund needs your approval.'
+ $('otherwise').textContent=state.limit?'Refunds of '+money(state.limit)+' or more need your approval.':'Set a limit to let HELM approve smaller refunds automatically.'
+ $('edit').textContent=state.limit?'Edit rule':'Add rule'
+ $('filters').innerHTML=filterNames.map((s,i)=>`<button class="${filter===s?'selected':''}" aria-pressed="${filter===s}" onclick="filter=filterNames[${i}];render()">${s}${i===1?' · '+state.rows.filter(x=>x.status===s).length:''}</button>`).join('')
+ const rows=state.rows.filter(r=>filter==='All'||r.status===filter)
+ $('activity').innerHTML=rows.length?`<table><thead><tr><th>Customer</th><th>Amount</th><th class="source">Source</th><th>Time</th><th>Status</th><th aria-label="Actions"></th></tr></thead><tbody>${rows.map(r=>{
+ const idx=state.rows.indexOf(r), name=esc(r.customer)
+ return `<tr><td><div class="flex name"><span class="avatar">${name.split(' ').map(s=>s[0]).join('').slice(0,2).toUpperCase()}</span><div>${name}<small>${esc(r.id)}</small></div></div></td><td class="money">${money(r.cents)}</td><td class="source">${esc(r.source)}</td><td class="time">${new Date(r.created*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}</td><td><span class="tag ${r.status}">${r.status}</span></td><td>${r.status==='Needs review'?`<button class="primary" ${(deciding.has(r.id)||waitingForActivity.has(r.id))?'disabled':''} onclick="decide(${idx},true)">Approve</button><button class="reject" ${(deciding.has(r.id)||waitingForActivity.has(r.id))?'disabled':''} onclick="decide(${idx},false)">Reject</button>`:`<button onclick="details(${idx})">View receipt</button>`}</td></tr>`
+ }).join('')}</tbody></table>`:`<div class="empty"><h3>${state.rows.length?'No matching refunds':'Ready for your first refund'}</h3><p>${state.rows.length?'Choose another filter to see more activity.':'Send a sample refund from OpenCode. The request and its HELM decision will appear here.'}</p><button onclick="${state.rows.length?"filter='All';render()":"connect()"}">${state.rows.length?'Show all':'Set up employee access'}</button></div>`
+}
+function refresh(finishedOrder){
+ if(finishedOrder!==undefined){
+  activityReconcile.add(finishedOrder)
+  freshActivity=true
+ }
+ if(!activityFlight)activityFlight=readActivity()
+ return activityFlight
+}
+
+async function readActivity(){
+ try{
+  do{
+   freshActivity=false
+   const pending=[...activityReconcile]
+   const request=new AbortController()
+   const timeout=setTimeout(()=>request.abort(),15000)
+   try{
+    const data=await api('activity',undefined,request.signal)
+    if(freshActivity)continue
+    for(const order of pending){
+     activityReconcile.delete(order)
+     waitingForActivity.delete(order)
+    }
+    const raw=JSON.stringify(data)
+    if(last!==raw||pending.length){state=data;last=raw;render()}
+    $('live').innerHTML='<span class="dot"></span>Live updates'
+   }catch{if(!freshActivity)$('live').textContent='Offline · retrying'}
+   finally{clearTimeout(timeout)}
+  }while(freshActivity)
+ }finally{activityFlight=null}
+}
+function show(title,body,action=''){
+ modal.innerHTML=`<h2>${title}</h2>${body}<div class="flex"><button onclick="endSecurity();modal.close()">${action?'Cancel':'Close'}</button>${action}</div>`
+ modal.setAttribute('aria-label',title)
+ modal.showModal()
+}
+function endSecurity(){securityFlow?.abort();securityFlow=null}
+modal.addEventListener('cancel',endSecurity)
+modal.onclose=()=>{
+ endSecurity()
+ modal.replaceChildren()
+ returnFocus?.focus()
+ returnFocus=null
+}
+async function save(path,body){
+ try{await api(path,body);modal.close();await refresh()}catch(e){modal.querySelector('h2').textContent=e.message}
+}
+function edit(){
+ show('Refund rule',`<label>Automatically approve refunds under (USD)<input id="limit" type="number" step=".01" min="0" max="100000" required value="${state.limit?state.limit/100:100}"></label><p>At or above this amount, the owner decides. Enter zero to review every refund. Changes apply only to new requests.</p>`,'<button class="primary" id="save">Save rule</button>')
+ $('limit').select();$('save').onclick=()=>{if($('limit').reportValidity())save('rule',{usd:Number($('limit').value).toFixed(2)})}
+}
+function info(r){
+ const action=r.status==='Approved'?'Approved':'Rejected'
+ const reviewed=r.reviewed?'<h3>Owner decision</h3><p>'+action+(r.passkey?.verified===true?' by passkey':'')+
+  ' · '+esc(new Date(r.reviewed*1000).toLocaleString())+'</p>':''
+ const passkey=r.passkey?.verified===true?`<p>Passkey verification: Verified<br>Verified at ${esc(new Date(r.passkey.verified_at*1000).toLocaleString())}<br>Key identifier <code>${esc(r.passkey.key_ref)}</code></p>`:''
+ const scope=reviewed?'<p>The initial signature covers the initial HELM decision only. The later owner decision and verification are separate.</p>':''
+ return `<b>${esc(r.customer)} · ${money(r.cents)}</b><p>Order ${esc(r.id)} · ${esc(r.status)}</p><p>${r.threshold?'Automatic below '+money(r.threshold):'All refunds required owner review'} at submission.</p><h3>Initial HELM decision</h3><p>HELM · ${esc(r.kernel_verdict)} · Signed receipt verified at submission</p><code>${esc(r.receipt)}</code>${reviewed}${passkey}${scope}`
+}
+function details(i){show('Decision receipt',info(state.rows[i]))}
+
+const deciding=new Set(),waitingForActivity=new Set()
+const activityReconcile=new Set()
+let activityFlight=null,freshActivity=false
+function confirmDecision(row,approve){
+ const verb=approve?'Approve':'Reject'
+ show(verb+' refund?',info(row),`<button class="${approve?'primary':'reject'}" id="confirm">${verb} refund</button>`)
+ return new Promise(resolve=>{
+  let accepted=false
+  $('confirm').onclick=()=>{accepted=true;modal.close()}
+  modal.addEventListener('close',()=>resolve(accepted),{once:true})
+ })
+}
+
+async function decide(i,approve){
+ const row=state.rows[i],order=row.id
+ if(deciding.has(order)||waitingForActivity.has(order)||modal.open)return
+ deciding.add(order)
+ render()
+ const prompt=promptWindow()
+ try{
+  const begin=await api('review/begin',{order,approve},prompt.signal)
+  const body={order,approve,revision:begin.revision}
+  if(begin.required){
+   body.attempt=begin.attempt
+   body.credential=await getPasskey(prompt.options(begin.publicKey),prompt.signal)
+   if(prompt.signal.aborted)return
+  }else{
+   prompt.close()
+   if(modal.open||!await confirmDecision(row,approve))return
+  }
+  waitingForActivity.add(order)
+  await api('review',body,prompt.signal)
+  await refresh(order)
+ }catch(e){
+  await refresh(waitingForActivity.has(order)?order:undefined)
+  const winner=state.rows.find(entry=>entry.id===order)
+  if(winner&&winner.status!=='Needs review')flash('This refund is '+winner.status.toLowerCase()+'.')
+  else flash(waitingForActivity.has(order)?'Waiting for current activity. Check the refund before trying again.':promptError(e))
+ }finally{
+  prompt.close()
+  deciding.delete(order)
+  render()
+ }
+}
+function setupCommand(){
+ const server={type:'remote',url:location.origin+'/mcp',oauth:false,headers:{Authorization:'Bearer {env:HELM_EMPLOYEE_TOKEN}','X-Helm-Client':'opencode'}}
+ const config=mcp=>JSON.stringify({mcp}).replaceAll('"','\\"')
+ return `bash -c 'set -e; command -v opencode >/dev/null || { echo "Install OpenCode first"; exit 1; }; read -rs -p "HELM employee token: " HELM_EMPLOYEE_TOKEN; echo; export HELM_EMPLOYEE_TOKEN; case "$(opencode --version)" in 2.*) export OPENCODE_CONFIG_CONTENT="${config({servers:{"helm-refunds":server}})}" ;; *) export OPENCODE_CONFIG_CONTENT="${config({"helm-refunds":server})}" ;; esac; exec opencode'`
+}
+function connect(){
+ show('Connect OpenCode',`<p>Use a dedicated demo folder on your laptop. This setup lasts for one terminal session on macOS, Linux or WSL.</p>
+ <p><b>1.</b> Run this command in your terminal. It starts OpenCode after you enter the employee token.</p>
+ <button class="primary" id="command">Copy launch command</button>
+ <p><b>2.</b> At the token prompt, paste the private employee token and press Enter. The token stays hidden.</p>
+ <button id="copy">Copy employee token</button><p id="copied" role="status"></p>
+ <p><b>3.</b> In OpenCode, try this prompt.</p><blockquote>Use helm-refunds to request sample refunds of $75 for Alex Reed on R101 and $150 for Sam Lee on R102.</blockquote>
+ <small>After the owner decides, ask OpenCode to check R102. Use new order IDs for another run. Close OpenCode to disconnect.</small>`)
+ const report=msg=>{$('copied').textContent=msg}
+ $('command').onclick=async()=>{
+  try{await navigator.clipboard.writeText(setupCommand());report('Launch command copied.')}
+  catch{const box=document.createElement('textarea');box.readOnly=true;box.value=setupCommand();$('copied').replaceChildren(box);box.select()}
+ }
+ $('copy').onclick=async()=>{
+  try{
+   const secret=api('connect',{}).then(r=>r.employeeToken)
+   if(window.ClipboardItem)await navigator.clipboard.write([new ClipboardItem({'text/plain':secret.then(s=>new Blob([s],{type:'text/plain'}))})])
+   else await navigator.clipboard.writeText(await secret)
+   report('Employee token copied. Paste it only at the terminal prompt.')
+  }catch{report('Allow clipboard access and try again.')}
+ }
+}
+refresh();setInterval(()=>{if(!document.hidden)refresh()},2500)
+</script></body></html>
